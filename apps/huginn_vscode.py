@@ -741,6 +741,7 @@ SCHEMA = [
     ("zenMode.hideLineNumbers", "Look", "bool", False, "Zen mode hides line numbers", "", None),
 ]
 DEFAULTS = {row[0]: row[3] for row in SCHEMA}
+CHOICE_LABELS = {"huginn.keymap": {"Huginn": "Forge"}}
 KINDS = {row[0]: row[2] for row in SCHEMA}
 _BOUNDS = {row[0]: row[6] for row in SCHEMA}
 

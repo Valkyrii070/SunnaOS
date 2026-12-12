@@ -953,7 +953,8 @@ GlassWindow {
                             Seg { visible: setRow.modelData.changed; icon: "refresh"; tip: "Back to Forge's own"; onClicked: { setList.keepY = setList.contentY; Backend.resetSetting(setRow.modelData.key) } }
                             Toggle { visible: setRow.modelData.kind === "bool"; anchors.verticalCenter: parent.verticalCenter; on: setRow.modelData.kind === "bool" && setRow.modelData.value === true; onToggled: function (v) { setList.set(setRow.modelData.key, v) } }
                             Repeater { model: setRow.modelData.choices
-                                Seg { required property string modelData; text: modelData; on: setRow.modelData.value === modelData; onClicked: setList.set(setRow.modelData.key, modelData) } }
+                                Seg { required property string modelData; text: setRow.modelData.choiceLabels[modelData] || modelData
+                                    on: setRow.modelData.value === modelData; onClicked: setList.set(setRow.modelData.key, modelData) } }
                             Rectangle { visible: ["int", "numbers", "text"].indexOf(setRow.modelData.kind) >= 0; width: setRow.modelData.kind === "int" ? 70 : 170; height: 30; radius: 10; anchors.verticalCenter: parent.verticalCenter
                                 color: Theme.t.capsule; border.width: 1; border.color: setIn.activeFocus ? Theme.t.accent : Theme.t.capsule_border
                                 TextInput { id: setIn; anchors { fill: parent; leftMargin: 10; rightMargin: 10 } verticalAlignment: TextInput.AlignVCenter; clip: true; color: Theme.t.text; font.pixelSize: 13; selectByMouse: true
@@ -1064,7 +1065,7 @@ GlassWindow {
                     Field { id: keyFilter; width: 260; placeholder: "Find a command or a key" }
                     Row { anchors.right: parent.right; height: 30; spacing: 4
                         Label { anchors.verticalCenter: parent.verticalCenter; secondary: true; font.pixelSize: 12; text: "Keys like" }
-                        Seg { text: "Huginn"; on: Backend.options.keymap === "Huginn"; onClicked: Backend.setSetting("huginn.keymap", "Huginn") }
+                        Seg { text: "Forge"; on: Backend.options.keymap === "Huginn"; onClicked: Backend.setSetting("huginn.keymap", "Huginn") }
                         Seg { text: "VS Code"; on: Backend.options.keymap === "VS Code"; onClicked: Backend.setSetting("huginn.keymap", "VS Code") } }
                     Item { id: keyCatch; focus: keysPage.taking !== ""
                         Keys.onPressed: function (e) {

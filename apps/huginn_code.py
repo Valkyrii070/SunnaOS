@@ -2024,6 +2024,7 @@ class Code(QObject):
             now = vsc.value(key, self._user, self._proj)
             shown = ", ".join(str(n) for n in now) if kind == "numbers" else "\n".join(k for k, v in now.items() if v) if kind == "globs" else now
             rows.append({"key": key, "group": group, "kind": kind, "title": title, "about": about, "value": shown, "choices": list(choices) if kind == "choice" else [],
+                         "choiceLabels": vsc.CHOICE_LABELS.get(key, {}),
                          "low": choices[0] if kind == "int" else 0, "high": choices[1] if kind == "int" else 0, "where": vsc.where_set(key, self._user, self._proj),
                          "changed": key in self._user})
         return rows
