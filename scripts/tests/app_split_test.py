@@ -5,7 +5,7 @@
   - main() still opens its window with whatever huginn_app.QQmlApplicationEngine and QGuiApplication are (tests put
     their own there);
   - no huginn_app_* file imports huginn_app (it would load the whole program, and twice in an app), loads huginn_shell
-    as it's imported, or shares its name with a file of the shell's;
+    as it's imported, shares its name with a file of the shell's, or takes its own path for huginn_app.py's;
   - the light ones stay light: huginn_app_core loads no Qt, huginn_app_calendar no more of it than QtCore.
 
 A test that changes a moved name changes it in the file it lives in now: changing huginn_app's own only changes huginn_app's.
@@ -85,9 +85,11 @@ check("main() uses the engine put in huginn_app's place, and opens the app's pag
 check("…and the application put there", App.made == 1, App.made)
 
 # ---------------------------------------------------------------- what the new files may import
-back, heavy = [], []
+back, heavy, self_path = [], [], []
 for part in parts:
     tree = ast.parse(part.read_text(encoding="utf-8"))
+    self_path += [f"{part.name}:{n}" for n, line in enumerate(part.read_text(encoding="utf-8").split("\n"), 1)
+                  if "__file__" in line and line != "HERE = Path(__file__).resolve().parent"]
     for node in ast.walk(tree):
         asked = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module] if isinstance(node, ast.ImportFrom) else []
         if "huginn_app" in asked:
@@ -96,6 +98,7 @@ for part in parts:
             heavy.append(f"{part.name}:{node.lineno}")
 check("none of them imports huginn_app, not even inside a function", not back, back)
 check("none of them loads huginn_shell as it's imported", not heavy, heavy)
+check("none of them starts itself where it means huginn_app.py (__file__ is only for HERE)", not self_path, self_path)
 shared = [p.name for p in parts if (KIT / "shell" / p.name).exists()]
 check("none of them has the name of a file in shell/", not shared, shared)
 
