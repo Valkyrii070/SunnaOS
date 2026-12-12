@@ -179,7 +179,7 @@ def alpha_image(a: np.ndarray) -> QImage:
     return QImage(px.data, w, h, w * 4, FMT).copy()
 
 
-def png_bytes(img: QImage, quick: bool = False) -> bytes:
+def png_packed(img: QImage, quick: bool = False) -> memoryview:
     """`quick`: packed a little less tightly and many times faster (a 12-megapixel photo: under a second instead of
     eight, for a file a sixth bigger). For the layers inside Easel's own files, which are saved again and again."""
     data = QByteArray()
@@ -199,7 +199,12 @@ def png_bytes(img: QImage, quick: bool = False) -> bytes:
         buf.close()
     if not good or not data.size():                        # (never a layer saved as nothing)
         raise OSError("A layer's picture couldn't be packed for saving.")
-    return bytes(data)
+    return memoryview(data)                                 # (not a copy: one of a big layer stops every thread for a fifth of a second)
+
+
+def png_bytes(img: QImage, quick: bool = False) -> bytes:
+    """png_packed, as ordinary bytes."""
+    return bytes(png_packed(img, quick))
 
 
 def image_from_bytes(raw: bytes) -> QImage:
@@ -952,6 +957,7 @@ def blend_onto(out: QImage, img: QImage, mode: str, opacity: float) -> None:
 
 
 _POOL = None
+_PACKERS = None
 PER_CHANNEL = ("light", "levels", "invert", "curves", "warmth", "posterize", "exposure", "balance")
 
 
@@ -962,6 +968,16 @@ def pool():
         from concurrent.futures import ThreadPoolExecutor
         _POOL = ThreadPoolExecutor(max(1, min(8, os.cpu_count() or 2)), thread_name_prefix="easel")
     return _POOL
+
+
+def packers():
+    """Threads of their own for packing layers into a file: that takes seconds, and the canvas being drawn meanwhile uses
+    pool(), so it would stand waiting behind the layers. One core is left for the window."""
+    global _PACKERS
+    if _PACKERS is None:
+        from concurrent.futures import ThreadPoolExecutor
+        _PACKERS = ThreadPoolExecutor(max(1, min(8, (os.cpu_count() or 2) - 1)), thread_name_prefix="easel-pack")
+    return _PACKERS
 
 
 def apply_adjust_run(below: QImage, run: list) -> QImage:
@@ -1423,6 +1439,8 @@ class Document:
         self.path = ""
         self.dpi = 72
         self.version = 0
+        self.state = next_v()                                   # a number for the picture as it is now: new at every change, and
+                                                                # Undo brings the old one back (how Easel knows it's as it was saved)
         self.guides = []                                        # [{"axis": "x" or "y", "at": pixels}]
         self.icc = None                                         # the picture's colour profile (ICC bytes); None: sRGB
         self._vector_cache = {}
@@ -1599,6 +1617,7 @@ class Document:
 
     def touch(self, layer: dict = None) -> None:
         self.version += 1
+        self.state = next_v()
         if layer is not None:
             layer["v"] = next_v()
 
@@ -2173,7 +2192,17 @@ class Document:
     def snapshot(self) -> dict:
         return {"w": self.w, "h": self.h, "layers": [copy_layer(l) for l in self.layers], "active": self.active,
                 "selection": QImage(self.selection) if self.selection is not None else None, "guides": [dict(g) for g in self.guides],
-                "icc": self.icc}
+                "icc": self.icc, "state": self.state}
+
+    def still(self) -> "Document":
+        """The picture as it is now, as a document of its own to save from another thread while this one is painted on.
+        The pictures are shared (a layer painted on meanwhile becomes a copy, as it does for Undo) and nothing else is:
+        what a document keeps to draw itself quickly changes as it draws, so two threads can't use the same one."""
+        out = Document(1, 1, None)
+        for key, value in self.snapshot().items():
+            setattr(out, key, value)
+        out.dpi, out.path = self.dpi, self.path
+        return out
 
     def restore(self, snap: dict) -> None:
         self.w, self.h = snap["w"], snap["h"]
@@ -2187,6 +2216,7 @@ class Document:
         self.guides = [dict(g) for g in snap.get("guides", self.guides)]
         self.icc = snap.get("icc", self.icc)
         self.touch()
+        self.state = snap.get("state", self.state)
 
     # -------------------------------------------------------------- the selection
     def selection_alpha(self) -> np.ndarray:
@@ -2315,7 +2345,7 @@ class Document:
                         todo.append((f"smart/{l['id']}.png", l["source"]))
                     if l.get("mask") is not None:
                         todo.append((f"masks/{l['id']}.png", l["mask"]))
-                for (name, _), data in zip(todo, pool().map(lambda t: png_bytes(t[1], True), todo)):     # each layer packed on its own core
+                for (name, _), data in zip(todo, packers().map(lambda t: png_packed(t[1], True), todo)):     # each layer packed on its own core
                     z.writestr(name, data, compress_type=zipfile.ZIP_STORED)
                 k = 1                                                   # (the preview from the layers' small copies: a big picture
                 while max(self.w, self.h) // (k * 2) >= 1024 and k < 16:   # isn't put together whole just for 512 pixels of it)

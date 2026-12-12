@@ -44,6 +44,11 @@ GlassWindow {
     function startBrowse(folder) { browseAt = folder || Backend.suggestedFolder() }
     Connections { target: Backend
         function onSaid(msg, bad) { toast.say(msg, bad) }
+        function onKept(good) {
+            if (Backend.saving || !win.afterSave) return
+            var act = win.afterSave
+            win.afterSave = null
+            if (good) win.replaceDoc(act) }                // (changed again meanwhile: asked about, as ever)
         function onEditText(text, x, y) { textBox.many = text; win.textOpen = true; textBox.focusIn() } }
     Component.onCompleted: if (!Backend.hasDoc) open("new")
 
@@ -57,12 +62,32 @@ GlassWindow {
     // the keyboard goes back to the canvas when a sheet or menu closes (so B, E and the other tool keys work at once)
     onMenuOpenChanged: if (!menuOpen && sheet === "" && Backend.hasDoc) Qt.callLater(function () { view.forceActiveFocus() })
     // A new picture, or another opened, in place of one with unsaved changes: asked first
-    function replaceDoc(act) { if (Backend.hasDoc && Backend.dirty) open("discard", { act: act }); else act() }
+    // (while it's being saved: once that's done, and only if it worked)
+    property var afterSave: null
+    function replaceDoc(act) {
+        if (Backend.saving) { afterSave = act; say("Saving first…", false) }
+        else if (Backend.hasDoc && Backend.dirty) open("discard", { act: act })
+        else act() }
+    // Save, in the background; a picture with no file yet: the sheet asks where. `act` (or null) is done once it's saved.
+    function save(act) {
+        if (Backend.save()) { if (act) replaceDoc(act) }
+        else { startBrowse(""); open("save", { name: Backend.suggestedName(), act: act }) } }
+    openDropped: function (paths) {
+        if (Backend.batchState.on) return
+        sheet = ""
+        replaceDoc(function () { Backend.open(paths[0]) }) }
+    // Closing the window: a save still going is finished first, and changes that aren't saved are asked about (quitting asks the
+    // window to close too; the demo has nothing to lose, and just goes)
+    property bool closeNow: false
+    onClosing: function (c) {
+        if (demo || closeNow || !Backend.hasDoc || Backend.batchState.on || !(Backend.saving || Backend.dirty)) return
+        c.accepted = false
+        replaceDoc(function () { Backend.closeDoc(); win.closeNow = true; win.close() }) }
     Shortcut { sequences: [StandardKey.Undo]; enabled: win.keysFree; onActivated: Backend.undo() }
     Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; enabled: win.keysFree; onActivated: Backend.redo() }
     Shortcut { sequences: [StandardKey.New]; enabled: win.sheet === "" && !Backend.batchState.on; onActivated: win.open("new") }
     Shortcut { sequences: [StandardKey.Open]; enabled: win.sheet === "" && !Backend.batchState.on; onActivated: { win.startBrowse(""); win.open("open") } }
-    Shortcut { sequences: [StandardKey.Save]; enabled: win.sheet === "" && !Backend.batchState.on; onActivated: if (Backend.hasDoc && !Backend.save()) { win.startBrowse(""); win.open("save", { name: Backend.suggestedName() }) } }
+    Shortcut { sequences: [StandardKey.Save]; enabled: win.sheet === "" && !Backend.batchState.on; onActivated: if (Backend.hasDoc) win.save(null) }
     Shortcut { sequence: "Ctrl+Shift+S"; enabled: win.sheet === "" && !Backend.batchState.on; onActivated: if (Backend.hasDoc) { win.startBrowse(""); win.open("save", { name: Backend.suggestedName() }) } }
     Shortcut { sequence: "Ctrl+E"; enabled: win.sheet === "" && !Backend.batchState.on; onActivated: if (Backend.hasDoc) { win.startBrowse(""); win.open("export", { name: Backend.suggestedName(), format: "png", quality: 0.9 }) } }
     Shortcut { sequences: [StandardKey.Copy]; enabled: win.keysFree && !win.textOpen; onActivated: Backend.copy(false) }
@@ -192,12 +217,12 @@ GlassWindow {
     islands: [
         // the file island, next to the name
         Island { id: fileIsland; visible: true; x: win.lifted ? win.titleEnd + 10 : 120; y: win.topY
-            Label { visible: Backend.hasDoc; text: Backend.docName + (Backend.dirty ? "  •" : ""); font.pixelSize: 12; secondary: true; leftPadding: 6; rightPadding: 4
+            Label { visible: Backend.hasDoc; text: Backend.docName + (Backend.saving ? "  saving…" : Backend.dirty ? "  •" : ""); font.pixelSize: 12; secondary: true; leftPadding: 6; rightPadding: 4
                 width: Math.min(implicitWidth, 200); elide: Text.ElideMiddle; anchors.verticalCenter: parent.verticalCenter }
             Seg { icon: "list"; tip: "Menu"; on: win.menuOpen; onClicked: win.menuOpen = !win.menuOpen }
             Seg { icon: "plus"; tip: "New (Ctrl+N)"; onClicked: win.open("new") }
             Seg { icon: "folder"; tip: "Open (Ctrl+O)"; onClicked: { win.startBrowse(""); win.open("open") } }
-            Seg { visible: Backend.hasDoc; icon: "download"; tip: "Save (Ctrl+S)"; onClicked: if (!Backend.save()) { win.startBrowse(""); win.open("save", { name: Backend.suggestedName() }) } }
+            Seg { visible: Backend.hasDoc; icon: "download"; tip: "Save (Ctrl+S)"; onClicked: win.save(null) }
             Seg { visible: Backend.hasDoc; icon: "share"; tip: "Export (Ctrl+E)"; onClicked: { win.startBrowse(""); win.open("export", { name: Backend.suggestedName(), format: "png", quality: 0.9 }) } }
             IslandGap { visible: Backend.hasDoc }
             Seg { visible: Backend.hasDoc; icon: "undo"; tip: "Undo (Ctrl+Z)" + (Backend.steps.length ? ": " + Backend.steps[Backend.steps.length - 1] : ""); enabled: Backend.canUndo; opacity: enabled ? 1 : 0.4; onClicked: Backend.undo() }
@@ -958,7 +983,7 @@ GlassWindow {
                               + "  " + (win.sheetData.picked || []).length + " chosen." } }
                 Row { anchors { right: parent.right; rightMargin: 20; bottom: parent.bottom; bottomMargin: 18 } spacing: 8
                     Btn { text: card.kind === "history" ? "Done" : "Cancel"; visible: card.kind !== "new" || Backend.hasDoc; onClicked: win.sheet = "" }
-                    Btn { visible: card.kind === "discard"; text: "Save First"; onClicked: { if (Backend.save()) win.finishSheet(); else { win.startBrowse(""); win.open("save", { name: Backend.suggestedName() }) } } }
+                    Btn { visible: card.kind === "discard"; text: "Save First"; onClicked: { var act = win.sheetData.act; win.sheet = ""; win.save(act) } }
                     Btn { id: okBtn; primary: true; visible: ["custom", "canvas", "imagesize", "filter", "feather", "grow", "strokesel", "smoothsel", "refinesel", "bordersel", "rename", "save", "export", "range", "gradedit", "keepaction", "merge", "batch", "discard"].indexOf(card.kind) >= 0
                         danger: card.kind === "discard" || !!win.sheetData.replacing
                         enabled: card.kind !== "merge" || (win.sheetData.picked || []).length >= 2
@@ -1155,6 +1180,6 @@ GlassWindow {
             // a file of that name there already: asked once, in the sheet, before it's written over (it was, without a word)
             if (Backend.fileExists(to) && d.replacing !== to) { sheetData = Object.assign({}, d, { replacing: to }); return }
             sheet = ""
-            if (k === "save") Backend.saveAs(to); else Backend.exportAs(to, 90) }   // (only a picture's own ending comes off: my.photo stays my.photo)
+            if (k === "save") { Backend.keepAs(to); if (d.act) replaceDoc(d.act) } else Backend.exportAs(to, 90) }   // (only a picture's own ending comes off: my.photo stays my.photo)
     }
 }

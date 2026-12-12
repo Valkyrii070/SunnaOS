@@ -32,6 +32,7 @@ PRESETS = [("Screen", 1920, 1080), ("4K screen", 3840, 2160), ("Square post", 10
            ("Letter at 300 dpi", 2550, 3300), ("App icon", 1024, 1024), ("Banner", 1500, 500), ("Phone wallpaper", 1290, 2796)]
 MIP_FROM = 2_000_000           # pictures with at least this many pixels are shown from smaller copies when zoomed out
 _HISTORY_POOL = None
+_SAVE_POOL = None              # one thread writes Easel's files, one after another: two saves of a file can't overlap
 
 
 def history_budget() -> int:
@@ -99,6 +100,7 @@ class Easel(QObject):
     cursorMoved = Signal()
     said = Signal(str, bool)
     editText = Signal(str, float, float)    # the text shape to edit, and where (document pixels)
+    kept = Signal(bool)                     # a save has finished: it worked, or it didn't (`said` has said why)
     _call = Signal(object)
 
     def __init__(self, demo: bool = False, target: str = ""):
@@ -152,6 +154,10 @@ class Easel(QObject):
         self._dabs = {}
         self._cursor = ""
         self._call.connect(lambda fn: fn())
+        self._saves = []                                         # saves and recovery copies not finished yet, the first being written
+        app = QGuiApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self.leaving)
         try:
             prefs = json.loads(PREFS.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -182,7 +188,10 @@ class Easel(QObject):
     docH = Property(int, lambda self: self.doc.h if self.doc else 0, notify=changed)
     # edited since it was saved (or opened): the picture's state isn't the one saved. Undo or Redo back to exactly the saved
     # picture is "saved" again. (Each state of the picture has a number; a step of history keeps the number of the state it holds.)
-    dirty = Property(bool, lambda self: self.doc is not None and getattr(self, "_sid", 0) != getattr(self, "_saved_sid", 0), notify=changed)
+    # A slider still moving after a save belongs to the step it began before it, so the picture's own number counts too.
+    dirty = Property(bool, lambda self: self.doc is not None and (getattr(self, "_sid", 0) != getattr(self, "_saved_sid", 0)
+                                                                  or getattr(self.doc, "saved_state", None) not in (None, self.doc.state)), notify=changed)
+    saving = Property(bool, lambda self: any(not s["copy"] for s in self._saves), notify=changed)
     toolName = Property(str, lambda self: self.tool, notify=changed)
     personaName = Property(str, lambda self: self.persona, notify=changed)
     tools = Property("QVariantList", lambda self: [{"id": t, "name": TOOL_NAMES[t], "key": TOOL_KEYS.get(t, "")} for t in (PIXEL_TOOLS if self.persona == "pixel" else VECTOR_TOOLS)], notify=changed)
@@ -704,11 +713,15 @@ class Easel(QObject):
 
     @Slot(result=bool)
     def save(self) -> bool:
+        """Save the picture where it's kept, in the background (`kept` says how it went). False: it has no place yet."""
         if not self.doc:
             return False
-        if not self.doc.path:
+        going = [s["path"] for s in self._saves if s["doc"] is self.doc and not s["copy"]]     # (its first save may still be going)
+        path = going[-1] if going else self.doc.path
+        if not path:
             return False                                            # the window asks where
-        return self.saveAs(self.doc.path)
+        self.keepAs(path)
+        return True
 
     @Slot(str, result=bool)
     def fileExists(self, path: str) -> bool:
@@ -718,30 +731,123 @@ class Easel(QObject):
         except (OSError, ValueError):
             return False
 
-    @Slot(str, result=bool)
-    def saveAs(self, path: str) -> bool:
+    @Slot(str)
+    def keepAs(self, path: str) -> None:
+        """Save the picture as `path`, in the background: the window stays free, and `kept` says how it went."""
         if self.doc is None:
-            return False
+            return
         path = path.replace("file://", "")
         if not path.endswith(".easel"):
             path += ".easel"
         if self._demo:
-            self.doc.path = path
+            self.doc.path, self.doc.saved_state, self._saved_sid = path, self.doc.state, getattr(self, "_sid", 0)
             self.said.emit(f"Saved “{Path(path).name}”.", False)
             self.changed.emit()
-            return True
-        try:
-            Path(path).parent.mkdir(parents=True, exist_ok=True)
-            self.doc.save_easel(path)
-        except Exception as err:                                     # noqa: BLE001  (any failure is said; it isn't marked saved)
-            self.said.emit(f"Couldn't save: {getattr(err, 'strerror', None) or err}", True)
+            self.kept.emit(True)
+            return
+        if self._drag is not None:
+            self._settle()                                           # (Ctrl+S in the middle of a stroke: as far as it got)
+        if self._xform is not None:
+            self.applyTransform()                                    # (what's on screen is what's saved, as for any other command)
+        self._save_later(path)
+
+    @Slot(str, result=bool)
+    def saveAs(self, path: str) -> bool:
+        """Save the picture as `path` and wait for it (for scripts and tests; the window uses save and keepAs)."""
+        if self.doc is None:
             return False
-        self._saved_sid = getattr(self, "_sid", 0)
-        self._forget_recovery()                                      # saved: the recovery copy isn't needed
-        self._remember(path)
-        self.changed.emit()
-        self.said.emit(f"Saved “{Path(path).name}”.", False)
+        self.keepAs(path)
+        if self._saves:
+            last = self._saves[-1]
+            self._wait_saves()
+            return last["good"]
         return True
+
+    # Saving happens on a thread of its own: packing a big picture takes seconds, and the window stood still for all of
+    # them. What's saved is the picture as it was when Save was pressed (Document.still); what's done meanwhile is kept.
+    def _save_later(self, path: str, copy: str = "") -> None:
+        """Have the picture as it is now written to `path`, after whatever is being written already. `copy`: this is
+        the recovery copy of that name, not a save."""
+        # one asked for earlier that hasn't begun: this one has all it had, so only one picture is ever kept waiting
+        self._saves = [s for s in self._saves if s["future"] is not None or s["doc"] is not self.doc or s["path"] != path]
+        self._saves.append({"doc": self.doc, "sid": getattr(self, "_sid", 0), "state": self.doc.state, "still": self.doc.still(), "path": path,
+                            "copy": copy, "was": self.doc.path, "good": False, "over": False, "future": None})
+        self._start_save()
+        self.changed.emit()
+
+    def _start_save(self) -> None:
+        global _SAVE_POOL
+        if not self._saves or self._saves[0]["future"] is not None:
+            return
+        if _SAVE_POOL is None:
+            from concurrent.futures import ThreadPoolExecutor
+            _SAVE_POOL = ThreadPoolExecutor(1, thread_name_prefix="easel-save")
+        s = self._saves[0]
+
+        def work():
+            still, s["still"] = s["still"], None                     # (let go of as soon as it's written)
+            try:
+                still.save_easel(s["path"])
+                if s["copy"]:
+                    about = {"name": Path(s["was"]).name if s["was"] else "Untitled", "was": s["was"] or ""}
+                    Path(s["path"]).with_suffix(".json").write_text(json.dumps(about), encoding="utf-8")
+                return None
+            except Exception as err:                                 # noqa: BLE001  (any failure is said; it isn't marked saved)
+                return f"{getattr(err, 'strerror', None) or err}"
+
+        def told(_future):
+            try:
+                self._call.emit(lambda: self._save_done(s))
+            except RuntimeError:                                     # (Easel itself has gone meanwhile)
+                pass
+        s["future"] = _SAVE_POOL.submit(work)
+        s["future"].add_done_callback(told)
+
+    def _save_done(self, s: dict) -> None:
+        """On the window's thread, once the file is written (or couldn't be)."""
+        if s["over"]:                                                # (it was waited for, and dealt with then)
+            return
+        err = s["future"].result()
+        s["over"], s["good"] = True, err is None
+        self._saves.remove(s)
+        self._start_save()
+        aside = self._batch["kept"] if self._batch is not None else (None,)      # (a folder being worked through: the picture is put by)
+        here = s["doc"] is self.doc or s["doc"] is aside[0]
+        if s["copy"]:
+            if not here or s["copy"] != self._doc_key:                # closed on purpose while it was being written
+                self._forget_recovery(s["copy"])
+            elif s["good"]:
+                self._auto_sid = (s["sid"], s["state"])
+            return
+        if not s["good"]:
+            self.changed.emit()
+            self.said.emit(f"Couldn't save: {err}", True)
+            self.kept.emit(False)
+            return
+        s["doc"].path, s["doc"].saved_state = s["path"], s["state"]
+        if s["doc"] is self.doc:
+            self._saved_sid = s["sid"]                               # (changes made while it was written are still unsaved)
+        elif here:
+            self._batch["kept"] = (*aside[:4], s["sid"])
+        if here:
+            self._forget_recovery()                                  # saved: the recovery copy isn't needed
+            self._auto_sid = None
+        self._remember(s["path"])
+        self.changed.emit()
+        self.said.emit(f"Saved “{Path(s['path']).name}”.", False)
+        self.kept.emit(True)
+
+    def _wait_saves(self) -> None:
+        """Wait for everything being written, and deal with how it went."""
+        while self._saves:
+            s = self._saves[0]
+            s["future"].result()
+            self._save_done(s)
+
+    @Slot()
+    def leaving(self) -> None:
+        """Easel is closing: a save still going is finished first."""
+        self._wait_saves()
 
     @Slot(str, int)
     def exportAs(self, path: str, quality: int) -> None:
@@ -784,19 +890,9 @@ class Easel(QObject):
         d = self.doc
         if d is None or self._demo or not self.dirty or self._batch is not None or self._drag is not None or self._xform is not None:
             return
-        if getattr(self, "_auto_sid", None) == self._sid:            # (nothing new since the last copy)
+        if getattr(self, "_auto_sid", None) == (self._sid, d.state) or self._saves:   # (nothing new since the last copy; or busy writing: next time)
             return
-        target = RECOVERY / f"{self._doc_key}.easel"
-        was = d.path
-        try:
-            RECOVERY.mkdir(parents=True, exist_ok=True)
-            d.save_easel(str(target))
-            (RECOVERY / f"{self._doc_key}.json").write_text(json.dumps({"name": Path(was).name if was else "Untitled", "was": was or ""}), encoding="utf-8")
-            self._auto_sid = self._sid
-        except Exception:                                            # noqa: BLE001  (a copy that can't be made: the picture is untouched)
-            pass
-        finally:
-            d.path = was
+        self._save_later(str(RECOVERY / f"{self._doc_key}.easel"), self._doc_key)    # (one that can't be made: the picture is untouched)
 
     def _forget_recovery(self, key: str = None) -> None:
         for ext in (".easel", ".json"):
