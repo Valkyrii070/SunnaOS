@@ -6,14 +6,20 @@ Two rules, each learned the hard way:
     and some swallowed the error and carried on as if saved).
   - A file that's there but can't be read is never taken for an empty one: it was read as "nothing yet", and the
     next save made the loss permanent. It's moved aside (name.damaged-<time>), and the app says so.
+
+And where several programs change one file (the settings, the calendar): the file is read, changed and written under one
+lock, so nobody writes back what they read before someone else's change. update_json does it at once; a window, which
+must never wait for a lock, hands its changes to a Later.
 """
 import contextlib
+import copy
 import errno
 import hashlib
 import json
 import os
 import stat
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -339,3 +345,163 @@ def copy_file(src, dst, *, mode=None, preserve_mode: bool = False, preserve_time
             tmp.unlink(missing_ok=True)
             raise
     return copied, digest
+
+
+# ------------------------------------------------------------------------------------- one file, several programs
+class Busy(OSError):
+    """Another program has held the file's lock for longer than this one would wait."""
+
+
+@contextlib.contextmanager
+def locked(path, wait: float = None):
+    """One change to `path` at a time, across programs and threads: hold this round the whole read, change and write
+    (never round anything slow: the network, a question to someone). The lock is a file of its own beside it,
+    <name>.lock, which stays: `path` itself is replaced at each save. Waits for as long as it takes, or `wait` seconds
+    and then raises Busy. Not to be taken again for the same file by whoever holds it: that would wait for itself.
+
+    Where there's no locking (some network shares, a place that can't be written to) the change goes ahead without: the
+    save itself says if it can't be made."""
+    path = Path(path)
+    fd = -1
+    try:
+        import fcntl
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path.with_name(path.name + ".lock"), os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    except (ImportError, OSError):
+        fcntl = None
+    try:
+        until = None if wait is None else time.monotonic() + wait
+        while fcntl is not None:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | (0 if until is None else fcntl.LOCK_NB))
+                break
+            except BlockingIOError:
+                if time.monotonic() >= until:
+                    raise Busy(errno.EAGAIN, "another program is still changing it", str(path)) from None
+                time.sleep(0.01)
+            except OSError:                                        # (no locks here)
+                break
+        yield
+    finally:
+        if fd >= 0:
+            os.close(fd)                                           # (which lets go of it)
+
+
+def _same(a, b) -> bool:
+    """The same JSON (Python alone would call 1 and true the same)."""
+    return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
+
+
+def update_json(path, change, default=None, *, kind=dict, wait: float = None, damaged=None, **how):
+    """Change a JSON file several programs keep: read it, `change(data)`, write it, all under its lock, so what another
+    program saved meanwhile stays. `change` alters the data in place, or returns what should be there instead. Nothing
+    is written when that comes to the same. Returns the data as it is now.
+
+    default    what to start from when there's no file yet ({} or [] if not given)
+    damaged    a file that can't be read is kept aside (read_json), and Damaged is raised; or, given this, the change
+               goes on from what damaged(error) returns: what the program still knows, never just "nothing"
+    wait, how  as for locked(), and as for write_json()
+
+    Raises OSError (Busy among them) when it couldn't be done; the file is then as it was."""
+    with locked(path, wait):
+        there = True
+        try:
+            data = read_json(path, kind=kind)
+            if data is None:
+                there, data = False, copy.deepcopy(default) if default is not None else kind()
+        except Damaged as err:
+            if damaged is None:
+                raise
+            there, data = False, copy.deepcopy(damaged(err))
+        before = copy.deepcopy(data)
+        data = _changed(data, change)
+        if not _same(before, data) or (not there and data):
+            write_json(path, data, **how)
+        return data
+
+
+def _changed(data, change):
+    new = change(data)
+    return data if new is None else new
+
+
+class Later:
+    """Changes to a JSON file from a program with a window: each is made by update_json, on a thread of its own, so the
+    window never waits for a lock or the disk. Until a change is in the file, read() shows it as if it were.
+
+    A change may be made more than once (to what's read here, then to the file), so it must come to the same the second
+    time: set a value, add a name that isn't there; never "one more". The thread isn't a daemon: closing the program
+    waits for its last changes, though not for a lock nobody lets go of.
+
+    One that couldn't be written (a full disk) is kept, and tried again with the next; `failed(error)` is told, on
+    that thread."""
+    WAIT = 5.0                                                     # seconds for the lock, each time it's tried
+
+    def __init__(self, path, *, failed=None, **how):
+        self._path, self._failed, self._how = Path(path), failed, how
+        self._waiting, self._running, self._guard = [], False, threading.Condition()
+
+    def change(self, change) -> None:
+        with self._guard:
+            self._waiting.append(change)
+            if self._running:
+                return
+            self._running = True
+        try:
+            threading.Thread(target=self._work, name=f"saving {self._path.name}").start()
+        except RuntimeError:                                       # (the program is already closing: no more threads)
+            self._work()
+
+    def read(self, default=None, kind=dict):
+        """The file as it will be: with the changes still on their way. Raises what reading it raises, except that a
+        damaged file is left where it is (ValueError): it may be someone's editor, half way through saving."""
+        with self._guard:
+            waiting = list(self._waiting)                          # (before the file: one written in between is in both)
+        try:
+            data = json.loads(self._path.read_bytes().decode("utf-8"))
+        except FileNotFoundError:
+            data = copy.deepcopy(default) if default is not None else kind()
+        if not isinstance(data, kind):
+            raise ValueError("not what this app keeps")
+        for change in waiting:
+            data = _changed(data, change)
+        return data
+
+    def settle(self, wait: float = 10.0) -> bool:
+        """Wait for the changes to be in the file (tests, and whatever is about to read it). False if they aren't."""
+        with self._guard:
+            self._guard.wait_for(lambda: not self._running, wait)
+            return not self._waiting
+
+    def _work(self) -> None:
+        while True:
+            with self._guard:
+                waiting = list(self._waiting)
+                if not waiting:
+                    self._running = False
+                    self._guard.notify_all()
+                    return
+
+            def every(data, waiting=waiting):
+                for change in waiting:
+                    data = _changed(data, change)
+                return data
+            try:
+                update_json(self._path, every, wait=self.WAIT, **self._how)
+            except Busy as err:
+                if threading.main_thread().is_alive():
+                    continue                                       # (its turn will come)
+                self._stop(err)
+                return
+            except Exception as err:                               # noqa: BLE001  (a full disk, a damaged file: kept for the next time)
+                self._stop(err)
+                return
+            with self._guard:
+                del self._waiting[:len(waiting)]
+
+    def _stop(self, err) -> None:
+        with self._guard:
+            self._running = False
+            self._guard.notify_all()
+        if self._failed is not None:
+            self._failed(err)

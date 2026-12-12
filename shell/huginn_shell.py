@@ -482,6 +482,7 @@ class Settings(QObject):
     def __init__(self, path: Path, realms: list, persist: bool = True):
         super().__init__()
         self._path, self._persist, self._values = path, persist, dict(self.DEFAULTS)
+        self._later, self._good = None, {}             # the changes on their way to the file; what it last held
         self._choices = {"menuStyle": ("one", "row", "dropdown", "inline"), "barStyle": ("islands", "plain"), "liveAt": ("top", "dock"), "dark": ("true", "false"), "realm": tuple(realms), "uiScale": self.SCALES,
                          "dockSize": ("36", "40", "44", "52", "60"), "hideStyle": ("drop", "line", "comet"), "overviewOpen": ("glide", "light"),
                          "inAppMotion": ("grow", "slide"), "adaptiveSync": ("auto", "off"), "gameTesting": ("auto", "on", "off"), "glass": ("full", "light", "off"),
@@ -494,7 +495,7 @@ class Settings(QObject):
         if persist:
             try:
                 path.parent.mkdir(parents=True, exist_ok=True)
-                # The folder tells of the file being replaced (how every Huginn process saves it, save_atomically);
+                # The folder tells of the file being replaced (how every Huginn process saves it, huginn_store);
                 # the file itself of being written over in place (anything else that edits it).
                 self._watcher.addPath(str(path.parent))
                 self._watcher.directoryChanged.connect(self._reload)
@@ -509,8 +510,12 @@ class Settings(QObject):
 
     def _load(self) -> None:
         try:
-            saved = json.loads(self._path.read_text(encoding="utf-8"))
+            if self._later is not None:                # (with our own changes that aren't in the file yet)
+                saved = self._later.read()
+            else:
+                saved = json.loads(self._path.read_text(encoding="utf-8"))
             self._values.update({k: v for k, v in saved.items() if self._allowed(k, v)})
+            self._good = saved
         except (OSError, ValueError, AttributeError):
             pass
 
@@ -660,12 +665,20 @@ class Settings(QObject):
         self.changed.emit()
         if self._persist:
             try:
-                _store().write_json(self._path, self._values, mode=None, indent=2)
-                self._watch_file()
+                self._save(key, value)
                 if key == "realm":
                     write_look(value)
-            except (OSError, ImportError) as err:
+            except ImportError as err:
                 print(f"Could not save settings: {err}", file=sys.stderr)
+
+    def _save(self, key: str, value: str) -> None:
+        """This one setting, into the file as it is by then: the others in it may be newer than what's known here. On a
+        thread of its own (huginn_store.Later), so nothing on the screen waits for another program's turn."""
+        if self._later is None:
+            # a damaged file is kept aside, and the settings carry on from what it last held
+            self._later = _store().Later(self._path, mode=None, indent=2, damaged=lambda err: dict(self._good),
+                                         failed=lambda err: print(f"Could not save settings: {err}", file=sys.stderr))
+        self._later.change(lambda data: data.update({key: value}))
 
 
 def _store():

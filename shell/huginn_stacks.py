@@ -13,6 +13,7 @@ import json
 import mimetypes
 import os
 import shutil
+import sys
 import time
 from pathlib import Path
 from urllib.parse import urlparse
@@ -101,6 +102,17 @@ def origin_of(path: Path) -> str:
         return ""
 
 
+def store():
+    """apps/huginn_store.py, which saves files (Today uses this too)."""
+    for d in (Path(__file__).resolve().parent.parent / "apps", Path("/usr/share/huginn-apps")):
+        if (d / "huginn_store.py").exists():
+            if str(d) not in sys.path:
+                sys.path.append(str(d))
+            break
+    import huginn_store
+    return huginn_store
+
+
 class Stacks(QObject):
     changed = Signal()
     landed = Signal(str, str, str)          # a file arrived: the stack's folder, the file, its kind (the dock flies it in)
@@ -109,6 +121,7 @@ class Stacks(QObject):
         super().__init__()
         self._demo = demo
         self._icon = icon or (lambda key: "")
+        self._later = None                   # changes on their way to stacks.json (_save)
         self._cfg = {"folders": [str(Path.home() / "Downloads")], "sort": "date", "view": "list", "clear30": False}
         self._stacks: list = []
         self._known: dict = {}               # folder -> names already seen (a new one is a landing)
@@ -125,11 +138,7 @@ class Stacks(QObject):
             self._desk_places = {str(k): [int(v[0]), int(v[1])] for k, v in kept.items() if isinstance(v, list) and len(v) == 2}
         except (OSError, ValueError, TypeError, AttributeError):
             pass
-        try:
-            saved = json.loads(CONFIG.read_text(encoding="utf-8"))
-            self._cfg.update({k: v for k, v in saved.items() if k in self._cfg})
-        except (OSError, ValueError):
-            pass
+        self._cfg = self._read_cfg()
         try:
             self._desk_folder.mkdir(parents=True, exist_ok=True)
         except OSError:
@@ -250,14 +259,7 @@ class Stacks(QObject):
 
     def _save_places(self) -> None:
         try:
-            import sys
-            for d in (Path(__file__).resolve().parent.parent / "apps", Path("/usr/share/huginn-apps")):
-                if (d / "huginn_store.py").exists():
-                    if str(d) not in sys.path:
-                        sys.path.append(str(d))
-                    break
-            import huginn_store
-            huginn_store.write_json(DESK_PLACES, self._desk_places, mode=None)
+            store().write_json(DESK_PLACES, self._desk_places, mode=None)
         except (OSError, ImportError):
             pass
 
@@ -265,23 +267,30 @@ class Stacks(QObject):
         if any(s["busy"] for s in self._stacks):
             self.refresh()
 
-    def _reload_cfg(self) -> None:
+    def _read_cfg(self) -> dict:
+        """What's chosen: the file's, with this dock's own changes that aren't in it yet."""
         try:
-            saved = json.loads(CONFIG.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return
-        new = dict(self._cfg)
-        new.update({k: v for k, v in saved.items() if k in self._cfg})
+            saved = self._later.read() if self._later is not None else json.loads(CONFIG.read_text(encoding="utf-8"))
+            return {**self._cfg, **{k: v for k, v in saved.items() if k in self._cfg}}
+        except (OSError, ValueError, AttributeError):
+            return self._cfg
+
+    def _reload_cfg(self) -> None:
+        new = self._read_cfg()
         if new != self._cfg:
             self._cfg = new
             self.refresh()
 
-    def _save(self) -> None:
-        try:
-            CONFIG.parent.mkdir(parents=True, exist_ok=True)
-            CONFIG.write_text(json.dumps(self._cfg, indent=1), encoding="utf-8")
-        except OSError:
-            pass
+    def _save(self, change) -> None:
+        """One change, into stacks.json as it is by then (Settings changes it too), without the dock waiting for it."""
+        if self._later is None:
+            try:
+                self._later = store().Later(CONFIG, mode=None, indent=1, damaged=lambda err: dict(self._cfg),
+                                             failed=lambda err: print(f"Could not save the dock's stacks: {err}", file=sys.stderr))
+            except ImportError:
+                return
+        self._later.change(change)
+        self._cfg = self._read_cfg()
 
     def _clear_old(self) -> None:
         """Clear out: downloads older than 30 days go to the Bin (only if turned on)."""
@@ -385,23 +394,28 @@ class Stacks(QObject):
         folder = QUrl(url).toLocalFile() if "://" in url else url
         if not folder or not os.path.isdir(folder) or folder in self._cfg["folders"]:
             return False
-        self._cfg["folders"].append(folder)
-        self._save()
+        shown = list(self._cfg["folders"])                         # (for a file that doesn't say yet)
+
+        def add(data: dict) -> None:
+            have = data.get("folders", shown)
+            if folder not in have:
+                data["folders"] = [*have, folder]
+        self._save(add)
         self.refresh()
         return True
 
     @Slot(str)
     def removeFolder(self, folder: str) -> None:
         if folder in self._cfg["folders"] and Path(folder) != Path.home() / "Downloads":
-            self._cfg["folders"].remove(folder)
-            self._save()
+            shown = list(self._cfg["folders"])
+            self._save(lambda data: data.update(folders=[f for f in data.get("folders", shown) if f != folder]))
             self.refresh()
 
     @Slot(str, str)
     def setOption(self, key: str, value: str) -> None:
         if key in ("sort", "view") or key == "clear30":
-            self._cfg[key] = value == "true" if key == "clear30" else value
-            self._save()
+            new = value == "true" if key == "clear30" else value
+            self._save(lambda data: data.update({key: new}))
             self.refresh()
             if key == "clear30" and self._cfg[key]:
                 self._clear_old()

@@ -148,13 +148,8 @@ class Today(QObject):
         self._demo = demo
         self._settings = settings
         self._cfg = {"islands": {"month": True, "weather": True, "agenda": True, "clocks": True}, "clocks": ["Reykjavík", "New York", "Tokyo"]}
-        try:
-            saved = json.loads(CONFIG.read_text(encoding="utf-8"))
-            self._cfg["islands"].update(saved.get("islands", {}))
-            if isinstance(saved.get("clocks"), list):
-                self._cfg["clocks"] = [c for c in saved["clocks"] if c in ZONES][:4]
-        except (OSError, ValueError, AttributeError):
-            pass
+        self._later = None                             # changes on their way to today.json (_save)
+        self._cfg = self._read_cfg()
         t = dt.date.today()
         self._year, self._month, self._picked = t.year, t.month, ""
         self._calendar = None
@@ -174,15 +169,20 @@ class Today(QObject):
         self._tick.start()
         QTimer.singleShot(1200, self.refresh)
 
-    def _reload_cfg(self) -> None:
+    def _read_cfg(self) -> dict:
+        """What's chosen: the file's, with changes made here that aren't in it yet."""
         try:
-            saved = json.loads(CONFIG.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return
-        islands = {**self._cfg["islands"], **saved.get("islands", {})}
-        clocks = [c for c in saved.get("clocks", self._cfg["clocks"]) if c in ZONES][:4]
-        if islands != self._cfg["islands"] or clocks != self._cfg["clocks"]:
-            self._cfg["islands"], self._cfg["clocks"] = islands, clocks
+            saved = self._later.read() if self._later is not None else json.loads(CONFIG.read_text(encoding="utf-8"))
+            clocks = saved.get("clocks", self._cfg["clocks"])
+            return {"islands": {**self._cfg["islands"], **saved.get("islands", {})},
+                    "clocks": [c for c in clocks if c in ZONES][:4] if isinstance(clocks, list) else self._cfg["clocks"]}
+        except (OSError, ValueError, AttributeError, TypeError):
+            return self._cfg
+
+    def _reload_cfg(self) -> None:
+        new = self._read_cfg()
+        if new != self._cfg:
+            self._cfg = new
             self.changed.emit()
 
     # ---- reading
@@ -400,18 +400,23 @@ class Today(QObject):
     @Slot(str, bool)
     def setIsland(self, name: str, on: bool) -> None:
         if name in self._cfg["islands"]:
-            self._cfg["islands"][name] = on
-            self._save()
+            shown = dict(self._cfg["islands"])                     # (for a file that doesn't say yet)
+            self._save(lambda data: data.setdefault("islands", dict(shown)).update({name: on}))
 
     @Slot("QVariantList")
     def setClocks(self, cities: list) -> None:
-        self._cfg["clocks"] = [c for c in cities if c in ZONES][:4]
-        self._save()
+        clocks = [c for c in cities if c in ZONES][:4]
+        self._save(lambda data: data.update(clocks=clocks))
 
-    def _save(self) -> None:
-        try:
-            CONFIG.parent.mkdir(parents=True, exist_ok=True)
-            CONFIG.write_text(json.dumps(self._cfg, indent=1, ensure_ascii=False), encoding="utf-8")
-        except OSError:
-            pass
+    def _save(self, change) -> None:
+        """One change, into today.json as it is by then (Settings changes it too), without the shell waiting for it."""
+        if self._later is None:
+            from huginn_stacks import store
+            try:
+                self._later = store().Later(CONFIG, mode=None, indent=1, damaged=lambda err: dict(self._cfg),
+                                             failed=lambda err: print(f"Could not save Today's choices: {err}", file=sys.stderr))
+            except ImportError:
+                return
+        self._later.change(change)
+        self._cfg = self._read_cfg()
         self.changed.emit()

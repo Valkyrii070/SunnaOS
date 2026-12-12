@@ -2,8 +2,8 @@
 (~/.config/huginn-shell/stacks.json) and Today (today.json). The shell watches both and follows changes."""
 from __future__ import annotations
 
-import json
 import os
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, Signal, Slot
@@ -13,20 +13,19 @@ STACKS, TODAY = CONFIG / "stacks.json", CONFIG / "today.json"
 CITIES = ["Reykjavík", "London", "Paris", "Berlin", "New York", "Chicago", "Los Angeles", "Tokyo", "Sydney", "Singapore", "Dubai", "São Paulo"]
 
 
-def _read(path: Path, default: dict) -> dict:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return {**default, **data} if isinstance(data, dict) else dict(default)
-    except (OSError, ValueError):
-        return dict(default)
-
-
-def _write(path: Path, data: dict) -> None:
+def _later(path: Path, known):
+    """Changes to one of those files: each into the file as it is by then (the dock changes it too), never waiting for it
+    in the window. `known`: what Settings last read, to go on from if the file is damaged."""
     import huginn_store
+    return huginn_store.Later(path, mode=None, indent=1, damaged=lambda err: known(),
+                              failed=lambda err: print(f"Could not save {path.name}: {err}", file=sys.stderr))
+
+
+def _read(later, default: dict) -> dict:
     try:
-        huginn_store.write_json(path, data, mode=None, indent=1)
-    except OSError:
-        pass
+        return {**default, **later.read()}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return dict(default)
 
 
 class DeskPrefs(QObject):
@@ -34,38 +33,39 @@ class DeskPrefs(QObject):
 
     def __init__(self):
         super().__init__()
-        self._stacks = _read(STACKS, {"folders": [str(Path.home() / "Downloads")], "sort": "date", "view": "list", "clear30": False})
-        self._today = _read(TODAY, {"islands": {"month": True, "weather": True, "agenda": True, "clocks": True}, "clocks": ["Reykjavík", "New York", "Tokyo"]})
+        self._stacks_file, self._today_file = _later(STACKS, lambda: self._stacks), _later(TODAY, lambda: self._today)
+        self._stacks = _read(self._stacks_file, {"folders": [str(Path.home() / "Downloads")], "sort": "date", "view": "list", "clear30": False})
+        self._today = _read(self._today_file, {"islands": {"month": True, "weather": True, "agenda": True, "clocks": True}, "clocks": ["Reykjavík", "New York", "Tokyo"]})
 
     def _fresh(self) -> None:   # the dock may have changed them meanwhile (a folder added); start from what's saved
-        self._stacks = _read(STACKS, self._stacks)
-        self._today = _read(TODAY, self._today)
+        self._stacks = _read(self._stacks_file, self._stacks)
+        self._today = _read(self._today_file, self._today)
 
     @Slot(str, str)
     def setStack(self, key: str, value: str) -> None:
+        if key in ("sort", "view", "clear30"):
+            new = value == "true" if key == "clear30" else value
+            self._stacks_file.change(lambda data: data.update({key: new}))
         self._fresh()
-        if key in ("sort", "view"):
-            self._stacks[key] = value
-        elif key == "clear30":
-            self._stacks[key] = value == "true"
-        _write(STACKS, self._stacks)
         self.changed.emit()
 
     @Slot(str, bool)
     def setIsland(self, name: str, on: bool) -> None:
+        shown = dict(self._today.get("islands", {}))               # (for a file that doesn't say yet)
+        self._today_file.change(lambda data: data.setdefault("islands", dict(shown)).update({name: on}))
         self._fresh()
-        self._today.setdefault("islands", {})[name] = on
-        _write(TODAY, self._today)
         self.changed.emit()
 
     @Slot(str, bool)
     def setClock(self, city: str, on: bool) -> None:
+        shown = list(self._today.get("clocks", []))                # (for a file that doesn't say yet)
+
+        def change(data: dict) -> None:
+            clocks = data.get("clocks", shown)
+            if on != (city in clocks):
+                data["clocks"] = ([c for c in clocks if c != city] + ([city] if on else []))[:4]
+        self._today_file.change(change)
         self._fresh()
-        clocks = [c for c in self._today.get("clocks", []) if c != city]
-        if on:
-            clocks.append(city)
-        self._today["clocks"] = clocks[:4]
-        _write(TODAY, self._today)
         self.changed.emit()
 
     stacks = Property("QVariantMap", lambda self: self._stacks, notify=changed)

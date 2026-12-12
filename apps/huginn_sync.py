@@ -669,18 +669,25 @@ class Local:
         return {bifrost_item_id("setting", k): {"k": k, "v": v} for k, v in self._read_settings().items() if self._shared(k, v)}
 
     def apply_settings(self, changes: dict) -> None:
-        data = self._read_settings()
-        known = {bifrost_item_id("setting", k): k for k in data}
-        before = dict(data)
-        for item_id, change in changes.items():
-            if change is None:
-                if item_id in known and self._shared(known[item_id], data.get(known[item_id])):
-                    data.pop(known[item_id], None)
-            elif isinstance(change.get("k"), str) and self._shared(change["k"], change.get("v")):
-                data[change["k"]] = change.get("v")
-        if data != before:
-            import huginn_store
-            huginn_store.write_json(self.settings, data, mode=0o600, indent=1)  # the shell and the apps watch it, and follow
+        def change_them(data: dict) -> None:
+            known = {bifrost_item_id("setting", k): k for k in data}
+            for item_id, change in changes.items():
+                if change is None:
+                    if item_id in known and self._shared(known[item_id], data.get(known[item_id])):
+                        data.pop(known[item_id], None)
+                elif isinstance(change.get("k"), str) and self._shared(change["k"], change.get("v")):
+                    data[change["k"]] = change.get("v")
+        import huginn_store                                       # (the shell and the apps watch the file, and follow)
+        huginn_store.update_json(self.settings, change_them, damaged=lambda err: {}, mode=0o600, indent=1)
+
+    def restore_settings(self, known: dict) -> None:
+        """Nothing takes a setting out of the file on purpose, so ones that were synced and aren't in it any more mean the
+        file was lost, or damaged and kept aside, or written by a version that doesn't know them. They're put back as
+        they were: taken for deletions, they'd be deleted on every other computer too."""
+        here = {bifrost_item_id("setting", k) for k in self._read_settings()}
+        lost = {i: r["x"] for i, r in known.items() if not r.get("del") and isinstance(r.get("x"), dict) and i not in here}
+        if lost:
+            self.apply_settings(lost)
 
     # together
     def scan(self, collections) -> dict:
@@ -1136,6 +1143,8 @@ class Sync:
 
     def _scan(self, collections, now: float) -> None:
         known = self.state["known"]
+        if "settings" in collections and known.get("settings"):
+            self.local.restore_settings(known["settings"])
         current = self.local.scan(collections)
         if "notes" in current:
             current["notes"] = with_parents(known.get("notes", {}), current["notes"])
