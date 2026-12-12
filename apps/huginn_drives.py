@@ -154,27 +154,29 @@ def _path(out: str) -> str:
 
 
 def kept(prefs: Path) -> list:
-    try:
-        got = json.loads(prefs.read_text(encoding="utf-8")).get("keepDrives", [])
-        return [str(u) for u in got if isinstance(u, str) and u][:16]
-    except (OSError, ValueError, AttributeError):
-        return []
+    import huginn_store
+
+    with huginn_store.locked(prefs, wait=5):
+        got = huginn_store.read_json(prefs, {}).get("keepDrives")
+    return [u for u in got if isinstance(u, str) and u][:16] if isinstance(got, list) else []
 
 
-def keep(prefs: Path, uuid: str, on: bool) -> None:
+def keep(prefs: Path, uuid: str, on: bool, *, later=None, wait=5) -> None:
     """Remember (or forget) a drive inside the computer to open at sign-in, in Files' own preferences file."""
     if not uuid:
         return
-    try:
-        data = json.loads(prefs.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        data = {}
-    now = [u for u in data.get("keepDrives", []) if isinstance(u, str) and u != uuid]
-    if on:
-        now.append(uuid)
-    data["keepDrives"] = now[-16:]
-    import huginn_store
-    huginn_store.write_json(prefs, data, mode=None)
+    def change(data):
+        got = data.get("keepDrives")
+        now = [u for u in got if isinstance(u, str) and u != uuid] if isinstance(got, list) else []
+        if on:
+            now.append(uuid)
+        data["keepDrives"] = now[-16:]
+
+    if later is not None:
+        later.change(change)
+    else:
+        import huginn_store
+        huginn_store.update_json(prefs, change, wait=wait, mode=None)
 
 
 def reopen_kept(prefs: Path, run=sh, tree: list = None) -> list:

@@ -1008,12 +1008,16 @@ class Session(QObject):
         are opened again here, in the background, without a password prompt. Encrypted ones wait for Files."""
         import threading
         import huginn_drives as hdrives
+        from huginn_store import Damaged
         prefs = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn/files.json"
-        if not hdrives.kept(prefs):
-            return
 
         def work():
-            for uuid, path in hdrives.reopen_kept(prefs):
+            try:
+                drives = hdrives.reopen_kept(prefs)
+            except (Damaged, OSError) as err:
+                print(f"huginn-sessiond: couldn't read remembered drives from Files. {err}", file=sys.stderr)
+                return
+            for uuid, path in drives:
                 if not path:
                     print(f"huginn-sessiond: couldn't open the drive {uuid} kept open in Files", file=sys.stderr)
         threading.Thread(target=work, daemon=True, name="kept-drives").start()

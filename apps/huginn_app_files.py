@@ -83,18 +83,31 @@ class Files(QObject):
         self._settle.timeout.connect(self._seen_change)
         self._watch.directoryChanged.connect(lambda _p: self._settle.start())
         self._prefs_file = DATA_HOME / "files.json" if persist else None
+        self._prefs_later = None
         prefs = {}
         if self._prefs_file:
+            import huginn_store
+
+            self._prefs_later = huginn_store.Later(self._prefs_file, mode=None,
+                                                   failed=lambda err: self.failed.emit(f"Couldn't save Files settings. {err}"))
             try:
-                prefs = json.loads(self._prefs_file.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                prefs = {}
+                with huginn_store.locked(self._prefs_file, wait=0):
+                    prefs = huginn_store.read_json(self._prefs_file, {})
+            except huginn_store.Busy:
+                try:
+                    prefs = self._prefs_later.read()
+                except (OSError, ValueError) as err:
+                    QTimer.singleShot(0, lambda err=err: self.failed.emit(f"Couldn't read Files settings. {err}"))
+            except (huginn_store.Damaged, OSError) as err:
+                QTimer.singleShot(0, lambda err=err: self.failed.emit(f"Couldn't read Files settings. {err}"))
         self._hidden = bool(prefs.get("hidden", False))
         self._grid = bool(prefs.get("grid", True))
         self._sort = prefs.get("sort") if prefs.get("sort") in ("name", "date", "size", "kind") else "name"
         self._down = bool(prefs.get("down", False))
-        self._servers = [str(a) for a in prefs.get("servers", []) if isinstance(a, str)][:6]
-        self._pins = [str(a) for a in prefs.get("pins", []) if isinstance(a, str)][:12]
+        servers, pins = prefs.get("servers"), prefs.get("pins")
+        self._servers = [a for a in servers if isinstance(a, str)][:6] if isinstance(servers, list) else []
+        self._pins = [a for a in pins if isinstance(a, str)][:12] if isinstance(pins, list) else []
+        self._saved_preferences = self._preferences()
         self._nearby, self._scanning = [], False
         self._clip, self._cut = [], False
         self._busy, self._job_text, self._progress, self._stop, self._worker = False, "", 0.0, False, None
@@ -125,14 +138,32 @@ class Files(QObject):
         else:
             self.changed.emit()
 
+    def _preferences(self) -> dict:
+        return {"hidden": self._hidden, "grid": self._grid, "sort": self._sort, "down": self._down,
+                "servers": list(self._servers), "pins": list(self._pins)}
+
     def _keep(self) -> None:
-        if not self._prefs_file:
+        if self._prefs_later is None:
+            return
+        now = self._preferences()
+        changed = {key: value for key, value in now.items() if value != self._saved_preferences[key]}
+        if changed:
+            self._saved_preferences = now
+            self._prefs_later.change(lambda data: data.update(changed))
+
+    def _remember_drive(self, uuid: str, on: bool) -> None:
+        import huginn_drives as hdrives
+        import huginn_store
+
+        if not self._prefs_later.settle(0):
+            hdrives.keep(self._prefs_file, uuid, on, later=self._prefs_later)
             return
         try:
-            self._prefs_file.parent.mkdir(parents=True, exist_ok=True)
-            self._prefs_file.write_text(json.dumps({"hidden": self._hidden, "grid": self._grid, "sort": self._sort, "down": self._down, "servers": self._servers, "pins": self._pins}), encoding="utf-8")
-        except OSError:
-            pass
+            hdrives.keep(self._prefs_file, uuid, on, wait=0)
+        except huginn_store.Busy:
+            hdrives.keep(self._prefs_file, uuid, on, later=self._prefs_later)
+        except (huginn_store.Damaged, OSError) as err:
+            self.failed.emit(f"Couldn't save the remembered drives. {err}")
 
     def _std(self, which) -> str:
         return QStandardPaths.writableLocation(which)
@@ -2247,7 +2278,7 @@ class Files(QObject):
                 self.failed.emit(note or "Couldn't open that drive.")
                 return
         if drive["internal"] and drive["uuid"] and self._prefs_file:   # opened again at sign-in, for a Steam library on it
-            hdrives.keep(self._prefs_file, drive["uuid"], True)
+            self._remember_drive(drive["uuid"], True)
         self._go(Path(drive["path"]))
         if note:
             self.said.emit(note)
@@ -2344,12 +2375,11 @@ class Files(QObject):
     def closeDrive(self, dev: str) -> None:
         """A drive inside the computer: close it (unmount, and lock it again if it's encrypted), and stop opening it
         at sign-in."""
-        import huginn_drives as hdrives
         drive = self._drive(dev, internal=True)
         if not drive:
             return
         if self._prefs_file and drive["uuid"]:
-            hdrives.keep(self._prefs_file, drive["uuid"], False)
+            self._remember_drive(drive["uuid"], False)
         if drive["mounted"]:
             self.eject(dev)
         else:
