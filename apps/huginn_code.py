@@ -1177,20 +1177,44 @@ class Doc:
         return ""
 
     def _in_place(self, target: Path, data: bytes) -> None:
-        """Write over the file itself (its folder takes no new files). What it held is kept in its earlier versions
-        first, so a write that stops halfway (a full disk) loses nothing; nothing is truncated before the new bytes
-        are there."""
-        try:
-            old = target.read_bytes()
-        except FileNotFoundError:
-            old = None
-        if old is not None:
+        """Keep a byte-for-byte recovery copy before changing a file in place."""
+        import huginn_store
+
+        limit = 2 * 1024 * 1024
+        with target.open("r+b", buffering=0) as f:
+            before = os.fstat(f.fileno())
+            old = f.read(limit + 1)
+            if before.st_size > limit or len(old) > limit:
+                raise OSError("A full backup could not be kept because the file is over 2 MB. Save to another location.")
+            if len(old) != before.st_size:
+                raise OSError("A full backup could not be kept because the file changed while it was read. Try saving again.")
+            try:
+                UNSAVED.mkdir(mode=0o700, parents=True, exist_ok=True)
+                backup = Path(tempfile.mkdtemp(prefix="save-", dir=UNSAVED)) / target.name
+                huginn_store.write_bytes(backup, old, mode=0o600)
+            except OSError as err:
+                raise OSError(f"A full backup could not be kept. Save to another location. ({err})") from err
             more.history_keep(str(target), old.decode("utf-8", "replace"))
-        with open(target, "r+b" if old is not None else "wb") as f:
-            f.write(data)
-            f.truncate()
-            f.flush()
-            os.fsync(f.fileno())
+            current = target.stat()
+            if (not os.path.samestat(before, current) or current.st_size != before.st_size
+                    or current.st_mtime_ns != before.st_mtime_ns or current.st_ctime_ns != before.st_ctime_ns):
+                raise OSError("The file changed while its backup was saved. Review the changes on disk and try again.")
+
+            def write(contents):
+                f.seek(0)
+                if f.write(contents) != len(contents):
+                    raise OSError("The file write was incomplete.")
+                f.truncate()
+                os.fsync(f.fileno())
+
+            try:
+                write(data)
+            except OSError as err:
+                try:
+                    write(old)
+                except OSError as restore:
+                    raise OSError(f"Couldn't restore the original file. Recovery copy: {backup} ({restore})") from err
+                raise OSError(f"The original file was restored. Recovery copy: {backup} ({err})") from err
 
 
 LONG_LINE = 20_000                                          # characters: a line longer than this is shown cut (see Doc.load)
