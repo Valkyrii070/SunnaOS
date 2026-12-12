@@ -132,7 +132,7 @@ GlassWindow {
     }
     // Huginn AI (Settings › AI): explain, fix, change or write code, on what's selected or else the whole file
     readonly property bool aiOn: aiPanel.on("code")
-    readonly property bool aiInline: aiOn && !!AI.state.inline                  // Huginn AI suggests code as you type
+    readonly property bool aiInline: aiOn && !!AI.state.inline && (demo || AI.state.onThisComputer)
     property var crumbs: []                                                     // the scopes the cursor is in: Shop › add
     function aiCode(mode, asked) {
         var v = view()
@@ -155,9 +155,14 @@ GlassWindow {
             now.replaceRange(a, b, t); now.selectRange(a, a + t.length); now.focusEditor()
         }
         var task = { explain: "explain-code", fix: "fix-code", edit: "edit-code", write: "write-code" }[mode]
-        var job = { task: task, text: mode === "write" ? asked : orig, extra: { lang: lang, problem: problem, ask: asked || "" }, mono: mode !== "explain",
+        var excerpt = mode === "write" ? asked : Backend.project.codeExcerpt(win.tab.path, text, orig)
+        var job = { task: task, text: excerpt,
+                    extra: { lang: lang, problem: problem, ask: asked || "" }, mono: mode !== "explain",
                     heading: { explain: "What it does", fix: "Fixed", edit: "Changed", write: "Written" }[mode] }
-        if (mode !== "explain") { job.accept = mode === "write" ? (all ? "Insert" : "Replace the Selection") : all ? "Replace the File" : "Replace"; job.onAccept = put }
+        if (mode === "write" || (mode !== "explain" && excerpt === orig)) {
+            job.accept = mode === "write" ? (all ? "Insert" : "Replace the Selection") : all ? "Replace the File" : "Replace"
+            job.onAccept = put
+        }
         aiPanel.run(job)
     }
     // New File: in an open folder, a name (its ending picks the language); with no folder, which language
@@ -352,7 +357,8 @@ GlassWindow {
         { name: "AI: Write Code…", key: "", ai: true, run: function () { win.ask("aiask", { mode: "write" }) } },
         { name: "AI: Suggest as I Type (On or Off)", key: "", ai: true, run: function () {
             var on = !AI.state.inline; AI.setInline(on)
-            toast.say(on ? "Sunna AI suggests code when you pause, in grey: Tab takes it, Escape drops it." + (AI.state.provider === "local" ? "" : " Each pause is a request to " + (AI.state.label || "your service") + ".")
+            toast.say(on ? (AI.state.onThisComputer || demo ? "Sunna AI suggests code when you pause, in grey: Tab takes it, Escape drops it."
+                         : "Inline suggestions use models on this computer. Choose a local model in Settings › AI.")
                          : "Sunna AI no longer suggests as you type.", false) } },
         { name: "Languages: Add Support…", key: "", run: function () { win.ask("langs", { mode: "manage" }) } },
         { name: "Languages: Change Folder Trust…", key: "", run: function () { Backend.changeLanguageTrust() } },
@@ -389,6 +395,49 @@ GlassWindow {
                              + "\n\nOnly allow what you'd type yourself. Once allowed it runs without asking, until it changes.",
                        act: function () { Backend.trustAnswer(true); return "" } }) } }
     Connections { target: Backend; function onLastTerminalClosed() { win.term = false; var v = win.view(); if (v) v.focusEditor() } }
+    Connections { target: aiPanel.have ? AI : null
+        function onReviewRequested(id, service, text) {
+            if (cloudReview.job >= 0) AI.review(cloudReview.job, false)
+            cloudReview.job = id
+            cloudReview.service = service
+            cloudReview.text = text
+        }
+        function onDone(id, why) { if (id === cloudReview.job) cloudReview.job = -1 }
+    }
+    FocusScope {
+        id: cloudReview
+        anchors.fill: parent; z: 200; visible: job >= 0 || Backend.project.preview !== ""
+        property int job: -1
+        property string service: ""
+        property string text: ""
+        function answer(yes) {
+            if (job >= 0) { var id = job; job = -1; text = ""; AI.review(id, yes) }
+            else Backend.project.review(yes)
+        }
+        onVisibleChanged: if (visible) forceActiveFocus()
+        Rectangle { anchors.fill: parent; color: Qt.alpha(Theme.t.text, 0.24) }
+        MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
+        Rectangle {
+            anchors.centerIn: parent; width: Math.min(740, parent.width - 48); height: Math.min(600, parent.height - 48)
+            radius: Theme.t.radiusWindow; color: Theme.t.island; border.color: Theme.t.islandLine
+            Label { id: reviewHeading; x: 20; y: 16; width: parent.width - 40; elide: Text.ElideRight; font.bold: true
+                text: "Review what will be sent to " + (cloudReview.job >= 0 ? cloudReview.service : Backend.project.previewService) }
+            Label { id: reviewNote; x: 20; y: 46; width: parent.width - 40; wrapMode: Text.WordWrap
+                text: "Forge hides possible secrets, but detection can miss some. Check the full request before sending." }
+            Flickable {
+                id: reviewScroll; x: 20; y: reviewNote.y + reviewNote.height + 12
+                width: parent.width - 40; height: parent.height - y - 58; contentHeight: reviewContent.height
+                clip: true; boundsBehavior: Flickable.StopAtBounds
+                TextEdit { id: reviewContent; width: reviewScroll.width; readOnly: true; selectByMouse: true
+                    wrapMode: TextEdit.Wrap; textFormat: TextEdit.PlainText; color: Theme.t.text; font.family: win.mono
+                    text: cloudReview.job >= 0 ? cloudReview.text : Backend.project.preview
+                    onTextChanged: reviewScroll.contentY = 0 }
+            }
+            Row { anchors { right: parent.right; bottom: parent.bottom; margins: 16 } spacing: 8
+                Btn { text: "Cancel"; onClicked: cloudReview.answer(false) }
+                Btn { text: "Send Request"; primary: true; onClicked: cloudReview.answer(true) } }
+        }
+    }
     function toggleTerm() { term = !term; if (term) Qt.callLater(function () { termKeys.forceActiveFocus() }); else { var v = view(); if (v) v.focusEditor() } }
     readonly property var bld: Backend.build
     // ---- shortcuts you chose (Settings › Keyboard Shortcuts), and VS Code's when that keymap is on. A command's own
@@ -687,8 +736,8 @@ GlassWindow {
     Shortcut { sequence: "Ctrl+PgUp"; enabled: win.free("Ctrl+PgUp") && win.term && win.bottom === "terminal"; onActivated: win.nextTerm(-1) }
     Shortcut { sequence: "Ctrl+Tab"; enabled: win.free("Ctrl+Tab"); onActivated: if (Backend.tabs.length) Backend.select((Backend.current + 1) % Backend.tabs.length) }
     Shortcut { sequence: "Ctrl+Shift+Tab"; enabled: win.free("Ctrl+Shift+Tab"); onActivated: if (Backend.tabs.length) Backend.select((Backend.current - 1 + Backend.tabs.length) % Backend.tabs.length) }
-    Shortcut { sequence: "Escape"; enabled: !win.bpEditing && (!!win.bug || win.shipping || aiPanel.visible || win.palOpen || win.finding || win.tip !== "" || win.comp.length > 0 || win.menuFor !== null || !!win.sheet || win.sig !== null || win.fixMenu !== null || win.zen)
-        onActivated: { if (win.sheet) { if (win.sheet.kind === "sure") win.unsure(); else win.sheet = null } else if (win.shipping) win.shipping = false; else if (win.bug) win.bug = null; else if (aiPanel.visible) aiPanel.close(); else if (win.palOpen || win.tip || win.comp.length || win.menuFor || win.sig || win.fixMenu) win.closeOverlays(); else if (win.finding) { win.finding = false; var v = win.view(); if (v) v.focusEditor() } else if (win.zen) win.toggleZen() } }
+    Shortcut { sequence: "Escape"; enabled: cloudReview.visible || (!win.bpEditing && (!!win.bug || win.shipping || aiPanel.visible || win.palOpen || win.finding || win.tip !== "" || win.comp.length > 0 || win.menuFor !== null || !!win.sheet || win.sig !== null || win.fixMenu !== null || win.zen))
+        onActivated: { if (cloudReview.visible) cloudReview.answer(false); else if (win.sheet) { if (win.sheet.kind === "sure") win.unsure(); else win.sheet = null } else if (win.shipping) win.shipping = false; else if (win.bug) win.bug = null; else if (aiPanel.visible) aiPanel.close(); else if (win.palOpen || win.tip || win.comp.length || win.menuFor || win.sig || win.fixMenu) win.closeOverlays(); else if (win.finding) { win.finding = false; var v = win.view(); if (v) v.focusEditor() } else if (win.zen) win.toggleZen() } }
 
     islands: [
         // the open files, floating across the top

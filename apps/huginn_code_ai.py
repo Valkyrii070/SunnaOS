@@ -22,6 +22,33 @@ READ_LINES = 400                                  # lines a READ gives at most (
 FIND_HITS = 60
 SECRET = re.compile(r"(^|/)(\.env(\.[\w.-]+)?|[^/]*\.(pem|key|p12|pfx|keystore|jks|kdbx|gpg)|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|\.netrc|\.npmrc|"
                     r"\.pypirc|\.git-credentials|credentials(\.json)?|secrets?(\.[\w-]+)?\.(json|ya?ml|toml|env))$", re.I)
+PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)")
+SECRET_VALUE = re.compile(
+    r"""(?ix)(?P<label>\b[\w.-]*(?:api[-_]?key|access[-_]?key|private[-_]?key|client[-_]?secret|password|passwd|token|secret)"""
+    r"""[\w.-]*["']?\s*[:=]\s*(?:\r?\n[ \t]*)?)"""
+    r"""(?:\[redacted\]|""" + r'"""[\s\S]*?(?:"""|\Z)' + r"""|'''[\s\S]*?(?:'''|\Z)|"(?:\\.|[^"\r\n])*"?|'(?:\\.|[^'\r\n])*'?|[^\s,;\]}]+)"""
+)
+TOKEN = re.compile(
+    r"(?i)\b(?:bearer\s+[\w.+/=-]+|sk-[\w-]{12,}|gh[pousr]_[\w]{12,}|github_pat_[\w]{12,}|"
+    r"xox[baprs]-[\w-]{12,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[\w-]{25,}|eyJ[\w-]+\.[\w-]+\.[\w-]+)\b"
+)
+AUTH_VALUE = re.compile(r"""(?i)(authorization["']?\s*[:=]\s*["']?)(?:bearer|basic)\s+[\w.+/=-]+""")
+URL_PASSWORD = re.compile(r"(?<=://)[^/\s:@]+:[^/\s@]+(?=@)")
+
+
+def redact(text: str) -> str:
+    def hide(match):
+        return "[redacted]" + "\n" * match[0].count("\n")
+
+    text = PRIVATE_KEY.sub(hide, text)
+    text = AUTH_VALUE.sub(r"\1[redacted]", text)
+    text = SECRET_VALUE.sub(lambda m: m["label"] + "[redacted]" + "\n" * (m[0].count("\n") - m["label"].count("\n")), text)
+    return URL_PASSWORD.sub("[redacted]", TOKEN.sub("[redacted]", text))
+
+
+def cloud_messages(messages: list) -> tuple:
+    safe = [{**m, "content": redact(m["content"])} for m in messages]
+    return safe, "\n\n".join(f"{m['role'].title()}\n{m['content']}" for m in safe)
 
 
 def secret(*names) -> bool:
@@ -197,6 +224,7 @@ class ProjectAI(QObject):
         self._props = []                              # the changes offered by the last answer, one per file
         self._turn = 0
         self._last_emit = 0.0
+        self._review = None
         self._back.connect(self._heard)
 
     # ---------------------------------------------------------------- what the panel shows
@@ -215,6 +243,8 @@ class ProjectAI(QObject):
     busy = Property(bool, lambda self: self._busy, notify=changed)
     proposals = Property("QVariantList", lambda self: [{k: v for k, v in p.items() if k not in ("blocks", "abs")} for p in self._props], notify=changed)
     where = Property(str, lambda self: self._where_label(), notify=changed)
+    preview = Property(str, lambda self: self._review[0] if self._review else "", notify=changed)
+    previewService = Property(str, lambda self: self._review[1] if self._review else "", notify=changed)
 
     def _where_label(self) -> str:
         if getattr(self.host, "_demo", False):
@@ -277,7 +307,7 @@ class ProjectAI(QObject):
             return None
         return data.decode("utf-8", "replace")
 
-    def _look(self, verb: str, arg: str, budget: list) -> str:
+    def _look(self, verb: str, arg: str, budget: list, cloud=False) -> str:
         """What one READ, FIND or LIST finds, within what's left of the budget (characters)."""
         if verb == "READ":
             m = re.match(r"^(.*?)(?:\s+(\d+)\s*-\s*(\d+))?$", arg)
@@ -290,7 +320,7 @@ class ProjectAI(QObject):
             text = self._text_of(p)
             if text is None:
                 return f"{rel}: not text."
-            lines = text.split("\n")
+            lines = (redact(text) if cloud else text).split("\n")
             first = max(1, int(a)) if a else 1
             last = min(len(lines), int(b) if b else first + READ_LINES - 1, first + READ_LINES - 1)
             part = "\n".join(lines[first - 1:last])
@@ -305,19 +335,24 @@ class ProjectAI(QObject):
             if not arg:
                 return "FIND needs some text."
             needle, hits, seen = arg.lower(), [], 0
+            roots = self._roots()
             for rel in self._files():
-                if SECRET.search(rel) or seen > 4000:
+                if secret(rel) or seen > 4000:
                     continue
                 seen += 1
-                p = Path(self.host._abs(rel))
                 try:
+                    p = Path(self.host._abs(rel)).resolve()
+                    if not any(p.is_relative_to(r) for r in roots) or secret(p):
+                        continue
                     if p.stat().st_size > 1_000_000:
                         continue
-                except OSError:
+                except (OSError, RuntimeError):
                     continue
                 text = self._text_of(p)
                 if not text or needle not in text.lower():
                     continue
+                if cloud:
+                    text = redact(text)
                 for n, line in enumerate(text.split("\n"), 1):
                     if needle in line.lower():
                         hits.append(f"{rel}:{n}: {line.strip()[:160]}")
@@ -337,7 +372,7 @@ class ProjectAI(QObject):
             return f"=== LIST {folder or '.'}\n{out}"
         return f"{verb}: not something Forge can do."
 
-    def _context(self, ctx: dict, budget: list) -> tuple:
+    def _context(self, ctx: dict, budget: list, cloud=False) -> tuple:
         """What's said with the question: the project's files by name, the open file (all of a short one, else what's
         round the cursor, and what's selected), its problems. -> (text, [what was sent])."""
         files = self._files()
@@ -351,14 +386,15 @@ class ProjectAI(QObject):
         if 0 <= i < len(self.host._docs):
             d = self.host._docs[i]
             rel = self._rel(Path(d.path)) if not d.path.startswith("untitled:") else Path(d.path).name
-            lines = d.text.split("\n")
+            text = redact(d.text) if cloud else d.text
+            lines = text.split("\n")
             line = max(0, min(len(lines) - 1, int(ctx.get("line", 0))))
             sel = str(ctx.get("selected") or "")
             if secret(rel, None if d.path.startswith("untitled:") else d.path):
                 parts.append(f"The file open in the editor is {rel} (left out: it may hold passwords or keys).")
             else:
-                if len(d.text) <= min(budget[0] // 2, 30000):
-                    body, what = d.text, f"The file open in the editor, {rel} (the cursor is on line {line + 1}):"
+                if len(text) <= min(budget[0] // 2, 30000):
+                    body, what = text, f"The file open in the editor, {rel} (the cursor is on line {line + 1}):"
                 else:
                     a, b = max(0, line - 80), min(len(lines), line + 80)
                     body, what = "\n".join(lines[a:b]), f"The file open in the editor is {rel}, {len(lines)} lines; lines {a + 1}-{b} (the cursor is on line {line + 1}):"
@@ -367,6 +403,8 @@ class ProjectAI(QObject):
                 sent.append(rel)
                 self._looked.add(rel)
                 if sel.strip():
+                    if cloud:
+                        sel = "[selection omitted because the file contains a possible secret]" if text != d.text else redact(sel)
                     parts.append(f"Selected in it:\n{sel[:8000]}")
                 probs = [p for p in d.problems if p.get("severity", 1) <= 2][:10]
                 if probs:
@@ -389,9 +427,9 @@ class ProjectAI(QObject):
         self._turn += 1
         self._looked = set()
         cfg = hai.load_config()
-        local = cfg.get("provider") == "local"
-        budget = [20_000 if local else 160_000]
-        context, sent = self._context(ctx, budget)
+        local = hai.on_this_computer(cfg)
+        budget = [20_000 if cfg.get("provider") == "local" else 160_000]
+        context, sent = self._context(ctx, budget, not local and not getattr(self.host, "_demo", False))
         self.changed.emit()
         turn = self._turn
 
@@ -399,9 +437,9 @@ class ProjectAI(QObject):
             try:
                 self._converse(question, context, sent, budget, cfg, turn)
             except hai.Failed as err:
-                self._back.emit("trouble", (turn, str(err)))
-            except Exception as err:                         # noqa: BLE001  (whatever happens there, the window goes on)
-                self._back.emit("trouble", (turn, f"Something went wrong ({err})."))
+                self._back.emit("trouble", (turn, redact(str(err))))
+            except Exception:                               # noqa: BLE001  (don't include request data in errors)
+                self._back.emit("trouble", (turn, "Something went wrong while asking Sunna AI."))
         threading.Thread(target=work, daemon=True).start()
 
     def _chat(self, cfg, messages, on_text) -> str:
@@ -421,10 +459,24 @@ class ProjectAI(QObject):
         first = f"{context}\n\nThe question: {question}"
         msgs = [{"role": "system", "content": system}] + self._history[-6:] + [{"role": "user", "content": first}]
         reply = ""
+        provider = cfg.get("provider", "")
+        cloud = not getattr(self.host, "_demo", False) and not hai.on_this_computer(cfg)
         for rnd in range(LOOKS + 2):
+            if cloud:
+                safe, preview = cloud_messages(msgs)
+                answer = threading.Event()
+                allowed = []
+                label = hai.PROVIDERS.get(provider, {}).get("label", provider)
+                self._back.emit("preview", (turn, (preview, label, answer, allowed)))
+                while not answer.wait(0.1) and not self._stop and turn == self._turn:
+                    pass
+                if not allowed or self._stop or turn != self._turn:
+                    self._back.emit("trouble", (turn, "Request cancelled."))
+                    return
+                msgs = safe
             self._back.emit("live", (turn, None))
             reply = self._chat(cfg, msgs, lambda piece: self._back.emit("live", (turn, piece)))
-            if self._stop:
+            if self._stop or turn != self._turn:
                 self._back.emit("trouble", (turn, "Stopped."))
                 return
             looks = commands_in(reply)
@@ -436,21 +488,41 @@ class ProjectAI(QObject):
             found = []
             for verb, arg in looks[:8]:
                 self._back.emit("look", (turn, f"{verb.title()} {arg}".strip()))
-                found.append(self._look(verb, arg, budget) if budget[0] > 0 else f"{verb} {arg}: no room left to look further; answer with what you have.")
+                found.append(self._look(verb, arg, budget, cloud) if budget[0] > 0 else f"{verb} {arg}: no room left to look further; answer with what you have.")
             msgs += [{"role": "assistant", "content": reply}, {"role": "user", "content": "\n\n".join(found)}]
         said, edits = parse_answer(reply)
         self._history = (self._history + [{"role": "user", "content": f"(About {', '.join(sent[1:]) or 'the project'}) {question}"},
                                           {"role": "assistant", "content": reply}])[-6:]
-        self._back.emit("answer", (turn, {"said": said, "edits": edits, "looked": sorted(self._looked), "sent": sent}))
+        self._back.emit("answer", (turn, {"said": said, "edits": edits, "looked": sorted(self._looked), "sent": sent,
+                                         "cloud": cloud, "provider": provider}))
 
     @Slot()
     def stop(self) -> None:
         self._stop = True
+        self.review(False)
+
+    @Slot(bool)
+    def review(self, yes: bool) -> None:
+        if self._review:
+            _, _, answer, allowed = self._review
+            self._review = None
+            if yes and not self._stop:
+                allowed.append(True)
+            answer.set()
+            self.changed.emit()
+
+    @Slot(str, str, str, result=str)
+    def codeExcerpt(self, path: str, source: str, excerpt: str) -> str:
+        if secret(path):
+            return "[file omitted because it may contain passwords or keys]"
+        if redact(source) != source and source != excerpt:
+            return "[selection omitted because the file contains a possible secret]"
+        return redact(excerpt)
 
     @Slot()
     def clear(self) -> None:
         """A new conversation (what's offered and not yet put in goes too)."""
-        self._stop = True
+        self.stop()
         self._turn += 1
         self._busy, self._live, self._entries, self._history, self._props = False, "", [], [], []
         self.changed.emit()
@@ -459,6 +531,11 @@ class ProjectAI(QObject):
         turn, payload = data
         if turn != self._turn:
             return                                            # (an old conversation's, after Clear)
+        if what == "preview":
+            if not self._stop:
+                self._review = payload
+                self.changed.emit()
+            return
         if what == "live":
             self._live = "" if payload is None else self._live + payload
             now = time.monotonic()
@@ -477,10 +554,12 @@ class ProjectAI(QObject):
             self._offer(payload["edits"])
             where = self._where_label()
             looked = payload["looked"]
-            if getattr(self.host, "_demo", False) or hai.load_config().get("provider") == "local":
+            if getattr(self.host, "_demo", False) or payload["provider"] == "local":
                 note = "Nothing left this computer." if not getattr(self.host, "_demo", False) else ""
             else:
                 note = f"Sent to {where.split(' · ')[0]}: your question, " + ", ".join(payload["sent"][:1] + [f for f in looked]) + "."
+                if not payload["cloud"]:
+                    note += " The service is on this computer."
             if note:
                 self._entries = self._entries + [{"kind": "sent", "text": note}]
             if self._props:

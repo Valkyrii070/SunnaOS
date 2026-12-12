@@ -297,6 +297,20 @@ class _AIRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def on_this_computer(cfg: dict) -> bool:
+    provider = cfg.get("provider")
+    if provider == "local":
+        return True
+    field = {"custom": "url", "azure": "endpoint"}.get(provider)
+    if not field:
+        return False
+    try:
+        address, _ = _ai_address(cfg.get(provider, {}).get(field) or "")
+    except Failed:
+        return False
+    return address.hostname in _LOOPBACK
+
+
 def _endpoint(provider: str, cfg: dict) -> tuple:
     """(base URL, headers) for a provider."""
     p = PROVIDERS[provider]
@@ -862,7 +876,7 @@ def openrouter_signin(open_url, timeout: float = 300) -> str:
 
 # ------------------------------------------------------------------------------------------- for the apps (Qt)
 def _qt():
-    from PySide6.QtCore import Property, QFileSystemWatcher, QObject, QUrl, Signal, Slot
+    from PySide6.QtCore import Property, QFileSystemWatcher, QObject, QTimer, QUrl, Signal, Slot
     from PySide6.QtGui import QDesktopServices
 
     class AI(QObject):
@@ -871,6 +885,7 @@ def _qt():
         chunk = Signal(int, str)
         done = Signal(int, str)
         said = Signal(str, bool)
+        reviewRequested = Signal(int, str, str)
         _back = Signal(str, object)
 
         def __init__(self, demo: bool = False, surface: str = ""):
@@ -881,6 +896,7 @@ def _qt():
             self._models, self._loading = {}, set()
             self._download = {}                                      # {id, done, total, error}
             self._busy = {}
+            self._reviews = {}
             self._keys = None                                        # read when first wanted
             self._suggest = None
             self._back.connect(self._take)
@@ -912,6 +928,9 @@ def _qt():
             elif what == "done":
                 self._busy.pop(data[0], None)
                 self.done.emit(*data)
+            elif what == "review":
+                if data[0] in self._reviews:
+                    self.reviewRequested.emit(*data)
             elif what == "models":
                 prov, rows, err = data
                 self._loading.discard(prov)
@@ -964,7 +983,8 @@ def _qt():
             return {"enabled": bool(c.get("enabled")), "provider": prov, "ready": ready or (self._demo and bool(c.get("enabled"))),
                     "label": PROVIDERS.get(prov, {}).get("label", ""), "model": self._model(),
                     "where": c.get("where", {}), "local": c.get("local", {}), "azure": c.get("azure", {}), "custom": c.get("custom", {}),
-                    "engine": bool(have_llama()) or self._demo, "download": self._download, "inline": bool(c.get("inline"))}
+                    "engine": bool(have_llama()) or self._demo, "download": self._download, "inline": bool(c.get("inline")),
+                    "onThisComputer": on_this_computer(c)}
         state = Property("QVariantMap", lambda self: self._state(), notify=changed)
 
         @Property("QVariantList", notify=changed)
@@ -1163,6 +1183,9 @@ def _qt():
             cfg = json.loads(json.dumps(self._cfg))
             prov = cfg.get("provider", "")
             history = list(extra.get("history") or [])
+            msgs = [{"role": "system", "content": SYSTEM}] + [m for m in history if m.get("role") in ("user", "assistant")]
+            msgs.append({"role": "user", "content": prompt(task, text, extra)})
+            review = self._surface == "code" and not self._demo and not on_this_computer(cfg)
 
             def work():
                 try:
@@ -1180,23 +1203,43 @@ def _qt():
                         if not rows:
                             raise Failed("No model to use there yet: pick one in Settings › AI.")
                         model = rows[0]["id"]
-                    msgs = [{"role": "system", "content": SYSTEM}] + [m for m in history if m.get("role") in ("user", "assistant")]
-                    msgs.append({"role": "user", "content": prompt(task, text, extra)})
+                    if ident in self._stop:
+                        return
                     limit = int(extra.get("limit") or 0)
                     chat(prov, model, msgs, lambda piece: self._back.emit("chunk", (ident, piece)), lambda: ident in self._stop, cfg,
                          max_tokens=limit or 2048, limit=bool(limit))
                     self._back.emit("done", (ident, ""))
                 except Failed as err:
-                    self._back.emit("done", (ident, str(err)))
+                    self._back.emit("done", (ident, redact(str(err)) if review else str(err)))
                 except Exception as err:                             # noqa: BLE001
-                    self._back.emit("done", (ident, f"Something went wrong ({err})."))
+                    self._back.emit("done", (ident, "Something went wrong while asking Sunna AI." if review else f"Something went wrong ({err})."))
             self._busy[ident] = task
-            threading.Thread(target=work, daemon=True).start()
+            if review:
+                from huginn_code_ai import cloud_messages, redact
+                msgs, preview = cloud_messages(msgs)
+                if task == "complete-code":
+                    QTimer.singleShot(0, lambda: self._take("done", (ident, "Inline suggestions use models on this computer.")))
+                else:
+                    self._reviews[ident] = work
+                    label = PROVIDERS.get(prov, {}).get("label", prov)
+                    QTimer.singleShot(0, lambda: self._take("review", (ident, label, preview)))
+            else:
+                threading.Thread(target=work, daemon=True).start()
             return ident
+
+        @Slot(int, bool)
+        def review(self, ident: int, yes: bool):
+            work = self._reviews.pop(ident, None)
+            if work:
+                if yes and ident not in self._stop:
+                    threading.Thread(target=work, daemon=True).start()
+                else:
+                    self._take("done", (ident, "Request cancelled."))
 
         @Slot(int)
         def stop(self, ident: int):
             self._stop.add(ident)
+            self.review(ident, False)
 
         @Slot(str, result=str)
         def title(self, task: str) -> str:

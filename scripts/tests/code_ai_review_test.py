@@ -1,0 +1,92 @@
+"""Forge AI review and redaction with fake model replies and fake secrets."""
+import os
+import sys
+import time
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
+
+if os.geteuid() == 0:
+    sys.exit("Run this test as a regular user.")
+sys.path.insert(0, str(Path(sys.argv[1]).resolve() / "apps"))
+from PySide6.QtCore import QCoreApplication, QObject
+import huginn_ai as ai
+import huginn_code_ai as project
+
+app = QCoreApplication([])
+
+
+def wait(check):
+    deadline = time.monotonic() + 4
+    while not check() and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+    assert check()
+
+
+class Host(QObject):
+    def __init__(self, root):
+        super().__init__()
+        self._root, self._roots = root, [root]
+        self._docs = [SimpleNamespace(path=str(root / "settings.py"), problems=[], text='api_key = "fake-file-value"')]
+
+    def _all_files(self):
+        return ["settings.py", "other.py"]
+
+    def _abs(self, rel):
+        return self._root / rel
+
+    def _name_of(self, path):
+        return str(Path(path).relative_to(self._root))
+
+
+with TemporaryDirectory() as temp:
+    root = Path(temp)
+    (root / "other.py").write_text("password = 'fake-search-value' # searchable\n")
+    host = Host(root)
+    panel = project.ProjectAI(host)
+    calls = []
+
+    def fake_chat(cfg, msgs, on_text):
+        calls.append([dict(m) for m in msgs])
+        return "FIND searchable" if len(calls) == 1 else "Done"
+
+    with patch.object(ai, "ready", return_value=True), patch.object(ai, "load_config", return_value={"provider": "openai"}):
+        panel._chat = fake_chat
+        panel.ask("Check the code", {"tab": 0, "selected": "fake-file"})
+        app.processEvents()
+        assert not calls, "Cloud chat started without approval"
+        wait(lambda: getattr(panel, "preview", ""))
+        assert "fake-file" not in panel.preview and "[redacted]" in panel.preview
+        panel.review(True)
+        wait(lambda: len(calls) == 1)
+        wait(lambda: panel.preview)
+        assert "searchable" in panel.preview and "fake-search-value" not in panel.preview
+        panel.review(True)
+        wait(lambda: not panel.busy)
+        assert len(calls) == 2 and all("fake-" not in str(msgs) for msgs in calls)
+        panel.ask("Cancel this", {})
+        wait(lambda: panel.preview)
+        panel.review(False)
+        wait(lambda: not panel.busy)
+        assert len(calls) == 2
+    local_configs = [{"provider": "local"}, {"provider": "custom", "custom": {"url": "http://127.0.0.1:8080/v1"}}]
+    for count, local_cfg in enumerate(local_configs, 3):
+        with patch.object(ai, "ready", return_value=True), patch.object(ai, "load_config", return_value=local_cfg):
+            panel.ask("Ask locally", {"tab": 0})
+            wait(lambda: not panel.busy)
+            assert len(calls) == count and "fake-file-value" in str(calls[-1])
+
+    cfg = {"enabled": True, "provider": "openai", "models": {"openai": "fake-model"}}
+    with patch.object(ai, "load_config", return_value=cfg), patch.object(ai, "CONFIG", root / "fake"), patch.object(ai, "chat") as chat:
+        direct = ai.make(surface="code")
+        reviews = []
+        direct.reviewRequested.connect(lambda *args: reviews.append(args))
+        ident = direct.ask("explain-code", 'password = "fake-selection-value"', {})
+        wait(lambda: reviews)
+        assert not chat.called and "fake-selection-value" not in reviews[0][2]
+        direct.review(ident, True)
+        wait(lambda: chat.called)
+        assert "fake-selection-value" not in str(chat.call_args)
+print("Forge AI review and redaction pass.")
