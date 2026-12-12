@@ -556,6 +556,44 @@ def leaving():
         ok(f"Stop Syncing with {what}", pc.kept() is None and not pc.file.exists() and hs.Sync().key_state in ("off", "nokeyring"))
 
 
+def asking_once():
+    """A locked keyring is asked for once in each sign-in, only where sync is set up."""
+    start_up("one")
+    told = lambda pc: (pc.home / "told.log").read_text() if (pc.home / "told.log").exists() else ""  # noqa: E731 — two words, used below
+    pc = Computer(A, mode="locked", synced=[(A, "own")])
+    hs.wake_keyring(hs.Sync())
+    ok("locked at sign-in: it's asked for, then a notification says where", pc.asked("lookup") == 1 and told(pc).count("Unlock your keyring in Settings › Sync.") == 1, told(pc))
+    hs.wake_keyring(hs.Sync())
+    ok("  once", pc.asked("lookup") == 1 and told(pc).count("\n") == 1)
+    pc = Computer(A, mode="locked", opens=True, synced=[(A, "own")])
+    ok("  opened when asked: it syncs, with nothing more said", hs.wake_keyring(hs.Sync()).secret == A and not told(pc))
+    pc = Computer(file=A, mode="locked", opens=True, synced=[(A, "own")])
+    ok("the old file and a locked keyring: opened, so the key can move", background(pc, lambda: (pc.own / "key-move.json").exists()) and pc.kept() == A)
+    pc = Computer(file=A, mode="locked", synced=[(A, "own")])
+    ok("  not opened: it carries on from the file, with nothing said", hs.wake_keyring(hs.Sync()).secret == A and not told(pc))
+    for what, pc in (("sync was never set up", Computer(mode="locked")), ("no keyring answers", Computer(A, mode="silent", synced=[(A, "own")]))):
+        pc.use()
+        hs.wake_keyring(hs.Sync())
+        ok(f"nobody is asked when {what}", not pc.asked("store") + pc.asked("lookup") and not told(pc))
+
+
+def what_settings_hears():
+    start_up("one")
+    pc = Computer(file=A, mode="locked", synced=[(A, "own")])
+    st = hs.Sync().status()
+    ok("an unprotected key, with a keyring to unlock", st["on"] and st["key"] == "file" and st["keyUnlock"] and st["keyWhere"] == "in an ordinary file")
+    pc.ring(mode="open")
+    hs.Sync().move_key()
+    ok("moving", hs.Sync().status()["key"] == "moving")
+    start_up("two")
+    hs.Sync().move_key()
+    st = hs.Sync().status()
+    ok("moved, and said until it's been read", st["key"] == "ready" and st["keyMoved"])
+    hs.Sync().seen_move()
+    ok("  and not after", not hs.Sync().status()["keyMoved"])
+    ok("no words have a key, or call the system by its old name", all("Huginn" not in " ".join(words) for words in hs.KEY_WORDS.values()))
+
+
 def in_the_background():
     hs.Sync.look_again, real = lambda self: 0.2 if self.key_state != "off" else 1e9, hs.Sync.look_again
     pc = Computer(A, mode="silent", synced=[(A, "own")])
@@ -568,7 +606,7 @@ def in_the_background():
         ok(f"asked again when {state}: {want}", s.look_again() == want)
 
 
-CHECKS = [answers, states, no_new_key, never_a_file, joining_again, moving, two_keys, power_cuts, unlocking, leaving, in_the_background]
+CHECKS = [answers, states, no_new_key, never_a_file, joining_again, moving, two_keys, power_cuts, unlocking, leaving, asking_once, what_settings_hears, in_the_background]
 
 # --------------------------------------------------------------------------------------------------- all of it
 try:

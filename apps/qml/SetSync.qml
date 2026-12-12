@@ -55,6 +55,16 @@ Column {
             text: pg.key === "locked" ? (pg.busy === "unlocking" ? "Unlocking…" : "Unlock…") : (pg.busy === "looking" ? "Trying…" : "Try Again")
             onClicked: pg.key === "locked" ? Sync.unlock() : Sync.refresh() } }
 
+    // ---------------------------------------------------------------- a key an older version left in an ordinary file
+    SetCard { visible: pg.key === "file"
+        SetRow { title: "Your sync key isn't protected yet"; glyph: "warning"; tile: "#C98A00"
+            sub: "It's in an ordinary file, so anyone who copies your home folder could read what you sync. Sunna OS will move it into your keyring as soon as the keyring answers."
+            Btn { visible: !!pg.st.keyUnlock; text: pg.busy === "unlocking" ? "Unlocking…" : "Unlock…"; enabled: !pg.busy; onClicked: Sync.unlock() } } }
+    SetCard { visible: pg.key === "moving" || (pg.on && !!pg.st.keyMoved)
+        SetRow { title: "Your sync key is now in your keyring"; glyph: "key"; tile: "#27C281"
+            sub: (pg.key === "moving" ? "The old, unprotected copy goes after the next restart. " : "") + "Older backups may still have the unprotected copy. If someone else could have one, stop syncing on all your devices, then start again with a new key."
+            Btn { visible: pg.key !== "moving"; text: "OK"; enabled: !pg.busy; onClicked: Sync.seenMove() } } }
+
     // ---------------------------------------------------------------- not set up: start, or join
     // (starting makes a new key, so only when it's certain there's none here; joining also puts right a key that's gone or can't be read)
     SetCard { visible: pg.key === "off"; title: "Start syncing"
@@ -98,7 +108,7 @@ Column {
                 glyph: modelData.what.indexOf("system") >= 0 ? "laptop" : "globe"; tile: modelData.this ? "#27C281" : "#475569" } }
         SetRow { visible: (pg.st.devices || []).length === 0; title: "No devices yet"; sub: "They show here once they've synced through the folder" } }
     SetCard { visible: pg.on; title: "Add a device"
-        note: "On the new device, choose the same sync folder and paste this key in Settings › Sync, or in Huginn's Sync settings. Anyone with the key can join your group, so keep it to yourself. It's kept " + (pg.st.keyWhere || "on this computer") + "."
+        note: "On the new device, choose the same sync folder and paste this key in Settings › Sync, or in Huginn's Sync settings. Anyone with the key can join your group, so keep it to yourself. It's kept " + (pg.st.keyWhere || "on this computer") + ". Keep a copy somewhere safe, away from this computer. If you lose every device, it's the only way to open what's in the sync folder."
         SetRow { visible: pg.shownKey === ""; title: "Pairing key"; sub: "Shows the key for this group"; glyph: "key"; tile: "#5A3FE0"
             Btn { text: "Show Key"; onClicked: pg.shownKey = Sync.pairingKey() } }
         Item { visible: pg.shownKey !== ""; width: parent.width; height: keyText.height + 28

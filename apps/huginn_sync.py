@@ -319,7 +319,7 @@ KEY_WORDS = {
     "damaged": ("This computer's sync key can't be read",
                 "What was saved was left as it is, and syncing is paused. Join again with the pairing key from another device."),
 }
-KEY_PLACES = {"ready": "in the desktop's keyring", "moving": "in the desktop's keyring", "file": "in a file only your account can read"}
+KEY_PLACES = {"ready": "in the desktop's keyring", "moving": "in the desktop's keyring", "file": "in an ordinary file"}
 STILL_LOCKED = "The keyring is still locked, so nothing was changed."
 
 
@@ -824,6 +824,11 @@ class Sync:
         else:
             path.unlink(missing_ok=True)
 
+    def seen_move(self) -> None:
+        with self._key_lock():
+            if self._key_mark().get("moved"):
+                self._set_key_mark()
+
     def move_key(self) -> None:
         """One step towards having the key in the keyring only; the background and Settings take it each time they look.
         First it's saved there, and read back. Only in a later start-up, when it has been read back again (so it
@@ -1202,7 +1207,8 @@ class Sync:
     def status(self) -> dict:
         browser = self.browser_config()
         title, text = KEY_WORDS.get(self.key_state, ("", ""))
-        return {"on": bool(self.secret), "key": self.key_state, "keyTitle": title, "keyText": text, "folder": self.folder(), "group": self.group(), "device": self.local.name,
+        return {"on": bool(self.secret), "key": self.key_state, "keyTitle": title, "keyText": text,
+                "keyUnlock": self.ring in ("locked", "shut", "empty"), "keyMoved": bool(self._key_mark().get("moved")), "folder": self.folder(), "group": self.group(), "device": self.local.name,
                 "collections": self.collections(), "browser": [c for c in (browser.get("collections") or BROWSER_COLLECTIONS) if c in BROWSER_COLLECTIONS],
                 "lastSync": self.state["last_sync"], "error": self.state["error"], "kept": self.state["kept"][-5:],
                 "keyWhere": KEY_PLACES.get(self.key_state, ""), "devices": self.devices() if self.secret else []}
@@ -1228,6 +1234,25 @@ def signature(s: "Sync") -> tuple:
     return tuple(parts)
 
 
+def wake_keyring(s: "Sync") -> "Sync":
+    """Sync is set up here and the keyring is locked (signing in by itself leaves it so): it's asked for once in each
+    sign-in, with the keyring's own window. If it stays locked, a notification says where to unlock it."""
+    run = os.environ.get("XDG_RUNTIME_DIR")
+    if not run or s.ring not in ("locked", "shut") or s.key_state not in ("locked", "file"):
+        return s
+    try:
+        os.close(os.open(Path(run) / f"huginn-sync-asked-{os.environ.get('XDG_SESSION_ID', '')}", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    except OSError:                                             # (asked already)
+        return s
+    s.keeper.unlock(s.ring)
+    s = Sync()
+    if s.key_state == "locked":
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            subprocess.run(["notify-send", "--app-name=Settings", "--icon=huginn-settings", "Sync is waiting", "Unlock your keyring in Settings › Sync."],
+                           timeout=10, capture_output=True)
+    return s
+
+
 def watch(every: float = 300, look: float = 20, first_wait: float = 60) -> None:
     """huginn_helpers' sync: a round a minute after sign-in, then whenever something changed here or another
     computer's file changed in the folder, and every five minutes anyway. Nothing at all while sync is off. A keyring
@@ -1242,7 +1267,7 @@ def watch(every: float = 300, look: float = 20, first_wait: float = 60) -> None:
             return None
     while True:
         if s is None or conf_now() != conf or time.monotonic() >= again:
-            s = Sync()                                          # (set up, joined or left in Settings since)
+            s = wake_keyring(Sync())                            # (set up, joined or left in Settings since)
             try:
                 s.move_key()
             except OSError as err:                              # (a full disk: the file is still there)
@@ -1331,6 +1356,12 @@ if QObject is not object:
             """The keyring asks for its password; background sync carries on by itself within a minute."""
             if not self._demo:
                 self._work("unlocking", lambda: (lambda s: (s.unlock(), s.move_key(), s.run() if s.secret else None))(Sync()))
+
+        @Slot()
+        def seenMove(self) -> None:
+            """The note that the key was moved has been read."""
+            if not self._demo:
+                self._work("looking", lambda: Sync().seen_move())
 
         @Slot(str)
         def setUp(self, folder: str) -> None:
