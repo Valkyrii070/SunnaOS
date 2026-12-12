@@ -716,14 +716,13 @@ def write(deck: dict, path, title: str = "") -> None:
                  f'<Relationship Id="rId3" Type="{R}/extended-properties" Target="docProps/app.xml"/>'
                  + ('<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail" Target="docProps/thumbnail.jpeg"/>' if thumb else "")
                  + "</Relationships>")
-    tmp = str(path) + ".saving"
-    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("[Content_Types].xml", content_types)
-        z.writestr("_rels/.rels", root_rels)
-        for name, data in files.items():
-            z.writestr(name, data if isinstance(data, bytes) else data.encode("utf-8"))
-    import os
-    os.replace(tmp, path)
+    import huginn_store
+    with huginn_store.staged_write(path, mode=None, preserve_mode=True, follow_symlink=False) as tmp:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("[Content_Types].xml", content_types)
+            z.writestr("_rels/.rels", root_rels)
+            for name, data in files.items():
+                z.writestr(name, data if isinstance(data, bytes) else data.encode("utf-8"))
 
 
 def _thumbnail(deck: dict) -> bytes:

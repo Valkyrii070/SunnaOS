@@ -2300,28 +2300,28 @@ class Document:
         return out
 
     def save_easel(self, path: str) -> None:
-        part = path + ".saving"
-        with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
-            z.writestr("mimetype", "application/x-huginn-easel", compress_type=zipfile.ZIP_STORED)
-            z.writestr("manifest.json", json.dumps(self.manifest(), indent=1))
-            if self.icc:
-                z.writestr("profile.icc", self.icc)
-            todo = []
-            for l in self.layers:
-                if l["kind"] == "pixel":
-                    todo.append((f"layers/{l['id']}.png", l["image"]))
-                if l["kind"] == "smart":
-                    todo.append((f"smart/{l['id']}.png", l["source"]))
-                if l.get("mask") is not None:
-                    todo.append((f"masks/{l['id']}.png", l["mask"]))
-            for (name, _), data in zip(todo, pool().map(lambda t: png_bytes(t[1], True), todo)):     # each layer packed on its own core
-                z.writestr(name, data, compress_type=zipfile.ZIP_STORED)
-            k = 1                                                   # (the preview from the layers' small copies: a big picture
-            while max(self.w, self.h) // (k * 2) >= 1024 and k < 16:   # isn't put together whole just for 512 pixels of it)
-                k *= 2
-            thumb = (self.composite_small(k) if k > 1 else self.flattened()).scaled(512, 512, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-            z.writestr("Thumbnails/thumbnail.png", png_bytes(thumb), compress_type=zipfile.ZIP_STORED)
-        os.replace(part, path)
+        import huginn_store
+        with huginn_store.staged_write(path, mode=None, preserve_mode=True, follow_symlink=False) as part:
+            with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
+                z.writestr("mimetype", "application/x-huginn-easel", compress_type=zipfile.ZIP_STORED)
+                z.writestr("manifest.json", json.dumps(self.manifest(), indent=1))
+                if self.icc:
+                    z.writestr("profile.icc", self.icc)
+                todo = []
+                for l in self.layers:
+                    if l["kind"] == "pixel":
+                        todo.append((f"layers/{l['id']}.png", l["image"]))
+                    if l["kind"] == "smart":
+                        todo.append((f"smart/{l['id']}.png", l["source"]))
+                    if l.get("mask") is not None:
+                        todo.append((f"masks/{l['id']}.png", l["mask"]))
+                for (name, _), data in zip(todo, pool().map(lambda t: png_bytes(t[1], True), todo)):     # each layer packed on its own core
+                    z.writestr(name, data, compress_type=zipfile.ZIP_STORED)
+                k = 1                                                   # (the preview from the layers' small copies: a big picture
+                while max(self.w, self.h) // (k * 2) >= 1024 and k < 16:   # isn't put together whole just for 512 pixels of it)
+                    k *= 2
+                thumb = (self.composite_small(k) if k > 1 else self.flattened()).scaled(512, 512, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                z.writestr("Thumbnails/thumbnail.png", png_bytes(thumb), compress_type=zipfile.ZIP_STORED)
         self.path = path
 
     @classmethod
@@ -2402,33 +2402,33 @@ class Document:
 
     def save_ora(self, path: str) -> None:
         """OpenRaster: vector layers go in as pictures (other programs can't edit Easel's shapes)."""
-        part = path + ".saving"
+        import huginn_store
         stack = ET.Element("image", {"w": str(self.w), "h": str(self.h), "version": "0.0.5"})
         top = ET.SubElement(stack, "stack")
-        with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
-            z.writestr("mimetype", "image/openraster", compress_type=zipfile.ZIP_STORED)
-            count = [0]
+        with huginn_store.staged_write(path, mode=None, preserve_mode=True, follow_symlink=False) as part:
+            with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
+                z.writestr("mimetype", "image/openraster", compress_type=zipfile.ZIP_STORED)
+                count = [0]
 
-            def put(entries, parent):                               # OpenRaster lists the top layer first; a group is a stack
-                for e in reversed(entries):
-                    if "stack" in e:
-                        sub = ET.SubElement(parent, "stack", {"name": e["name"], "opacity": f"{e['opacity']:.3f}",
-                                                              "visibility": "visible" if e["visible"] else "hidden",
-                                                              "composite-op": ORA_OPS.get(e["blend"], "svg:src-over"), "isolation": "isolate"})
-                        put(e["stack"], sub)
-                        continue
-                    name = f"data/layer{count[0]}.png"
-                    count[0] += 1
-                    z.writestr(name, png_bytes(e["image"], True), compress_type=zipfile.ZIP_STORED)
-                    ET.SubElement(parent, "layer", {"name": e["name"], "src": name, "x": "0", "y": "0", "opacity": f"{e['opacity']:.3f}",
-                                                    "visibility": "visible" if e["visible"] else "hidden", "composite-op": ORA_OPS.get(e["blend"], "svg:src-over")})
-            put(self.export_layers(groups=True, clipping=False), top)
-            z.writestr("stack.xml", ET.tostring(stack, encoding="unicode"))
-            flat = self.flattened()
-            z.writestr("mergedimage.png", png_bytes(flat), compress_type=zipfile.ZIP_STORED)
-            z.writestr("Thumbnails/thumbnail.png", png_bytes(flat.scaled(256, 256, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)),
-                       compress_type=zipfile.ZIP_STORED)
-        os.replace(part, path)
+                def put(entries, parent):                               # OpenRaster lists the top layer first; a group is a stack
+                    for e in reversed(entries):
+                        if "stack" in e:
+                            sub = ET.SubElement(parent, "stack", {"name": e["name"], "opacity": f"{e['opacity']:.3f}",
+                                                                  "visibility": "visible" if e["visible"] else "hidden",
+                                                                  "composite-op": ORA_OPS.get(e["blend"], "svg:src-over"), "isolation": "isolate"})
+                            put(e["stack"], sub)
+                            continue
+                        name = f"data/layer{count[0]}.png"
+                        count[0] += 1
+                        z.writestr(name, png_bytes(e["image"], True), compress_type=zipfile.ZIP_STORED)
+                        ET.SubElement(parent, "layer", {"name": e["name"], "src": name, "x": "0", "y": "0", "opacity": f"{e['opacity']:.3f}",
+                                                        "visibility": "visible" if e["visible"] else "hidden", "composite-op": ORA_OPS.get(e["blend"], "svg:src-over")})
+                put(self.export_layers(groups=True, clipping=False), top)
+                z.writestr("stack.xml", ET.tostring(stack, encoding="unicode"))
+                flat = self.flattened()
+                z.writestr("mergedimage.png", png_bytes(flat), compress_type=zipfile.ZIP_STORED)
+                z.writestr("Thumbnails/thumbnail.png", png_bytes(flat.scaled(256, 256, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)),
+                           compress_type=zipfile.ZIP_STORED)
 
     @classmethod
     def load_ora(cls, path: str) -> "Document":
@@ -2546,20 +2546,19 @@ class Document:
         dpm = int(round(max(1, int(self.dpi or 72)) / 0.0254))              # and its print size
         img.setDotsPerMeterX(dpm)
         img.setDotsPerMeterY(dpm)
-        part = str(Path(path).with_name(f".{Path(path).name}.saving{ext}"))
-        if self.icc and ext in (".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff"):
-            save_with_profile(img, part, ext, quality, self.icc, int(self.dpi or 72))   # the picture's profile goes in the file
-            os.replace(part, path)
-            return
-        if self.icc:                                                   # a format with no room for a profile: made sRGB
-            import huginn_colour
-            img = huginn_colour.to_srgb(img, self.icc)
-            img.setColorSpace(QColorSpace(QColorSpace.NamedColorSpace.SRgb))
-            img.setDotsPerMeterX(dpm)
-            img.setDotsPerMeterY(dpm)
-        if not img.save(part, None, quality):
-            raise OSError(f"Couldn't write {Path(path).name}.")
-        os.replace(part, path)
+        import huginn_store
+        with huginn_store.staged_write(path, mode=None, preserve_mode=True, follow_symlink=False, suffix=f".saving{ext}") as part:
+            if self.icc and ext in (".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff"):
+                save_with_profile(img, str(part), ext, quality, self.icc, int(self.dpi or 72))   # the picture's profile goes in the file
+            else:
+                if self.icc:                                               # a format with no room for a profile: made sRGB
+                    import huginn_colour
+                    img = huginn_colour.to_srgb(img, self.icc)
+                    img.setColorSpace(QColorSpace(QColorSpace.NamedColorSpace.SRgb))
+                    img.setDotsPerMeterX(dpm)
+                    img.setDotsPerMeterY(dpm)
+                if not img.save(str(part), None, quality):
+                    raise OSError(f"Couldn't write {Path(path).name}.")
 
     def _paint_vectors(self, p: QPainter) -> None:
         """For SVG and PDF: shapes as shapes and pictures as pictures, wherever that gives the same picture. Those
@@ -2610,32 +2609,44 @@ class Document:
         draw(items[last + 1:], 1.0)
 
     def export_svg(self, path: str) -> None:
+        import huginn_store
         from PySide6.QtSvg import QSvgGenerator
-        gen = QSvgGenerator()
-        part = str(Path(path).with_name(f".{Path(path).name}.saving.svg"))
-        gen.setFileName(part)
-        gen.setSize(QSize(self.w, self.h))
-        gen.setViewBox(QRect(0, 0, self.w, self.h))
-        gen.setTitle(Path(path).stem)
-        gen.setDescription("Made in Sunna Easel")
-        p = QPainter(gen)
-        self._paint_vectors(p)
-        p.end()
-        os.replace(part, path)
+        with huginn_store.staged_write(path, mode=None, preserve_mode=True, follow_symlink=False, suffix=".saving.svg") as part:
+            gen = QSvgGenerator()
+            gen.setFileName(str(part))
+            gen.setSize(QSize(self.w, self.h))
+            gen.setViewBox(QRect(0, 0, self.w, self.h))
+            gen.setTitle(Path(path).stem)
+            gen.setDescription("Made in Sunna Easel")
+            p = QPainter(gen)
+            if not p.isActive():
+                raise OSError(f"Couldn't write {Path(path).name}.")
+            try:
+                self._paint_vectors(p)
+            finally:
+                ended = p.end()
+            if not ended:
+                raise OSError(f"Couldn't write {Path(path).name}.")
 
     def export_pdf(self, path: str) -> None:
-        part = str(Path(path).with_name(f".{Path(path).name}.saving.pdf"))
-        writer = QPdfWriter(part)
-        writer.setResolution(72)
-        writer.setPageSize(QPageSize(QSizeF(self.w, self.h), QPageSize.Unit.Point))
-        from PySide6.QtGui import QPageLayout
+        import huginn_store
         from PySide6.QtCore import QMarginsF
-        writer.setPageMargins(QMarginsF(0, 0, 0, 0), QPageLayout.Unit.Point)
-        writer.setCreator("Sunna Easel")
-        p = QPainter(writer)
-        self._paint_vectors(p)
-        p.end()
-        os.replace(part, path)
+        from PySide6.QtGui import QPageLayout
+        with huginn_store.staged_write(path, mode=None, preserve_mode=True, follow_symlink=False, suffix=".saving.pdf") as part:
+            writer = QPdfWriter(str(part))
+            writer.setResolution(72)
+            writer.setPageSize(QPageSize(QSizeF(self.w, self.h), QPageSize.Unit.Point))
+            writer.setPageMargins(QMarginsF(0, 0, 0, 0), QPageLayout.Unit.Point)
+            writer.setCreator("Sunna Easel")
+            p = QPainter(writer)
+            if not p.isActive():
+                raise OSError(f"Couldn't write {Path(path).name}.")
+            try:
+                self._paint_vectors(p)
+            finally:
+                ended = p.end()
+            if not ended:
+                raise OSError(f"Couldn't write {Path(path).name}.")
 
 
 def _fit(img: QImage, w: int, h: int) -> QImage:
@@ -3275,10 +3286,14 @@ def write_psd(doc: "Document", path: str) -> None:
     if len(info) % 2:
         info += b"\x00"
     layer_info = struct.pack(">I", len(info)) + info
-    out += struct.pack(">I", len(layer_info) + 4) + layer_info + struct.pack(">I", 0)
-    flat = image_to_array(doc.flattened())
-    out += struct.pack(">H", 0)
-    for c in (0, 1, 2, 3):
-        out += flat[..., c].tobytes()
     import huginn_store
-    huginn_store.write_bytes(path, bytes(out), mode=None)
+    with huginn_store.staged_write(path, mode=None, preserve_mode=True, follow_symlink=False) as part:
+        with open(part, "wb") as fh:
+            fh.write(out)
+            fh.write(struct.pack(">I", len(layer_info) + 4))
+            fh.write(layer_info)
+            fh.write(struct.pack(">I", 0))
+            flat = image_to_array(doc.flattened())
+            fh.write(struct.pack(">H", 0))
+            for c in (0, 1, 2, 3):
+                fh.write(flat[..., c].tobytes())

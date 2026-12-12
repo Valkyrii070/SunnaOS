@@ -600,17 +600,13 @@ def document_to_docx(doc: QTextDocument, setup: dict, path, title: str = "", rev
         parts["_rels/.rels"] = parts["_rels/.rels"].replace("</Relationships>", '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail" Target="docProps/thumbnail.jpeg"/></Relationships>')
     parts["docProps/core.xml"] = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
                                   'xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>' + escape(title) + '</dc:title><dc:creator>Sunna Writer</dc:creator></cp:coreProperties>')
-    tmp = Path(str(path) + ".part")
-    try:
+    import huginn_store
+    with huginn_store.staged_write(path, mode=None, preserve_mode=True, follow_symlink=False) as tmp:
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
             for name, data in parts.items():
                 info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
                 info.compress_type = zipfile.ZIP_STORED if name.startswith("word/media/") else zipfile.ZIP_DEFLATED
                 z.writestr(info, data if isinstance(data, bytes) else data.encode("utf-8"))
-        tmp.replace(path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
     return o.lost                                             # pictures that couldn't be read, so aren't in it
 
 
