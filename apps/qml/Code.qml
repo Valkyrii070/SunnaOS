@@ -116,7 +116,11 @@ GlassWindow {
     // "Are you sure?" before something that can't be taken back: { title, text, button, danger, act } (act returns
     // why it didn't work, or ""). Asked from another sheet, that sheet comes back afterwards.
     function sure(o) { o.back = win.sheet && win.sheet.kind !== "sure" ? win.sheet : null; ask("sure", o) }
-    function unsure() { win.sheet = win.sheet && win.sheet.back ? win.sheet.back : null }
+    function unsure(accepted) {
+        var s = win.sheet
+        win.sheet = s && s.back ? s.back : null
+        if (!accepted && s && s.trust) Backend.trustAnswer(false)
+    }
     // Huginn AI (Settings › AI): explain, fix, change or write code, on what's selected or else the whole file
     readonly property bool aiOn: aiPanel.on("code")
     readonly property bool aiInline: aiOn && !!AI.state.inline                  // Huginn AI suggests code as you type
@@ -364,6 +368,12 @@ GlassWindow {
     // a command the project brings with it, before it first runs (and again when it changes): shown whole
     Connections { target: Backend
         function onAskTrust(info) {
+            if (info.languageServers) {
+                win.sure({ title: "Trust this folder for language tools?", trust: true, button: "Trust Folder", cancel: "Keep Editing",
+                           text: info.folder + "\n\nLanguage tools can run code from this folder to offer suggestions and check your work. You can keep opening and editing files without them.",
+                           act: function () { Backend.trustAnswer(true); return "" } })
+                return
+            }
             win.sure({ title: "Run what this project says?", trust: true, button: "Run It",
                        text: info.what + " runs this, as you, with your files:\n\n" + info.command
                              + "\n\nOnly allow what you'd type yourself. Once allowed it runs without asking, until it changes.",
@@ -1234,7 +1244,7 @@ GlassWindow {
                     Btn { visible: card.kind === "new" && !(win.sheet && win.sheet.dir); text: "In a Language…"; onClicked: win.ask("langs", { mode: "new" }) }
                     Btn { objectName: "settleBtn"; visible: card.kind === "settle" && !win.sheet.why; primary: true; text: "Write the Merged Scene"
                         onClicked: { var s = win.sheet; win.sheet = null; var said = Backend.scenes.settle(s.rel, s.picks || {}); toast.say(said, !/^Settled/.test(said)) } }
-                    Btn { text: card.kind === "deck" || card.kind === "locks" || card.kind === "diff" || card.kind === "branches" || card.kind === "settings" || card.kind === "keys" || card.kind === "history" || card.kind === "extensions" || card.kind === "langs" && win.sheet.mode !== "new" ? "Done" : "Cancel"; onClicked: { if (card.kind === "sure") win.unsure(); else win.sheet = null } }
+                    Btn { text: card.kind === "sure" && win.sheet.cancel ? win.sheet.cancel : card.kind === "deck" || card.kind === "locks" || card.kind === "diff" || card.kind === "branches" || card.kind === "settings" || card.kind === "keys" || card.kind === "history" || card.kind === "extensions" || card.kind === "langs" && win.sheet.mode !== "new" ? "Done" : "Cancel"; onClicked: { if (card.kind === "sure") win.unsure(); else win.sheet = null } }
                     Btn { objectName: "leaveItBtn"; visible: card.kind === "diff" && win.sheet.proposal !== undefined && (Backend.project.proposals[win.sheet.proposal] || {}).state === "waiting"
                         text: "Leave It"; onClicked: { var k = win.sheet.proposal; win.sheet = null; Backend.project.discard(k) } }
                     Btn { objectName: "putInBtn"; visible: card.kind === "diff" && win.sheet.proposal !== undefined && (Backend.project.proposals[win.sheet.proposal] || {}).state === "waiting"; primary: true
@@ -1246,7 +1256,7 @@ GlassWindow {
                         text: ({ "reconcile": "Open Them in Perforce", "lfs": win.sheet && win.sheet.on ? "Track These" : "Set Up Git LFS", "open": win.sheet && win.sheet.add ? "Add This Folder" : "Open This Folder", "space": "Write It", "dirty": "Save", "clash": "Keep Mine", "new": "Make", "rename": "Rename", "trash": "Move to Trash", "run": "Use It", "discard": "Throw Away", "sure": win.sheet && win.sheet.button ? win.sheet.button : "OK", "renamesym": "Rename", "debugprog": "Debug", "fnbreak": "Add It", "aiask": "Ask", "unreal": "Use This Folder", "theme": "Use This Theme", "remote": "Connect", "container": "Start It" })[card.kind] || "OK"
                         onClicked: {
                             var s = win.sheet, why = ""
-                            if (s.kind === "sure") { win.unsure(); var no = s.act ? s.act() : ""; if (no) toast.say(no, true); return }
+                            if (s.kind === "sure") { win.unsure(true); var no = s.act ? s.act() : ""; if (no) toast.say(no, true); return }
                             if (s.kind === "open" && s.add) { var why = Backend.addFolder(win.browseAt); if (why) { toast.say(why, true); return } win.sheet = null; return }
                             if (s.kind === "space") { var bad = Backend.saveWorkspace(nameBox.text); if (bad) { toast.say(bad, true); return } win.sheet = null; toast.say("The workspace was written to " + Backend.workspaceFile + ".", false); return }
                             if (s.kind === "open") { win.sheet = null; Backend.openFolder(win.browseAt); return }

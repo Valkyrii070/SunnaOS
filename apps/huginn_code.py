@@ -1766,6 +1766,7 @@ class Code(QObject):
         self._results, self._searching, self._query = [], False, ""
         self._branch, self._changes, self._git = "", [], False
         self._servers, self._server_note = {}, {}
+        self._lsp_trust_wait = None
         self._terms, self._term_at, self._busy = [], 0, ""    # the terminals below (tabs), and which is in front
         self._results_title = ""
         self._remote_poll = QTimer(self, interval=1000)
@@ -3222,9 +3223,8 @@ def advice(sky: Sky) -> str:
 
     def _language_added(self, lang: str, why: str) -> None:
         self._adding = getattr(self, "_adding", set()) - {lang}
-        self._servers.pop(lang, None)                  # look for its helper again
-        for alias in ("JavaScript", "TypeScript") if lang in ("JavaScript", "TypeScript") else ("HTML", "CSS", "JSON") if lang in ("HTML", "CSS", "JSON") else ():
-            self._servers.pop(alias, None)
+        aliases = ("JavaScript", "TypeScript") if lang in ("JavaScript", "TypeScript") else ("HTML", "CSS", "JSON") if lang in ("HTML", "CSS", "JSON") else ()
+        self._servers = {k: v for k, v in self._servers.items() if v is not None or k[1] not in (lang, *aliases)}
         self._changed()
         self.said.emit(why or f"{lang} is ready: suggestions, problems and go-to-definition work in its files now.", bool(why))
         if not why:
@@ -3356,7 +3356,7 @@ def advice(sky: Sky) -> str:
                 except OSError:
                     pass
             for lang in ("C", "C++"):
-                c = self._servers.pop(lang, None)                        # start clangd again so it reads the new list
+                c = self._servers.pop((self._root, lang), None)          # start clangd again so it reads the new list
                 if c and c.alive:
                     c.proc.kill()
             for d in self._docs:
@@ -5560,10 +5560,10 @@ def advice(sky: Sky) -> str:
     # ---- commands a project brings with it: shown, and allowed, before they first run
     askTrust = Signal("QVariantMap")                     # {what, command, folder}: the window asks; trustAnswer() says
 
-    def _cmd_key(self, command: str) -> str:
-        return hashlib.sha256(f"{self._root or ''}\0{command.strip()}".encode("utf-8", "surrogatepass")).hexdigest()[:32]
+    def _cmd_key(self, command: str, root=None) -> str:
+        return hashlib.sha256(f"{root or self._root or ''}\0{command.strip()}".encode("utf-8", "surrogatepass")).hexdigest()[:32]
 
-    def _trusted(self, what: str, command: str, retry) -> bool:
+    def _trusted(self, what: str, command: str, retry, root=None) -> bool:
         """A command the project itself supplies (its .huginn-run, its .vscode tasks and launch entries, its own
         tasks file) or an extension's: like VS Code's workspace trust, a project someone else wrote can't run anything
         unseen. Each such command is shown before it first runs here, and again whenever it changes; one you wrote
@@ -5571,10 +5571,13 @@ def advice(sky: Sky) -> str:
         retry() runs once it's allowed."""
         if self._demo or not command.strip():
             return True
-        if self._cmd_key(command) in self._state.get("allowed", []):
+        root = root or self._root
+        if self._cmd_key(command, root) in self._state.get("allowed", []):
             return True
-        self._trust_wait = (self._cmd_key(command), retry)
-        self.askTrust.emit({"what": what, "command": command.strip(), "folder": str(self._root or "")})
+        if self._lsp_trust_wait or getattr(self, "_trust_wait", None):
+            return False
+        self._trust_wait = (self._cmd_key(command, root), retry, root)
+        self.askTrust.emit({"what": what, "command": command.strip(), "folder": str(root or "")})
         return False
 
     def _allow(self, command: str) -> None:
@@ -5588,15 +5591,31 @@ def advice(sky: Sky) -> str:
     @Slot(bool)
     def trustAnswer(self, yes: bool) -> None:
         """The window's answer to askTrust: Run It (allowed from now on, as long as it reads the same) or Cancel."""
-        key, retry = getattr(self, "_trust_wait", None) or (None, None)
+        if self._lsp_trust_wait:
+            root, self._lsp_trust_wait = self._lsp_trust_wait, None
+            decisions = self._state.get("lsp_trust")
+            if not isinstance(decisions, dict):
+                decisions = self._state["lsp_trust"] = {}
+            decisions[str(root)] = yes
+            self._keep()
+            existing = set(self._servers)
+            for d in list(self._docs):
+                if (self._lsp_root(d), d.lang) not in existing:
+                    self._lsp_open(d)
+            self._changed()
+            return
+        key, retry, root = getattr(self, "_trust_wait", None) or (None, None, None)
         self._trust_wait = None
-        if not yes and key and self._root and key == self._cmd_key(hb.godot_trust_text(self._root)):
-            self._godot_no = getattr(self, "_godot_no", set()) | {str(self._root)}     # (not asked again this session)
+        if not yes and key and root and key == self._cmd_key(hb.godot_trust_text(root), root):
+            self._godot_no = getattr(self, "_godot_no", set()) | {str(root)}     # (not asked again this session)
         if yes and key:
             got = [k for k in self._state.get("allowed", []) if isinstance(k, str) and k != key] + [key]
             self._state["allowed"] = got[-1000:]
             self._keep()
             retry()
+        for d in list(self._docs):
+            if (self._lsp_root(d), d.lang) not in self._servers:
+                self._lsp_open(d)
 
     @Slot(str)
     def run(self, command: str) -> None:
@@ -5660,20 +5679,40 @@ def advice(sky: Sky) -> str:
                 self.said.emit(f"Couldn't save it: {e.strerror or e}", True)
 
     # ---------------------------------------------------------------- language servers
+    def _lsp_root(self, d: Doc) -> Path:
+        path = Path(d.path).resolve()
+        roots = self._roots or ([self._root] if self._root else [])
+        return max((r for r in roots if path.is_relative_to(r)), key=lambda r: len(r.parts), default=path.parent).resolve()
+
+    def _lsp_allowed(self, root: Path) -> bool:
+        decisions = self._state.get("lsp_trust")
+        if isinstance(decisions, dict) and str(root) in decisions:
+            return decisions[str(root)] is True
+        if not self._lsp_trust_wait and not getattr(self, "_trust_wait", None):
+            self._lsp_trust_wait = root
+            QTimer.singleShot(0, lambda: self.askTrust.emit({"folder": str(root), "languageServers": True}))
+        return False
+
     def _client_for(self, d: Doc, start: bool = True):
         lang = d.lang
-        if lang in self._servers:
-            c = self._servers[lang]
+        if self._demo:
+            return None
+        root = self._lsp_root(d)
+        key = (root, lang)
+        if key in self._servers:
+            c = self._servers[key]
             return c if c and c.alive else None
-        if not start or self._demo:
+        if not start:
             return None
         info = LANGS.get(lang)
         if not info or not info[5]:
             return None
         argv = next(([which(a[0])] + a[1:] for a in info[5] if which(a[0])), None)
         if not argv:
-            self._servers[lang] = None
+            self._servers[key] = None
             self._server_note[lang] = ""
+            return None
+        if not self._lsp_allowed(root):
             return None
         quiet = False
         if lang == "GDScript":
@@ -5681,7 +5720,7 @@ def advice(sky: Sky) -> str:
             # Godot started by Forge without a window, just to answer (a Godot 4 project, and a Godot here to run it:
             # Godot Manager's, as the project wants). Looked for again on each file opened, never remembered as missing.
             import huginn_lsp_tcp
-            major = hb.godot_major(self._root) if self._root else 4
+            major = hb.godot_major(root)
             if major == 3:
                 argv = argv[:-1] + ["6008"]                            # (where Godot 3's editor listens; Godot 4's is 6005)
             # What listens on the editor's port is spoken to only if it's yours (/proc says who owns the socket): any
@@ -5693,16 +5732,16 @@ def advice(sky: Sky) -> str:
                 self._foreign_said = getattr(self, "_foreign_said", set()) | {argv[-1]}
                 self.said.emit(f"Something that isn't yours is listening on Godot's port ({argv[-1]}), so Forge won't send it your code.", True)
             if not editor or foreign:
-                godot = hb.godot_command(self._root) if self._root and (self._root / "project.godot").is_file() and major == 4 else ""
+                godot = hb.godot_command(root) if (root / "project.godot").is_file() and major == 4 else ""
                 if foreign and not godot:
                     self._server_note[lang] = f"another user's program is on Godot's port {argv[-1]}, so it isn't trusted: no suggestions"
                     return None
-                if godot and str(self._root) in getattr(self, "_quiet_failed", set()):    # (it didn't start once: not tried on every file)
+                if godot and str(root) in getattr(self, "_quiet_failed", set()):    # (it didn't start once: not tried on every file)
                     self._server_note[lang] = "Godot didn't start in the background: open the project in Godot for suggestions"
                     return None
                 # Godot on a project runs the project's own code (editor plugins, @tool scripts, native extensions):
                 # only once you've said this project may. Asked once; said no, not asked again this session.
-                if godot and not self._godot_ok(lambda: [self._lsp_open(x) for x in list(self._docs) if x.lang == "GDScript"]):
+                if godot and not self._godot_ok(lambda: [self._lsp_open(x) for x in list(self._docs) if x.lang == lang and self._lsp_root(x) == root], root):
                     self._server_note[lang] = "code help needs Godot, which runs this project's own code: open the project in Godot, or allow it"
                     return None
                 if not godot:
@@ -5713,9 +5752,8 @@ def advice(sky: Sky) -> str:
                 if not port:
                     self._server_note[lang] = "no free port for Godot's helper: open the project in Godot for suggestions"
                     return None
-                argv = argv[:2] + ["--start", str(port), "--"] + shlex.split(godot) + ["--headless", "--editor", "--path", str(self._root), "--lsp-port", str(port)]
+                argv = argv[:2] + ["--start", str(port), "--"] + shlex.split(godot) + ["--headless", "--editor", "--path", str(root), "--lsp-port", str(port)]
                 quiet = True
-        root = self._root or Path(d.path).parent
         client = LspClient(argv, root, info[4], self)
         if lang == "GDScript":
             client.proc.finished.connect(lambda *_, c=client, q=quiet: self._gdscript_gone(c, q))
@@ -5726,26 +5764,27 @@ def advice(sky: Sky) -> str:
         client.failed.connect(lambda why, l=lang: (self._server_note.__setitem__(l, ""), self.said.emit(f"{l} helper: {why}", True)) if l != "GDScript" else None)
         client.ready.connect(lambda l=lang, name="Godot (in the background)" if quiet else "Godot" if lang == "GDScript" else os.path.basename(argv[0]):
                              (self._server_note.__setitem__(l, name), self._changed()))
-        self._servers[lang] = client
+        self._servers[key] = client
         self._server_note[lang] = "starting Godot in the background (the first time, it imports the project)" if quiet else "starting " + os.path.basename(argv[0])
         return client
 
-    def _godot_ok(self, retry) -> bool:
+    def _godot_ok(self, retry, root: Path) -> bool:
         """Godot may run on this project (it was allowed: here, for its tasks, or it's one Forge made)."""
-        if self._demo or not self._root:
+        if self._demo:
             return True
-        text = hb.godot_trust_text(self._root)
-        if self._cmd_key(text) in self._state.get("allowed", []):
+        text = hb.godot_trust_text(root)
+        if self._cmd_key(text, root) in self._state.get("allowed", []):
             return True
-        if str(self._root) in getattr(self, "_godot_no", set()) or getattr(self, "_trust_wait", None):
+        if str(root) in getattr(self, "_godot_no", set()) or getattr(self, "_trust_wait", None):
             return False                                            # (said no this session, or a question is already up)
-        return self._trusted(hb.GODOT_TRUST_WHAT, text, retry)
+        return self._trusted(hb.GODOT_TRUST_WHAT, text, retry, root)
 
     def _gdscript_gone(self, client, quiet: bool) -> None:
         """GDScript's helper went: the editor was closed (looked for again on the next file), or the Godot Forge
         started never answered (not started again this session; the editor still is, when it's opened)."""
-        if self._servers.get("GDScript") is client:
-            self._servers.pop("GDScript", None)
+        key = (client.root, "GDScript")
+        if self._servers.get(key) is client:
+            self._servers.pop(key, None)
         note = ""
         if quiet and not getattr(client, "answered", False) and not getattr(client, "_planned", False):
             self._quiet_failed = getattr(self, "_quiet_failed", set()) | {str(client.root)}
@@ -5756,19 +5795,20 @@ def advice(sky: Sky) -> str:
     def _helper_stopped(self, lang: str, client) -> None:
         """A language helper ended on its own: started again (a few times a session), and told about every open file
         in its language; past that, say so rather than go quiet."""
-        if self._servers.get(lang) is not client:
+        key = (client.root, lang)
+        if self._servers.get(key) is not client:
             return
-        self._servers.pop(lang, None)
+        self._servers.pop(key, None)
         self._restarts = getattr(self, "_restarts", {})
-        self._restarts[lang] = self._restarts.get(lang, 0) + 1
-        if self._restarts[lang] > LSP_RESTARTS:
-            self._servers[lang] = None
+        self._restarts[key] = self._restarts.get(key, 0) + 1
+        if self._restarts[key] > LSP_RESTARTS:
+            self._servers[key] = None
             self._server_note[lang] = "stopped"
             self.said.emit(f"The {lang} helper keeps stopping, so suggestions and checks for {lang} are off until Forge starts again.", True)
             self._changed()
             return
         self.said.emit(f"The {lang} helper stopped; it's starting again.", True)
-        for d in [d for d in self._docs if d.lang == lang]:
+        for d in [d for d in self._docs if d.lang == lang and self._lsp_root(d) == client.root]:
             self._lsp_open(d)
         self._changed()
 
@@ -5797,7 +5837,7 @@ def advice(sky: Sky) -> str:
 
     def _lint_python(self, d: Doc) -> None:
         """Without a language server, Python still gets its syntax checked as you type; JSON its validity."""
-        if self._servers.get(d.lang):
+        if self._client_for(d, start=False):
             return
         before = d.problems
         if d.lang == "Python" and len(d.text) > 200_000:      # a big file: checked by another Python, so this window never waits
@@ -5844,7 +5884,7 @@ def advice(sky: Sky) -> str:
         if getattr(d, "lint_proc", None) is not p:
             return
         d.lint_proc = None
-        if d.version != version or d not in self._docs or self._servers.get(d.lang):
+        if d.version != version or d not in self._docs or self._client_for(d, start=False):
             return
         try:
             got = json.loads(bytes(p.readAllStandardOutput()).decode() or "null")
