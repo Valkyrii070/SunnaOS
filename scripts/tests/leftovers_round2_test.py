@@ -87,10 +87,11 @@ check("thumbnails are private and go after 30 days unused (P-7, F-07)", "os.chmo
 check("a program's title is plain text (T6)", happ.plain_title("ok\x1b]0;‮evil\x07") == "ok]0;evil")
 from PySide6.QtCore import Qt
 check("Ctrl+] and Ctrl+\\ reach the program (T8)", happ.CTRL_PUNCT[Qt.Key_BracketRight.value] == 0x1D and happ.CTRL_PUNCT[Qt.Key_Backslash.value] == 0x1C)
-check("only a leading -- is taken off a command (T4)", 'self._run = run[1:] if run[:1] == ["--"] else run' in src_app)
+src_terminal = (KIT / "apps/huginn_app_terminal.py").read_text()
+check("only a leading -- is taken off a command (T4)", 'self._run = run[1:] if run[:1] == ["--"] else run' in src_terminal)
 r = subprocess.run(["sh", str(KIT / "config/overlay/usr/bin/huginn-terminal"), "--workdir"], capture_output=True, text=True, timeout=10)
 check("a --workdir with nothing after it is an error, not a loop for ever (T3)", r.returncode == 2 and "needs a folder" in r.stderr)
-check("closing a tab hangs up on its whole session (T5)", "os.getsid(int(entry.name)) == leader" in src_app)
+check("closing a tab hangs up on its whole session (T5)", "os.getsid(int(entry.name)) == leader" in src_terminal)
 
 # ============================================================================================ the framework
 import huginn_recent as rec
