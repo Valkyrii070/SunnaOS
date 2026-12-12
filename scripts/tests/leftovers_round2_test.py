@@ -78,7 +78,8 @@ plain = Path(home) / "Pictures" / "plain.png"
 Image.new("RGB", (8, 8)).save(plain)
 check("…and one with no location goes as it is", happ.without_place(str(plain)) == str(plain))
 check("Photos watches its folders (P-6)", "self._watch.directoryChanged.connect" in src_app and "def _rescan" in src_app)
-check("thumbnails are private and go after 30 days unused (P-7, F-07)", "os.chmod(kept, 0o600)" in src_app and "30 * 86400" in src_app)
+src_thumbs = (KIT / "apps/huginn_app_thumbs.py").read_text()
+check("thumbnails are private and go after 30 days unused (P-7, F-07)", "os.chmod(kept, 0o600)" in src_thumbs and "30 * 86400" in src_thumbs)
 
 # ============================================================================================ Terminal
 check("a program's title is plain text (T6)", happ.plain_title("ok\x1b]0;‮evil\x07") == "ok]0;evil")
