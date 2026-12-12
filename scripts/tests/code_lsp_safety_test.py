@@ -114,9 +114,21 @@ secret.write_text(SECRET)
 (proj / "link.txt").symlink_to(secret)                                  # a link in the project to a file outside it
 (proj / "out").symlink_to(outside, target_is_directory=True)           # …and to a folder outside it
 
+def trusting(be):
+    """Forge asks before a folder's language helpers first start: the answer is yes."""
+    if getattr(be, "_lsp_trust_wait", None):
+        be.trustAnswer(True)
+
+
+def helpers(be, lang):
+    """The helpers Forge has running for a language, in any folder."""
+    return [c for k, c in be._servers.items() if c and (k == lang or k[1] == lang)]
+
+
 be = hc.Code()
 be.openFolder(str(proj))
 be.openFile(str(proj / "main.py"), True, -1, 0)
+trusting(be)
 said = []
 be.said.connect(lambda text, bad: said.append(text))
 d = next(x for x in be._docs if x.path.endswith("main.py"))
@@ -273,7 +285,7 @@ said.clear()
 be.openFile(str(proj / "player.gd"), True, -1, 0)
 spin(1500)
 tcp.listener_mine = mine_of
-ok("Forge doesn't speak to a Godot port that isn't yours", not be._servers.get("GDScript"), be._servers.get("GDScript"))
+ok("Forge doesn't speak to a Godot port that isn't yours", not helpers(be, "GDScript"), helpers(be, "GDScript"))
 ok("…and says so in plain words", any("isn't yours" in s for s in said) and "isn't trusted" in be._server_note.get("GDScript", ""), (said, be._server_note.get("GDScript")))
 ok("…and nothing of yours is sent to it", heard(2.0) == b"")
 lsn.close()

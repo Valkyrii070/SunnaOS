@@ -287,16 +287,18 @@ if not UI:
     lc._waiting = {9: lambda r, e: answered.append(e)}
     lc._expire(9)
     ok("…a question it never answers times out", answered[-1]["message"] == "the helper didn't answer in time")
-    c._servers["Python"] = client = type("C", (), {"alive": False})()
     c._docs.append(hcode.Doc(str(r / "one.py")))
+    at_root = c._lsp_root(c._docs[-1]) if hasattr(c, "_lsp_root") else None      # (helpers are kept by folder and language)
+    helper = (at_root, "Python") if at_root else "Python"
+    c._servers[helper] = client = type("C", (), {"alive": False, "root": at_root})()
     started = []
     c._lsp_open = lambda d: started.append(d.path)
     c._helper_stopped("Python", client)
-    ok("…one that stopped on its own is started again for the open files", "Python" not in c._servers and started)
+    ok("…one that stopped on its own is started again for the open files", helper not in c._servers and started)
     for _ in range(hcode.LSP_RESTARTS):
-        c._servers["Python"] = client
+        c._servers[helper] = client
         c._helper_stopped("Python", client)
-    ok("…and after a few times it's left off, with why", c._servers.get("Python") is None and c._server_note.get("Python") == "stopped")
+    ok("…and after a few times it's left off, with why", helper in c._servers and c._servers[helper] is None and c._server_note.get("Python") == "stopped")
     del c._lsp_open
     c._docs.pop()
 

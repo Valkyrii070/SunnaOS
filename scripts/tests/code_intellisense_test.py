@@ -98,6 +98,17 @@ info = list(hc.LANGS["Python"])
 info[5] = [[sys.executable, str(FAKE)]]
 hc.LANGS["Python"] = tuple(info)
 
+def trusting(be):
+    """Forge asks before a folder's language helpers first start: the answer is yes."""
+    if getattr(be, "_lsp_trust_wait", None):
+        be.trustAnswer(True)
+
+
+def helpers(be, lang):
+    """The helpers Forge has running for a language, in any folder."""
+    return [c for k, c in be._servers.items() if c and (k == lang or k[1] == lang)]
+
+
 if WINDOW:
     import huginn_app as ha
     proj = Path(home) / "win"
@@ -113,6 +124,7 @@ if WINDOW:
         root = engine.rootObjects()[0]
         be = engine.rootContext().contextProperty("Backend")
         be.openFile(str(proj / "main.py"), True, -1, 0)
+        trusting(be)
         spin(400)
 
         def find(name):
@@ -166,6 +178,7 @@ proj.mkdir()
 be = hc.Code()
 be.openFolder(str(proj))
 be.openFile(str(proj / "main.py"), True, -1, 0)
+trusting(be)
 i = next(n for n, d in enumerate(be._docs) if d.path.endswith("main.py"))
 d = be._docs[i]
 c = be._client_for(d)
@@ -218,6 +231,7 @@ if os.access(GODOT, os.X_OK):
     be2 = hc.Code()
     be2.openFolder(str(game))
     be2.openFile(str(game / "player.gd"), True, -1, 0)
+    trusting(be2)
     k = next(n for n, d in enumerate(be2._docs) if d.path.endswith("player.gd"))
     asked2 = []
     be2.askTrust.connect(lambda what: asked2.append(dict(what)))
@@ -261,10 +275,11 @@ if os.access(GODOT, os.X_OK):
     be4.askTrust.connect(lambda what: asked4.append(dict(what)))
     be4.openFolder(str(other))
     be4.openFile(str(other / "a.gd"), True, -1, 0)
+    trusting(be4)
     ok("the question names what runs", len(asked4) == 1 and "@tool" in asked4[0]["what"] and "--editor" in asked4[0]["command"], asked4)
     be4.trustAnswer(False)
     be4.openFile(str(other / "b.gd"), True, -1, 0)
-    ok("…said no: not asked again on the next file, and nothing started", len(asked4) == 1 and be4._servers.get("GDScript") is None)
+    ok("…said no: not asked again on the next file, and nothing started", len(asked4) == 1 and not helpers(be4, "GDScript"))
     import huginn_build as hb2
     b = hb2.Builder(trust=lambda what, cmd, retry: asked4.append({"what": what, "command": cmd}) and False)
     b.set_root(other)
@@ -286,6 +301,7 @@ game3.mkdir()
 be3 = hc.Code()
 be3.openFolder(str(game3))
 be3.openFile(str(game3 / "a.gd"), True, -1, 0)
+trusting(be3)
 ok("a Godot 3 project still asks for its editor (Godot 3 has no windowless helper)", be3._client_for(be3._docs[-1]) is None
    and "open the project in Godot" in be3._server_note.get("GDScript", ""), be3._server_note)
 

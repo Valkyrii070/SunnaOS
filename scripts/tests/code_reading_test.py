@@ -236,6 +236,8 @@ if not WINDOW:
     be = hc.Code()
     be.openFolder(str(proj))
     be.openFile(str(gf), True, -1, 0)
+    if getattr(be, "_lsp_trust_wait", None):              # Forge asks before the folder's helpers first start: yes
+        be.trustAnswer(True)
     i = next(n for n, x in enumerate(be._docs) if x.path == str(gf))
     d = be._docs[i]
     c = be._client_for(d)
@@ -370,6 +372,8 @@ if WINDOW:
         key(Qt.Key.Key_Escape)
 
         be.openFile(str(wproj / "game.py"), True, -1, 0)
+        if getattr(be, "_lsp_trust_wait", None):
+            be.trustAnswer(True)
         spin(400)
         k = next(n for n, d in enumerate(be._docs) if d.path.endswith("game.py"))
         c = be._client_for(be._docs[k])

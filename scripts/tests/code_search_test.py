@@ -180,6 +180,9 @@ if not WINDOW:
     be = hc.Code()
     be.openFolder(str(nav))
     be.openFile(str(shapes), True, -1, 0)
+    for _ in range(5):                                    # Forge asks before a folder's helpers first start, one folder at a time: yes
+        if getattr(be, "_lsp_trust_wait", None):
+            be.trustAnswer(True)
     i = next(n for n, d in enumerate(be._docs) if d.path == str(shapes))
     c = be._client_for(be._docs[i])
     ok("the made-up helper starts", wait(lambda: c and c.up, 15))

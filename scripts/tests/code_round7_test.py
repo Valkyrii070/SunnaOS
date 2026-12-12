@@ -320,12 +320,16 @@ done = subprocess.run([sys.executable, str(KIT / "apps" / "huginn_lsp_tcp.py"), 
 ok("it only ever talks to this computer", done.returncode == 2)
 c.openFolder(str(godot)); spin(100)
 (godot / "player.gd").write_text("extends Node\n")
-c.openFile(str(godot / "player.gd")); spin(300)
+c.openFile(str(godot / "player.gd"))
+if getattr(c, "_lsp_trust_wait", None):                       # Forge asks before the folder's helpers first start: yes
+    c.trustAnswer(True)
+spin(300)
+gd_helpers = lambda: [h for k, h in c._servers.items() if h and (k == "GDScript" or k[1] == "GDScript")]   # noqa: E731
 for _ in range(100):                                          # (a Godot here, a made-up one: started in the background, it never answers)
-    if c._servers.get("GDScript") is None and "open the project" in c._server_note.get("GDScript", ""):
+    if not gd_helpers() and "open the project" in c._server_note.get("GDScript", ""):
         break
     spin(100)
-ok("a GDScript file with Godot closed: no helper, a note saying how to get one, and no complaint", c._servers.get("GDScript") is None and "Godot" in c._server_note.get("GDScript", "")
+ok("a GDScript file with Godot closed: no helper, a note saying how to get one, and no complaint", not gd_helpers() and "Godot" in c._server_note.get("GDScript", "")
    and not any("helper" in s for s in said), (c._server_note, said[-3:]))
 
 print(f"{passed} passed, {failed} failed")
