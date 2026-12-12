@@ -127,7 +127,7 @@ SHEBANG = {"python": "Python", "bash": "Shell", "sh": "Shell", "zsh": "Shell", "
 LSP_MAX = 64 * 1024 * 1024                                # the most one language-server message may be
 LSP_WAIT_MS = 30_000                                      # how long one question to a helper may go unanswered
 LSP_RESTARTS = 3                                          # a helper that stopped is started again this many times a session
-RUNNERS = {"Python": "python3 {f}", "Shell": "bash {f}", "JavaScript": "node {f}", "TypeScript": "npx tsx {f}", "Go": "go run {f}",
+RUNNERS = {"Python": "python3 {f}", "Shell": "bash {f}", "JavaScript": "node {f}", "TypeScript": "{tsx} {f}", "Go": "go run {f}",
            "C": "cc {f} -o {out} && {out}", "C++": "c++ {f} -o {out} && {out}", "Lua": "lua {f}", "GLSL": "glslangValidator {f}", "Rust": "rustc {f} -o {out} && {out}"}
 BUILT = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "huginn" / "forge-run"
 
@@ -150,18 +150,17 @@ UNSAVED = STATE.with_name("code-unsaved")                 # work you hadn't save
 STASH_LIMIT = 4 * 1024 * 1024
 TOOLS_HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn" / "code-tools"
 NPM_REGISTRY = "https://registry.npmjs.org"
-TYPESCRIPT_TOOLS = {
-    "typescript": ("5.9.3", "sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==",
-                   {"tsc": "bin/tsc", "tsserver": "bin/tsserver"}),
-    "typescript-language-server": ("4.4.1", "sha512-vEvDw+cjY75afMN2rhx0z8sQtFDAUHoBniksBmB6NUZlDt0rEIwQq01VMiqyXFm9uZwcED2475cmDeXxoDHleg==",
-                                   {"typescript-language-server": "lib/cli.mjs"}),
-}
+NPM_LOCK_PATH = Path(__file__).resolve().parent / "data" / "forge-npm-lock.json"
+NPM_LOCK_SHA256 = "5127ae6eafd5b5559357007ba0984723806cec43e191f9a54df5f93512ef4410"
+NPM_LOCK_DIR = "npm-" + NPM_LOCK_SHA256[:12]
+NPM_GROUPS = ("typescript", "tsx", "web", "bash", "yaml")
 CSHARP_LS_VERSION = "0.28.0"
 CSHARP_LS_SHA512 = "oTi5yPnendY0PpsNDI9NUWN7un44YGt8Kwix2R6O76OfEhIwV/ZiX0JYErQ2HlKEG9KFZwTsEn/1AUTOBRcKmQ=="
 CSHARP_LS_URL = f"https://api.nuget.org/v3-flatcontainer/csharp-ls/{CSHARP_LS_VERSION}/csharp-ls.{CSHARP_LS_VERSION}.nupkg"
 TYPESCRIPT_DIR = "typescript-5.9.3-lsp-4.4.1"
 CSHARP_DIR = f"csharp-ls-{CSHARP_LS_VERSION}"
-EXTRA_BIN = [str(TOOLS_HOME / TYPESCRIPT_DIR / "node_modules" / ".bin"), str(TOOLS_HOME / CSHARP_DIR),
+EXTRA_BIN = [*(str(TOOLS_HOME / NPM_LOCK_DIR / group / "bin") for group in NPM_GROUPS),
+             str(TOOLS_HOME / TYPESCRIPT_DIR / "node_modules" / ".bin"), str(TOOLS_HOME / CSHARP_DIR),
              str(TOOLS_HOME / "bin"), "/usr/lib/qt6/bin", "/usr/lib/go/bin"]
 LANG_PACKS = {
     "Python": {"apt": ["python3-pylsp", "python3-pyflakes", "python3-autopep8"], "tools": ["python3"]},
@@ -169,14 +168,14 @@ LANG_PACKS = {
     "C++": {"apt": ["clangd", "build-essential", "gdb"], "tools": ["c++"]},
     "Rust": {"apt": ["rustc", "cargo", "rust-src", "gdb"], "tools": ["cargo"]},
     "Go": {"apt": ["golang-go", "gopls"], "tools": ["go"]},
-    "JavaScript": {"apt": ["nodejs", "npm"], "typescript": True, "tools": ["node"]},
-    "TypeScript": {"apt": ["nodejs", "npm"], "typescript": True, "npm": ["tsx"], "tools": ["node"]},
+    "JavaScript": {"apt": ["nodejs", "npm"], "npm": ["typescript"], "tools": ["node"]},
+    "TypeScript": {"apt": ["nodejs", "npm"], "npm": ["typescript", "tsx"], "tools": ["node", "tsx"]},
     "Java": {"apt": ["default-jdk"], "tools": ["javac"]},
-    "Shell": {"apt": ["shellcheck", "nodejs", "npm"], "npm": ["bash-language-server"], "tools": ["bash"]},
-    "HTML": {"apt": ["nodejs", "npm"], "npm": ["vscode-langservers-extracted"], "tools": []},
-    "CSS": {"apt": ["nodejs", "npm"], "npm": ["vscode-langservers-extracted"], "tools": []},
-    "JSON": {"apt": ["nodejs", "npm"], "npm": ["vscode-langservers-extracted"], "tools": []},
-    "YAML": {"apt": ["nodejs", "npm"], "npm": ["yaml-language-server"], "tools": []},
+    "Shell": {"apt": ["shellcheck", "nodejs", "npm"], "npm": ["bash"], "tools": ["bash"]},
+    "HTML": {"apt": ["nodejs", "npm"], "npm": ["web"], "tools": []},
+    "CSS": {"apt": ["nodejs", "npm"], "npm": ["web"], "tools": []},
+    "JSON": {"apt": ["nodejs", "npm"], "npm": ["web"], "tools": []},
+    "YAML": {"apt": ["nodejs", "npm"], "npm": ["yaml"], "tools": []},
     "QML": {"apt": ["qt6-declarative-dev-tools", "qt6-qmlls-plugins"], "tools": ["qml"]},
     "Lua": {"apt": ["lua5.4"], "tools": ["lua5.4"]},
     "SQL": {"apt": ["sqlite3"], "tools": ["sqlite3"]},
@@ -233,21 +232,24 @@ def _run_tool_install(argv, stage, run, *, env=None):
         raise OSError("The package manager couldn't install the helper" + (f" ({tail[-1][:120]})" if tail else "") + ".")
 
 
-def _install_typescript_tools(npm: str, home: Path, run=subprocess.run) -> None:
-    def populate(stage):
-        versions = {name: pin[0] for name, pin in TYPESCRIPT_TOOLS.items()}
-        package = {"name": "forge-language-tools", "version": "1.0.0", "private": True, "dependencies": versions}
-        packages = {"": package}
-        for name, (version, integrity, bins) in TYPESCRIPT_TOOLS.items():
-            packages["node_modules/" + name] = {
-                "version": version, "resolved": f"{NPM_REGISTRY}/{name}/-/{name}-{version}.tgz", "integrity": integrity, "bin": bins,
-            }
-        (stage / "package.json").write_text(json.dumps(package, indent=2), encoding="utf-8")
-        (stage / "package-lock.json").write_text(json.dumps({**package, "lockfileVersion": 3, "packages": packages}, indent=2), encoding="utf-8")
-        _run_tool_install([npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--registry", NPM_REGISTRY], stage, run)
+def _install_npm_tools(npm: str, home: Path, group: str, run=subprocess.run) -> None:
+    data = NPM_LOCK_PATH.read_text(encoding="utf-8")
+    if hashlib.sha256(data.encode("utf-8")).hexdigest() != NPM_LOCK_SHA256:
+        raise OSError("Forge couldn't verify its language tool lock. No packages were installed.")
+    lock = json.loads(data)[group]
+    packages = lock["packages"]
+    package = {**packages[""], "private": True}
+    executables = tuple(exe for name in package["dependencies"] for exe in packages["node_modules/" + name]["bin"])
 
-    files = tuple(f"node_modules/.bin/{exe}" for _, _, bins in TYPESCRIPT_TOOLS.values() for exe in bins)
-    _install_tool_snapshot(home, TYPESCRIPT_DIR, populate, ("package-lock.json", *files))
+    def populate(stage):
+        (stage / "package.json").write_text(json.dumps(package, indent=2), encoding="utf-8")
+        (stage / "package-lock.json").write_text(json.dumps(lock, indent=2), encoding="utf-8")
+        _run_tool_install([npm, "ci", "--ignore-scripts", "--include=optional", "--no-audit", "--no-fund", "--registry", NPM_REGISTRY], stage, run)
+        (stage / "bin").mkdir()
+        for exe in executables:
+            (stage / "bin" / exe).symlink_to(Path("..") / "node_modules" / ".bin" / exe)
+
+    _install_tool_snapshot(home / NPM_LOCK_DIR, group, populate, ("package-lock.json", *(f"bin/{exe}" for exe in executables)))
 
 
 class _NuGetRedirect(urllib.request.HTTPRedirectHandler):
@@ -1619,7 +1621,7 @@ def lsp_edit_ok(e) -> bool:
         return False
 
 
-def run_command(root: Path, doc_path: str, lang: str) -> str:
+def run_command(root: Path, doc_path: str, lang: str, *, tsx: str = "tsx") -> str:
     """What Run does: the project's own way if it has one, otherwise run the file in front."""
     if root:
         try:
@@ -1653,7 +1655,7 @@ def run_command(root: Path, doc_path: str, lang: str) -> str:
             return "python3 manage.py runserver"
     if doc_path and lang in RUNNERS:
         out = built_program(doc_path) if "{out}" in RUNNERS[lang] else ""
-        return RUNNERS[lang].format(f=shlex.quote(doc_path), out=shlex.quote(out))
+        return RUNNERS[lang].format(f=shlex.quote(doc_path), out=shlex.quote(out), tsx=shlex.quote(tsx))
     return ""
 
 
@@ -3287,26 +3289,14 @@ def advice(sky: Sky) -> str:
             import sys as _sys
             _sys.path.insert(0, str(Path(__file__).resolve().parent))
             why = hb.install_pack(pack, self._installed)
-            if not why and pack.get("typescript"):
-                npm = shutil.which("npm")
-                if not npm:
-                    why = "npm isn't there, so the helper couldn't be fetched."
-                else:
-                    try:
-                        _install_typescript_tools(npm, TOOLS_HOME)
-                    except (OSError, subprocess.TimeoutExpired) as e:
-                        why = str(e)
             if not why and pack.get("npm"):
                 npm = shutil.which("npm")
                 if not npm:
                     why = "npm isn't there, so the helper couldn't be fetched."
                 else:
                     try:
-                        TOOLS_HOME.mkdir(parents=True, exist_ok=True)
-                        done = subprocess.run([npm, "install", "-g", "--prefix", str(TOOLS_HOME)] + pack["npm"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800)
-                        if done.returncode != 0:
-                            tail = (done.stderr or done.stdout).strip().splitlines()
-                            why = "The helper wasn't fetched" + (f" ({tail[-1][:120]})" if tail else "") + "."
+                        for group in pack["npm"]:
+                            _install_npm_tools(npm, TOOLS_HOME, group)
                     except (OSError, subprocess.TimeoutExpired) as e:
                         why = f"The helper wasn't fetched ({e})."
             if not why and pack.get("dotnet"):              # .NET tools (csharp-ls) into Code's own tools folder, no password
@@ -5657,7 +5647,8 @@ def advice(sky: Sky) -> str:
     @Slot(result=str)
     def runCommand(self) -> str:
         d = self._docs[self._at] if 0 <= self._at < len(self._docs) else None
-        return run_command(self._root, d.path if d else "", d.lang if d else "")
+        tsx = which("tsx") if d and d.lang == "TypeScript" and not self._place()[1] else None
+        return run_command(self._root, d.path if d else "", d.lang if d else "", tsx=tsx or "tsx")
 
     # ---- commands a project brings with it: shown, and allowed, before they first run
     askTrust = Signal("QVariantMap")                     # {what, command, folder}: the window asks; trustAnswer() says

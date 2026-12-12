@@ -1,4 +1,4 @@
-"""Pinned language tool installation with stub package managers and fixture bytes."""
+"""Pinned C# language tool installation with a stub package manager and fixture bytes."""
 import base64
 import hashlib
 import json
@@ -14,24 +14,6 @@ if os.geteuid() == 0:
 repo = Path(sys.argv[1]).resolve()
 sys.path[:0] = [str(repo / "apps"), str(repo / "shell")]
 import huginn_code as code
-
-assert code.LANG_PACKS["JavaScript"].get("typescript"), "JavaScript still installs floating npm packages"
-
-
-def npm(argv, cwd, **kwargs):
-    assert argv == ["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--registry", code.NPM_REGISTRY]
-    lock = json.loads((cwd / "package-lock.json").read_text())
-    modules = lock["packages"]
-    assert modules[""]["dependencies"] == {"typescript": "5.9.3", "typescript-language-server": "4.4.1"}
-    bins = cwd / "node_modules" / ".bin"
-    bins.mkdir(parents=True)
-    for name, item in modules.items():
-        if name:
-            assert item["integrity"].startswith("sha512-") and item["resolved"].startswith(code.NPM_REGISTRY + "/")
-            for exe in item["bin"]:
-                (bins / exe).touch()
-    return SimpleNamespace(returncode=0)
-
 
 fixture = b"fake NuGet archive"
 digest = base64.b64encode(hashlib.sha512(fixture).digest()).decode("ascii")
@@ -50,8 +32,6 @@ def dotnet(argv, cwd, env, **kwargs):
 
 with TemporaryDirectory() as tmp:
     home = Path(tmp)
-    code._install_typescript_tools("npm", home, run=npm)
-    assert (home / code.TYPESCRIPT_DIR / "package-lock.json").is_file()
     with patch.object(code, "CSHARP_LS_SHA512", digest):
         try:
             code._install_csharp_ls("dotnet", home, run=dotnet, fetch=lambda: b"wrong fixture")
@@ -63,4 +43,4 @@ with TemporaryDirectory() as tmp:
         code._install_csharp_ls("dotnet", home, run=dotnet, fetch=lambda: fixture)
     record = json.loads((home / code.CSHARP_DIR / "installed.json").read_text())
     assert record["csharp-ls"]["sha512"] == digest
-print("Pinned Forge language tool installs pass.")
+print("Pinned Forge C# tool installation passes.")
