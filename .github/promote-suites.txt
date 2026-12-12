@@ -39,6 +39,7 @@ clips_saveframe_stress_test
 clips_text_style_test
 code_ai_review_test
 code_debug_test
+code_fallback_save_test
 code_grammars_test
 code_helper_download_test
 code_intellisense_test
@@ -57,6 +58,7 @@ code_round5_test
 code_round6_test
 code_round7_test
 code_round8_test
+code_safe_apply_test
 code_search_test
 colour_round_test
 compositor_hw_colour_test
