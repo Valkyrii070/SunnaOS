@@ -152,6 +152,8 @@ GlassWindow {
         function put(t) {
             var now = win.view()
             if (Backend.current !== tabNo || !now || now.allText().slice(a, b) !== orig) { aiPanel.copyIt(); toast.say("The file changed meanwhile, so the code is copied: paste it where you want it.", false); return }
+            var why = Backend.project.checkRedactionEdit(orig, t)
+            if (why) { toast.say(why, true); return }
             now.replaceRange(a, b, t); now.selectRange(a, a + t.length); now.focusEditor()
         }
         var task = { explain: "explain-code", fix: "fix-code", edit: "edit-code", write: "write-code" }[mode]

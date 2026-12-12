@@ -34,6 +34,9 @@ TOKEN = re.compile(
 )
 AUTH_VALUE = re.compile(r"""(?i)(authorization["']?\s*[:=]\s*["']?)(?:bearer|basic)\s+[\w.+/=-]+""")
 URL_PASSWORD = re.compile(r"(?<=://)[^/\s:@]+:[^/\s@]+(?=@)")
+REDACTION_MARKERS = ("[redacted]", "[selection omitted because the file contains a possible secret]",
+                     "[file omitted because it may contain passwords or keys]")
+REDACTION_EDIT_ERROR = "Forge left the file unchanged because the AI edit adds a secret-redaction placeholder."
 
 
 def redact(text: str) -> str:
@@ -519,6 +522,12 @@ class ProjectAI(QObject):
             return "[selection omitted because the file contains a possible secret]"
         return redact(excerpt)
 
+    @Slot(str, str, result=str)
+    def checkRedactionEdit(self, before: str, after: str) -> str:
+        if any(after.count(marker) > before.count(marker) for marker in REDACTION_MARKERS):
+            return REDACTION_EDIT_ERROR
+        return ""
+
     @Slot()
     def clear(self) -> None:
         """A new conversation (what's offered and not yet put in goes too)."""
@@ -644,6 +653,11 @@ class ProjectAI(QObject):
             if target.exists():
                 return f"{p['rel']} is there now: look at it before making it again."
             body, placed, _ = self._after(None, p["blocks"])
+            if body is None:
+                return "Its changes don't provide text for the new file."
+            why = self.checkRedactionEdit("", body)
+            if why:
+                return why
             try:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(body, encoding="utf-8")
@@ -665,6 +679,9 @@ class ProjectAI(QObject):
                 p["state"], p["why"] = "failed", "Its changes don't match the file as it is now."
                 self.changed.emit()
                 return p["why"]
+            why = self.checkRedactionEdit(d.text, new)
+            if why:
+                return why
             at, was, seg = self.host._span(d.text, new)
             self.host._edit_text(idx, [[at, at + len(was), seg]])
             p["missed"] = missed

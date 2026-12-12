@@ -40,12 +40,31 @@ class Host(QObject):
     def _name_of(self, path):
         return str(Path(path).relative_to(self._root))
 
+    def openFile(self, path, focus):
+        pass
+
 
 with TemporaryDirectory() as temp:
     root = Path(temp)
     (root / "other.py").write_text("password = 'fake-search-value' # searchable\n")
     host = Host(root)
     panel = project.ProjectAI(host)
+    target = root / "new.py"
+    panel._props = [{"state": "waiting", "abs": target, "rel": "new.py", "isNew": True,
+                     "blocks": [("", 'api_key = "[redacted]"')]}]
+    assert "placeholder" in panel.apply(0) and not target.exists()
+    existing = Path(host._docs[0].path)
+    original = host._docs[0].text
+    existing.write_text(original, encoding="utf-8")
+    host._docs[0].read_only = False
+    panel._props = [{"state": "waiting", "abs": existing, "rel": existing.name, "isNew": False,
+                     "blocks": [(original, 'api_key = "[redacted]"')]}]
+    assert "placeholder" in panel.apply(0)
+    assert existing.read_text(encoding="utf-8") == original and host._docs[0].text == original
+    panel._props = []
+    assert panel.checkRedactionEdit('print("hello")', 'print("[redacted]")')
+    assert panel.checkRedactionEdit("", project.REDACTION_MARKERS[1])
+    assert not panel.checkRedactionEdit("[redacted]", "[redacted] plus harmless text")
     calls = []
 
     def fake_chat(cfg, msgs, on_text):
