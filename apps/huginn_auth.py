@@ -362,9 +362,9 @@ class Authenticator(huginn_more.Vault):
         """The desktop asks which part of the screen to take; any QR code in it is read."""
         if self.locked:
             return
-        import huginn_app
+        from huginn_app_screenshot import Capture
         if self._shot is None:
-            self._shot = huginn_app.Capture()
+            self._shot = Capture()
             self._shot.changed.connect(self._shot_done)
             self._shot.failed.connect(lambda why: self.failed.emit(why))
         self._shot.take(True, 0)
