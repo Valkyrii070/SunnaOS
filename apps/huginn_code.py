@@ -1180,25 +1180,17 @@ class Doc:
         """Keep a byte-for-byte recovery copy before changing a file in place."""
         import huginn_store
 
-        limit = 2 * 1024 * 1024
-        with target.open("r+b", buffering=0) as f:
+        try:
+            file = target.open("r+b", buffering=0)
+        except FileNotFoundError as err:
+            raise OSError("The file is gone and can't be created in this folder. Save to another location.") from err
+        with file as f:
             before = os.fstat(f.fileno())
-            old = f.read(limit + 1)
-            if before.st_size > limit or len(old) > limit:
-                raise OSError("A full backup could not be kept because the file is over 2 MB. Save to another location.")
+            old = f.read(TEXT_LIMIT + 1)
+            if before.st_size > TEXT_LIMIT or len(old) > TEXT_LIMIT:
+                raise OSError("A full backup could not be kept because the file is over 8 MB. Save to another location.")
             if len(old) != before.st_size:
                 raise OSError("A full backup could not be kept because the file changed while it was read. Try saving again.")
-            try:
-                UNSAVED.mkdir(mode=0o700, parents=True, exist_ok=True)
-                backup = Path(tempfile.mkdtemp(prefix="save-", dir=UNSAVED)) / target.name
-                huginn_store.write_bytes(backup, old, mode=0o600)
-            except OSError as err:
-                raise OSError(f"A full backup could not be kept. Save to another location. ({err})") from err
-            more.history_keep(str(target), old.decode("utf-8", "replace"))
-            current = target.stat()
-            if (not os.path.samestat(before, current) or current.st_size != before.st_size
-                    or current.st_mtime_ns != before.st_mtime_ns or current.st_ctime_ns != before.st_ctime_ns):
-                raise OSError("The file changed while its backup was saved. Review the changes on disk and try again.")
 
             def write(contents):
                 f.seek(0)
@@ -1207,14 +1199,36 @@ class Doc:
                 f.truncate()
                 os.fsync(f.fileno())
 
+            backup_dir = None
+            keep_backup = False
             try:
-                write(data)
-            except OSError as err:
                 try:
-                    write(old)
-                except OSError as restore:
-                    raise OSError(f"Couldn't restore the original file. Recovery copy: {backup} ({restore})") from err
-                raise OSError(f"The original file was restored. Recovery copy: {backup} ({err})") from err
+                    UNSAVED.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    backup_dir = Path(tempfile.mkdtemp(prefix="save-", dir=UNSAVED))
+                    backup = backup_dir / target.name
+                    huginn_store.write_bytes(backup, old, mode=0o600)
+                except OSError as err:
+                    raise OSError(f"A full backup could not be kept. Save to another location. ({err})") from err
+                if len(old) <= more.HISTORY_MAX:
+                    more.history_keep(str(target), old.decode("utf-8", "replace"))
+                current = target.stat()
+                if (not os.path.samestat(before, current) or current.st_size != before.st_size
+                        or current.st_mtime_ns != before.st_mtime_ns or current.st_ctime_ns != before.st_ctime_ns):
+                    raise OSError("The file changed while its backup was saved. Review the changes on disk and try again.")
+
+                keep_backup = True
+                try:
+                    write(data)
+                except OSError as err:
+                    try:
+                        write(old)
+                    except OSError as restore:
+                        raise OSError(f"Couldn't restore the original file. Recovery copy: {backup} ({restore})") from err
+                    raise OSError(f"The original file was restored. Recovery copy: {backup} ({err})") from err
+                keep_backup = False
+            finally:
+                if backup_dir is not None and not keep_backup:
+                    shutil.rmtree(backup_dir, ignore_errors=True)
 
 
 LONG_LINE = 20_000                                          # characters: a line longer than this is shown cut (see Doc.load)

@@ -1,4 +1,4 @@
-"""Exercise a failed Forge fallback write without changing host permissions."""
+"""Exercise Forge's fallback saves in temporary folders."""
 
 import os
 from pathlib import Path
@@ -30,6 +30,7 @@ with TemporaryDirectory() as tmp:
         else:
             raise AssertionError("Save proceeded without a backup")
     assert target.read_bytes() == original
+    assert not list(code.UNSAVED.glob("save-*"))
 
     real_open = Path.open
 
@@ -65,16 +66,41 @@ with TemporaryDirectory() as tmp:
         else:
             raise AssertionError("Partial write was reported as successful")
     assert target.read_bytes() == backup.read_bytes() == original
+    assert list(code.UNSAVED.glob("save-*")) == [backup.parent]
 
     save()
     assert target.read_bytes() == b"edited"
-    large = b"x" * (2 * 1024 * 1024 + 1)
+    assert list(code.UNSAVED.glob("save-*")) == [backup.parent]
+
+    protected = Path(tmp) / "read-only-folder"
+    protected.mkdir()
+    document = protected / "large.txt"
+    document.write_bytes(b"old\n" * (3 * 1024 * 1024 // 4))
+    doc = code.Doc(str(document))
+    doc.load()
+    doc.text = doc.text.replace("old", "new")
+    protected.chmod(0o500)
+    try:
+        assert doc.save() == ""
+        assert document.read_bytes() == b"new\n" * (3 * 1024 * 1024 // 4)
+        assert list(code.UNSAVED.glob("save-*")) == [backup.parent]
+    finally:
+        protected.chmod(0o700)
+
+    large = b"x" * (code.TEXT_LIMIT + 1)
     target.write_bytes(large)
     try:
         save()
     except OSError as err:
-        assert "over 2 MB" in str(err)
+        assert "over 8 MB" in str(err)
     else:
         raise AssertionError("Oversized file was overwritten")
     assert target.read_bytes() == large
+    target.unlink()
+    try:
+        save()
+    except OSError as err:
+        assert "file is gone" in str(err) and "Save to another location" in str(err)
+    else:
+        raise AssertionError("A disappeared file was silently recreated")
     print("Forge fallback save preserves a full backup, restores partial writes, and refuses unsafe saves")
