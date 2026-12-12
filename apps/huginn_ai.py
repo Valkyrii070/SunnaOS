@@ -267,6 +267,36 @@ class Failed(Exception):
     pass
 
 
+_LOOPBACK = {"localhost", "127.0.0.1", "::1"}
+
+
+def _ai_address(url: str):
+    message = "Use an HTTPS AI address, or HTTP on this computer (localhost)."
+    try:
+        address = urllib.parse.urlsplit(url)
+        port = address.port
+    except ValueError:
+        raise Failed(message) from None
+    if (not address.hostname or address.username is not None or "\\" in address.netloc
+            or any(c.isspace() or ord(c) < 32 for c in url)
+            or not (address.scheme == "https" or (address.scheme == "http" and address.hostname in _LOOPBACK))):
+        raise Failed(message)
+    return address, port or (443 if address.scheme == "https" else 80)
+
+
+class _AIRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        source, source_port = _ai_address(req.full_url)
+        target, target_port = _ai_address(newurl)
+        if ((source.hostname in _LOOPBACK) != (target.hostname in _LOOPBACK)
+                or (source.scheme == "https" and target.scheme != "https")):
+            raise Failed("The AI service redirected between HTTPS and HTTP or between this computer and another host.")
+        if ((source.hostname, source_port) != (target.hostname, target_port)
+                and (req.data is not None or any(name.lower() in ("authorization", "x-api-key", "api-key") for name, _ in req.header_items()))):
+            raise Failed("The AI service redirected to a different address. Enter its final HTTPS address in Settings.")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _endpoint(provider: str, cfg: dict) -> tuple:
     """(base URL, headers) for a provider."""
     p = PROVIDERS[provider]
@@ -284,6 +314,7 @@ def _endpoint(provider: str, cfg: dict) -> tuple:
         base = (cfg.get("custom", {}).get("url") or "").rstrip("/")
         if not base:
             raise Failed("Add the service's address first.")
+    _ai_address(base)
     key = get_key(provider, cfg)
     if p["key"] and not key:
         raise Failed(f"Add your {p['label']} key in Settings › AI.")
@@ -303,11 +334,15 @@ def _endpoint(provider: str, cfg: dict) -> tuple:
 
 
 def _open(url: str, body: dict | None, headers: dict, timeout: float = 120):
+    address, _ = _ai_address(url)
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, method="POST" if data else "GET",
                                  headers={"Content-Type": "application/json", "User-Agent": "Huginn-OS", **headers})
     try:
-        return urllib.request.urlopen(req, timeout=timeout)                 # noqa: S310  (https, or this computer)
+        handlers = [_AIRedirect()]
+        if address.hostname in _LOOPBACK:
+            handlers.append(urllib.request.ProxyHandler({}))
+        return urllib.request.build_opener(*handlers).open(req, timeout=timeout)
     except urllib.error.HTTPError as err:
         try:
             detail = json.loads(err.read().decode("utf-8", "replace"))
