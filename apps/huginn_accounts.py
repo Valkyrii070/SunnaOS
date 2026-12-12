@@ -98,20 +98,20 @@ def write_status(status: dict) -> None:
 
 # ------------------------------------------------------------------------------------------- talking HTTP
 class Web:
-    """HTTPS with an account's sign-in attached, following a provider's redirects only within its own domain."""
+    """HTTPS with an account's sign-in attached only on the original host."""
 
     def __init__(self, auth):
         self.auth = auth                                         # () -> {"Authorization": ...}
 
-    @staticmethod
-    def _site(host: str) -> str:
-        parts = (host or "").lower().split(".")
-        return ".".join(parts[-2:])
-
     def call(self, method: str, url: str, body: bytes = None, headers: dict = None, depth: str = None, hops: int = 5) -> tuple:
-        if not url.startswith("https://") and not url.startswith("http://127.0.0.1") and not url.startswith("http://localhost"):
+        return self._call(method, url, body, headers, depth, hops, signed=True)
+
+    def _call(self, method, url, body, headers, depth, hops, *, signed):
+        source = urllib.parse.urlsplit(url)
+        if (not source.hostname or source.username is not None
+                or not (source.scheme == "https" or (source.scheme == "http" and source.hostname in ("localhost", "127.0.0.1", "::1")))):
             raise AccountError("Sunna only talks to accounts over HTTPS.")
-        h = {"User-Agent": "Huginn-OS-Online-Accounts", **(headers or {}), **self.auth()}
+        h = {"User-Agent": "Huginn-OS-Online-Accounts", **(headers or {}), **(self.auth() if signed else {})}
         if depth is not None:
             h["Depth"] = depth
         if body is not None and "Content-Type" not in h:
@@ -128,10 +128,19 @@ class Web:
         except urllib.error.HTTPError as err:
             if err.code in (301, 302, 303, 307, 308) and hops > 0:
                 target = urllib.parse.urljoin(url, err.headers.get("Location", ""))
-                if self._site(urllib.parse.urlsplit(target).hostname) != self._site(urllib.parse.urlsplit(url).hostname):
-                    raise AccountError("The server sent Sunna somewhere else, so it stopped there to keep your sign-in safe.") from None
-                return self.call("GET" if err.code == 303 else method, target, body, headers, depth, hops - 1)
+                dest = urllib.parse.urlsplit(target)
+                if source.scheme == "https" and dest.scheme != "https":
+                    raise AccountError("The account redirected away from HTTPS. Sunna stopped to protect your sign-in.") from None
+                if err.code == 303:
+                    method, body = "GET", None
+                if dest.hostname != source.hostname:
+                    if method not in ("GET", "HEAD", "PROPFIND"):
+                        raise AccountError("The account redirected the request to another server. Sunna stopped to protect your data.") from None
+                    signed, body, headers = False, None, None
+                return self._call(method, target, body, headers, depth, hops - 1, signed=signed)
             if err.code in (401, 403):
+                if not signed:
+                    raise AccountError("The account redirected to another server that needs its own sign-in.") from None
                 raise AccountError("The account didn't accept the sign-in. Sign in again from Settings.") from None
             return err.code, dict(err.headers or {}), err.read() or b""
         except urllib.error.URLError as err:
