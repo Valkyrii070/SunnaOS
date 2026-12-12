@@ -4,7 +4,6 @@ huginn_photoedit; the small pictures in the grid are in huginn_app_thumbs.
 It never imports huginn_app.
 """
 import datetime as dt
-import json
 import os
 import subprocess
 import threading
@@ -42,16 +41,14 @@ class Photos(QObject):
                 img.save(str(self._folder / f"Lofoten {n + 1}.jpg"), "JPG", 88)
         self._first, self._stamp = str(target) if target and target.is_file() else "", 0
         self._file = DATA_HOME / "photos.json"            # which pictures are favourites, and the edits made to pictures
-        try:
-            self._favs = set(json.loads(self._file.read_text(encoding="utf-8")).get("favourites", []))
-        except (OSError, ValueError, AttributeError):
-            self._favs = set()
-        self._edits, self._session, self._version, self._saving = {}, None, 0, False
+        self._favs, self._edits = set(), {}
+        self._problem, self._load_blocked = "", False
+        self._load_state()
+        self._session, self._version, self._saving = None, 0, False
         self._call.connect(lambda fn: fn())
         try:
             import huginn_photoedit
             self._pe = huginn_photoedit
-            self._edits = huginn_photoedit.load_edits(self._file)
         except ImportError:                                # numpy or Pillow missing: Photos still shows pictures
             self._pe = None
         self._items = self._scan()
@@ -132,10 +129,40 @@ class Photos(QObject):
         self._keep()
         self.changed.emit()
 
-    def _keep(self) -> None:
+    problem = Property(str, lambda self: self._problem, notify=changed)
+
+    def _load_state(self) -> None:
+        import huginn_store
         try:
-            self._file.parent.mkdir(parents=True, exist_ok=True)
-            self._file.write_text(json.dumps({"favourites": sorted(self._favs), "edits": self._edits}, indent=1), encoding="utf-8")
+            data = huginn_store.read_json(self._file, {}, kind=dict)
+        except huginn_store.Damaged as err:
+            where = f" It was kept as {Path(err.kept).name} in {Path(err.kept).parent}." if err.kept else ""
+            self._problem = "Your Photos favourites and edit history couldn't be read, so Photos starts without them." + where
+            self._load_blocked = not bool(err.kept)
+            QTimer.singleShot(0, lambda msg=self._problem: self.failed.emit(msg))
+            return
+        except OSError as err:
+            self._problem = f"Your Photos favourites and edit history couldn't be read ({err.strerror or err}), so changes won't overwrite the file."
+            self._load_blocked = True
+            QTimer.singleShot(0, lambda msg=self._problem: self.failed.emit(msg))
+            return
+        raw_favs = data.get("favourites", [])
+        raw_edits = data.get("edits", {})
+        if not isinstance(raw_favs, list) or not isinstance(raw_edits, dict):
+            self._problem = "Your Photos favourites and edit history have an unexpected format, so Photos won't overwrite the file."
+            self._load_blocked = True
+            QTimer.singleShot(0, lambda msg=self._problem: self.failed.emit(msg))
+            return
+        self._favs = set(raw_favs)
+        self._edits = dict(raw_edits)
+
+    def _keep(self) -> None:
+        if self._load_blocked:
+            self.failed.emit(self._problem or "Couldn't save your favourites: the existing file couldn't be read.")
+            return
+        try:
+            import huginn_store
+            huginn_store.write_json(self._file, {"favourites": sorted(self._favs), "edits": self._edits}, indent=1)
         except OSError as err:
             self.failed.emit(f"Couldn't save your favourites: {err.strerror or err}")
 

@@ -30,7 +30,8 @@ GlassWindow {
     readonly property var pic: viewing >= 0 && viewing < shown.length ? shown[viewing] : null
     readonly property var months: { var seen = [], out = []; Backend.items.forEach(function (p) { if (seen.indexOf(p.day) < 0) { seen.push(p.day); out.push(p.day) } }); return out }
     onViewingChanged: zoom = 1
-    Connections { target: Backend; function onFailed(msg) { win.notice = msg; hide.restart() } function onSaid(msg) { win.notice = msg; hide.restart() } }
+    Connections { target: Backend; function onFailed(msg) { win.notice = msg; hide.restart(); toast.say(msg, true) } function onSaid(msg) { win.notice = msg; hide.restart(); toast.say(msg, false) } }
+    Component.onCompleted: if (Backend.problem) toast.say(Backend.problem, true)
     // the top bar's Picture menu
     function nextPicture() { if (viewing >= 0 && viewing < shown.length - 1) viewing++ }
     function previousPicture() { if (viewing > 0) viewing-- }
@@ -116,7 +117,8 @@ GlassWindow {
             Seg { icon: "image"; text: "Moments"; on: win.mode === "moments"; onClicked: win.mode = "moments" }
             Seg { icon: "folder"; text: "Albums" + (Backend.albums.length ? "  ·  " + Backend.albums.length : ""); on: win.mode === "albums"; onClicked: { win.mode = "albums"; win.album = "" } }
             Seg { icon: "star"; text: "Favourites" + (Backend.favourites ? "  ·  " + Backend.favourites : ""); on: win.mode === "favourites"; onClicked: win.mode = "favourites" }
-        }
+        },
+        Toast { id: toast; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 72 } }
     ]
     // ---------------- Albums: one card each
     Flickable { visible: win.choosing && !win.pic && Backend.albums.length > 0; x: 0; y: 62; width: parent.width; height: parent.height - 64; contentHeight: cards.height + 90; clip: true
