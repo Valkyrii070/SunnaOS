@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Huginn OS apps: one host, twenty apps that share the shell's theme, settings and component kit.
+"""Sunna OS's apps: the one program that starts every app, with the shell's theme, settings and component kit.
 
   huginn_app.py <app> [file or folder to open]
-  apps: files calendar mail settings monitor store video music notes photos documents calculator clock terminal
-        screenshot archives welcome writer sheets slides
+  apps: every key of APPS below (files calendar mail settings music notes photos writer …)
   options:  --dark | --light   --realm NAME   --demo (sample content)   --shot out.png (render and exit)
 
-Each app is a QML file in qml/ plus a small backend class here.
+Each app is a QML file in qml/ plus a backend: a huginn_app_<name>.py split from this file, or a module of its own.
 """
 import argparse
 import json
@@ -33,20 +32,35 @@ from huginn_shell import make_theme  # noqa: E402
 from huginn_app_core import (AUDIO, DATA_HOME, DOCS, DOUBLE_ENDINGS, IMAGES, VIDEO, _rm, _uid, file_kind,  # noqa: E402,F401 — some only pass through
                              free_name, human_size, mount_of, move_to_trash, natural, said_place, send_by_mail,
                              split_name, trash_bins, trash_home, trash_items, without_place)
-from huginn_app_calendar import Calendar  # noqa: E402 — and still huginn_app.Calendar for the tests
-from huginn_app_thumbs import EditView, FileThumb, OFFICE_THUMBS, RoundThumb  # noqa: E402,F401 — all still huginn_app.X for whoever asks here
-from huginn_app_documents import CodeStyler, Documents, LANGUAGES, TEXT_LIMIT, TEXT_SUFFIXES  # noqa: E402,F401 — all still huginn_app.X for whoever asks here
-from huginn_app_files import (Files, FIND_LIMIT, KIND_NAMES, LIVE_MOUNTS, MAX_TABS, NET_SCHEMES, READ_INSIDE,  # noqa: E402,F401 — all still huginn_app.X for whoever asks here
-                              THUMBED, TRASH)
-from huginn_app_notes import NOTE_MARK, Notes, NoteStyler  # noqa: E402,F401 — all still huginn_app.X for whoever asks here
-from huginn_app_photos import Photos  # noqa: E402
-from huginn_app_terminal import CTRL_PUNCT, hup_session, plain_title, Shell, ShellRows, Terminal  # noqa: E402,F401 — all still huginn_app.X for whoever asks here
-from huginn_app_screenshot import Capture  # noqa: E402
-from huginn_app_archives import ARCHIVE_SUFFIXES, Archives, bsdtar_list, UNPACK_MOST_FILES  # noqa: E402,F401 — all still huginn_app.X for whoever asks here
-from huginn_app_media import clock_words, Library, media_tags, read_subtitles  # noqa: E402,F401 — all still huginn_app.X for whoever asks here
-from huginn_app_calculator import Calculator  # noqa: E402
-from huginn_app_clock import Clock  # noqa: E402
-from huginn_app_store import CATEGORIES, CATEGORY_MAP, SAMPLE_APPS, SAMPLE_DEBS, SAMPLE_QT, SAMPLE_SHELVES, Store  # noqa: E402,F401 — all still huginn_app.X for whoever asks here
+
+
+# The backends load when their app asks for them, not with this file: main() imports the one it starts, and these names
+# are fetched the first time anyone asks for huginn_app.X (the tests do).
+_MOVED = {name: module for module, names in {
+    "huginn_app_calendar": "Calendar",
+    "huginn_app_thumbs": "EditView FileThumb OFFICE_THUMBS RoundThumb",
+    "huginn_app_documents": "CodeStyler Documents LANGUAGES TEXT_LIMIT TEXT_SUFFIXES",
+    "huginn_app_files": "Files FIND_LIMIT KIND_NAMES LIVE_MOUNTS MAX_TABS NET_SCHEMES READ_INSIDE THUMBED TRASH",
+    "huginn_app_notes": "NOTE_MARK Notes NoteStyler",
+    "huginn_app_photos": "Photos",
+    "huginn_app_terminal": "CTRL_PUNCT hup_session plain_title Shell ShellRows Terminal",
+    "huginn_app_screenshot": "Capture",
+    "huginn_app_archives": "ARCHIVE_SUFFIXES Archives bsdtar_list UNPACK_MOST_FILES",
+    "huginn_app_media": "clock_words Library media_tags read_subtitles",
+    "huginn_app_calculator": "Calculator",
+    "huginn_app_clock": "Clock",
+    "huginn_app_store": "CATEGORIES CATEGORY_MAP SAMPLE_APPS SAMPLE_DEBS SAMPLE_QT SAMPLE_SHELVES Store",
+}.items() for name in names.split()}
+
+
+def __getattr__(name: str):
+    """huginn_app.X for what moved to a file of its own (PEP 562). main() can't use it: a plain name inside this file isn't looked up here."""
+    if name not in _MOVED:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    import importlib
+    value = getattr(importlib.import_module(_MOVED[name]), name)
+    globals()[name] = value
+    return value
 
 
 # ------------------------------------------------------------------------------------------- Settings
@@ -170,8 +184,10 @@ def main() -> int:
         import huginn_recent
         huginn_recent.note(str(target), f"huginn-{args.app}", f"python3 /usr/share/huginn-apps/huginn_app.py {args.app} %u")
     if args.app == "files":
+        from huginn_app_files import Files
         backend = Files(target if target and target.exists() else Path.home(), persist=not (args.shot or args.demo))
     elif args.app == "calendar":
+        from huginn_app_calendar import Calendar
         backend = Calendar(args.demo, target, args.page)
     elif args.app == "mail":
         import huginn_mail
@@ -188,33 +204,44 @@ def main() -> int:
         from huginn_monitor import Monitor
         backend = Monitor(args.demo)
     elif args.app == "store":
+        from huginn_app_store import Store
         backend = Store(args.demo, apps=APPS)
         if args.demo and args.page:                         # previews: an app's page (its id)
             backend.show(args.page)
     elif args.app == "music":
+        from huginn_app_media import Library
         backend = Library(AUDIO, Path(sp.writableLocation(sp.MusicLocation) or Path.home() / "Music"), args.demo, str(target or ""))
     elif args.app == "video":
+        from huginn_app_media import Library
         backend = Library(VIDEO, Path(sp.writableLocation(sp.MoviesLocation) or Path.home() / "Videos"), args.demo, str(target or ""))
     elif args.app == "notes":
+        from huginn_app_notes import Notes
         backend = Notes(target, args.demo)
     elif args.app == "photos":
+        from huginn_app_photos import Photos
         backend = Photos(target, args.demo)
     elif args.app == "documents":
+        from huginn_app_documents import Documents
         backend = Documents(target, args.demo)
     elif args.app == "calculator":
+        from huginn_app_calculator import Calculator
         backend = Calculator(args.demo)
     elif args.app == "clock":
+        from huginn_app_clock import Clock
         backend = Clock(args.demo)
     elif args.app == "terminal":
+        from huginn_app_terminal import Terminal
         backend = Terminal(settings, target, args.run)
         app.aboutToQuit.connect(backend.stop)
     elif args.app == "lens":
         import huginn_lens
         backend = huginn_lens.Lens(args.demo)
     elif args.app == "screenshot":
+        from huginn_app_screenshot import Capture
         backend = Capture(str(target) if target and target.is_file() else "")
         backend._framing = args.page == "frame" and bool(backend._image)      # for previews: start with the frame up
     elif args.app == "archives":
+        from huginn_app_archives import Archives
         backend = Archives(target)
     elif args.app in ("passwords", "contacts", "weather", "backup", "disks", "camera", "recorder"):
         import huginn_more
@@ -291,6 +318,7 @@ def main() -> int:
         if bug and not target:                                     # (a bug report alone: its game's project, if Forge has had it open)
             import huginn_code_game
             target = huginn_code_game.project_for_report(bug) or target
+        from huginn_app_terminal import Shell
         backend = huginn_code.Code(args.demo, str(target or ""), shell_class=Shell, settings=settings, trash=move_to_trash)
         if not (args.demo or args.shot) and not backend.listen(str(target or ""), bug):
             return 0                                               # Code was already open: the file went to it
@@ -396,9 +424,11 @@ def main() -> int:
             return QUrl.fromLocalFile(str(f)).toString() if f else ""
         ctx.setContextProperty("namedApps", [{"name": APPS[k][0], "job": job, "icon": pic(k)} for k, job in NAMED_APPS])
     if args.app == "photos":
+        from huginn_app_thumbs import EditView, RoundThumb
         engine.addImageProvider("roundthumb", RoundThumb())
         engine.addImageProvider("photoedit", EditView(backend))
     if args.app == "files":
+        from huginn_app_thumbs import FileThumb
         engine.addImageProvider("filethumb", FileThumb())
     if args.app == "clips":
         engine.addImageProvider("clips", clips_frames)

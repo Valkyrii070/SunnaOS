@@ -6,7 +6,8 @@
     their own there);
   - no huginn_app_* file imports huginn_app (it would load the whole program, and twice in an app), loads huginn_shell
     as it's imported, shares its name with a file of the shell's, or takes its own path for huginn_app.py's;
-  - the light ones stay light: huginn_app_core loads no Qt, huginn_app_calendar no more of it than QtCore.
+  - the light ones stay light: huginn_app_core loads no Qt, huginn_app_calendar no more of it than QtCore, and huginn_app
+    none of the backends until one is asked for.
 
 A test that changes a moved name changes it in the file it lives in now: changing huginn_app's own only changes huginn_app's.
 Usage: QT_QPA_PLATFORM=offscreen app_split_test.py <kit root>   (not as root)"""
@@ -49,10 +50,10 @@ twice = []
 for part in parts:
     mod = __import__(part.stem)
     for node in ast.parse(part.read_text(encoding="utf-8")).body:
-        name = getattr(node, "name", None)
-        if name and getattr(ha, name, None) is not getattr(mod, name):
-            twice.append(f"{part.stem}.{name}")
+        names = [node.name] if hasattr(node, "name") else [t.id for t in node.targets if isinstance(t, ast.Name)] if isinstance(node, ast.Assign) else []
+        twice += [f"{part.stem}.{name}" for name in names if name != "HERE" and getattr(ha, name, None) is not getattr(mod, name)]
 check(f"huginn_app has what moved to {len(parts)} other files as the very same things", not twice, twice)
+check("…and a name nobody has is still an error", not hasattr(ha, "Nothing"))
 
 
 # ---------------------------------------------------------------- main() opens with the engine it's given
@@ -123,6 +124,9 @@ if (APPS / "huginn_app_calendar.py").exists():
     check("huginn_app_calendar loads QtCore, huginn_app_core and no more", "PySide6.QtCore" in got and not extra, sorted(extra))
 else:
     print("(huginn_app_calendar isn't split out yet)")
+
+got = {m for m in loads("huginn_app") if m.startswith(("huginn_app_", "it didn't"))} - {"huginn_app_core"}
+check("huginn_app loads no app's backend until it's asked for", not got, sorted(got))
 
 print(f"{passed} passed, {failed} failed")
 sys.stdout.flush()

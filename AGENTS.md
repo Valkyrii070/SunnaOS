@@ -34,7 +34,7 @@ The working branch is **`dev`** (to be the GitHub default). `stable` is what ins
 | `shell/` | Shell: `huginn_shell.py`, `huginn_system.py`, `huginn_compositor.py`, greeter, locker, `qml/` (TopBar, Dock, Launcher, ControlCentre, Shell.qml…) | ARCHITECT |
 | `apps/huginn_app.py` | The one program that launches every app (`APPS` registry, `main()`: backend dispatch and QML context). The backends it starts are in `huginn_app_*.py` | ARCHITECT |
 | `apps/huginn_app_core.py` | The file and Trash helpers those backends share; standard library only, no Qt (also imported by `huginn_more`) | ARCHITECT |
-| `apps/huginn_app_*.py` | Backends split out of `huginn_app.py`, one file per app (Music and Media Player share `huginn_app_media`), each still reachable as `huginn_app.X`. They must never import `huginn_app` (`scripts/tests/app_split_test.py`). `huginn_app_calendar` (QtCore only) is also imported by `huginn_accounts`, `huginn_sessiond`, `huginn_signin_widgets` and the shell, and `huginn_app_screenshot` by `huginn_auth`; `huginn_app_thumbs` is the small pictures of Files and Photos | ARCHITECT |
+| `apps/huginn_app_*.py` | Backends split out of `huginn_app.py`, one file per app (Music and Media Player share `huginn_app_media`), loaded when its app starts and still reachable as `huginn_app.X` (`_MOVED`). They must never import `huginn_app` (`scripts/tests/app_split_test.py`). `huginn_app_calendar` (QtCore only) is also imported by `huginn_accounts`, `huginn_sessiond`, `huginn_signin_widgets` and the shell, and `huginn_app_screenshot` by `huginn_auth`; `huginn_app_thumbs` is the small pictures of Files and Photos | ARCHITECT |
 | `apps/qml/` (shared components) | Every QML file in `apps/qml/` that is **not** an app page named in `APPS`: Btn, Card, Field, Glyph, GlassWindow, Island*, Label, Pressable, Rail, Ring, Seg, Toggle, ToolBtn, TextBox, Toast, FileChooser, Portal*, Session*, Set* (Settings pages), … | ARCHITECT |
 | `apps/` (shared modules) | Modules imported from more than one app or from shell/system, e.g. `huginn_more`, `huginn_extra`, `huginn_vault`, `huginn_live`, `huginn_menu`, `huginn_look`, `huginn_store`, `huginn_recent`, `huginn_ai`, `huginn_capture`, `huginn_clipboard`, `huginn_colour`, `huginn_iamf`, `huginn_lazy`, `huginn_picker`, `huginn_helpers`, `huginn_packages`, `huginn_build`, `huginn_godot`, `huginn_games` | ARCHITECT |
 | `apps/` (system / security) | `huginn_sessiond`, `huginn_osupdate`, `huginn_release`, `huginn_snapshots`, `huginn_install_engine`, `huginn_installer`, `huginn_first_start`, `huginn_signind`, `huginn_signin_widgets`, `huginn_pam`, `huginn_polkit`, `huginn_pk`, `huginn_auth`, `huginn_accounts`, `huginn_portal*`, `huginn_sync`, `huginn_settings`, `huginn_phoned`, `huginn_sharing`, `huginn_devices`, `huginn_razer`, `huginn_corsair` | ARCHITECT |
@@ -189,9 +189,9 @@ security-sensitive.
    *apps/huginn_app.py (`APPS`, `main()`)*
 2. **What the QML context provides.** Every app page can use the context properties `Backend`, `Theme`, `Settings`,
    `Picker`, `LiveIsland`, `Mpris`, `demo`, `startPage`, `startHidden`, `osLogo`. Pages must not assume anything
-   else. Do not rename these. *apps/huginn_app.py:6934-6960*
+   else. Do not rename these. *apps/huginn_app.py (`main()`)*
 3. **Custom QML types** are registered with `qmlRegisterType(Class, "Huginn.<App>", 1, 0, "<Type>")` inside the
-   app's branch of `main()`. *apps/huginn_app.py:6848-6849, 6873-6874, 6887-6888, 6908-6909*
+   app's branch of `main()`. *apps/huginn_app.py (`main()`)*
 4. **Every app must support `--demo` and `--shot PNG`** and start with no errors when `QT_QPA_PLATFORM=offscreen`. CI
    fails on any line matching `.qml:<n>`, `Traceback`, `ReferenceError`, `TypeError`, `is not a type`,
    `Cannot assign`, `No module`, and needs a picture larger than 2,000 bytes. *scripts/ci-smoke.py (`PROBLEM`, `run`)*
@@ -201,7 +201,7 @@ security-sensitive.
 6. **Each app's identity is `huginn-<key>` everywhere**: process name, `setDesktopFileName`, the `.desktop` file
    `config/overlay/usr/share/applications/huginn-<key>.desktop` with
    `Exec=python3 /usr/share/huginn-apps/huginn_app.py <key>` and `StartupWMClass=huginn-<key>`.
-   *apps/huginn_app.py:6710, 6735; config/overlay/usr/share/applications/huginn-calculator.desktop*
+   *apps/huginn_app.py (`main()`); config/overlay/usr/share/applications/huginn-calculator.desktop*
 7. **Colours and shapes come only from `tokens/tokens.json`**, turned into KDE, GTK, Qt and QML theme files by
    `tokens/gen_theme.py`. No hard-coded palette in apps or the shell. *docs/notes.md:47-48; tokens/gen_theme.py docstring*
 8. **The compositor's D-Bus interface is fixed.** It answers as `org.huginn.Compositor` at `/org/huginn/Compositor`, kept
