@@ -26,12 +26,15 @@ import json
 import os
 import re
 import shutil
+import sys
 import tempfile
 import urllib.parse
 import urllib.request
+import uuid
 import zipfile
 from pathlib import Path
 
+import huginn_store as store
 import huginn_vscode as vsc
 
 DIR = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "huginn" / "code-extensions"
@@ -41,6 +44,7 @@ MAX_ALL = 64 * 1024 * 1024            # everything unpacked from one package
 MAX_PACKAGE = 200 * 1024 * 1024       # a package fetched from the registry
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}\.[a-z0-9][a-z0-9._-]{0,99}$")
 _PART = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+_ROLLBACK = re.compile(r"\.(.+)\.rollback-([0-9a-f]{32})$")
 
 
 def _safe(rel: str) -> str:
@@ -103,6 +107,33 @@ def _read_manifest(text) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def _restore(folder: Path, dest: Path, backup: Path) -> None:
+    if os.path.lexists(dest):
+        dest.rename(folder / f".discard-{uuid.uuid4().hex}")
+    backup.rename(dest)
+    store._fsync_dir(folder)
+
+
+def _recover(folder: Path) -> None:
+    for backup in sorted(folder.glob(".*.rollback-*")):
+        match = _ROLLBACK.fullmatch(backup.name)
+        if match and _ID.fullmatch(match[1]) and backup.is_dir() and not backup.is_symlink():
+            _restore(folder, folder / match[1], backup)
+    for backup in sorted(folder.glob(".*.old-*")):
+        ident, _, pid = backup.name[1:].rpartition(".old-")
+        dest = folder / ident
+        if _ID.fullmatch(ident) and pid.isdecimal() and backup.is_dir() and not backup.is_symlink() and not os.path.lexists(dest):
+            _restore(folder, dest, backup)
+
+
+def recover(folder=None) -> None:
+    """Restore an extension if a previous update stopped before it committed."""
+    folder = Path(folder or DIR)
+    if folder.is_dir():
+        with store.locked(folder / "extensions", wait=0):
+            _recover(folder)
+
+
 def install(path, folder=None) -> dict:
     """Install a .vsix package, or a folder holding a package.json. Returns what was installed ({id, name, …}), or
     raises ValueError saying why not. Installing again replaces what was there."""
@@ -145,21 +176,43 @@ def install(path, folder=None) -> dict:
     folder.mkdir(parents=True, exist_ok=True)
     new = Path(tempfile.mkdtemp(prefix=f".{ident}.", dir=folder))
     try:
-        (new / "package.json").write_text(json.dumps(keep, indent=1), encoding="utf-8")
+        store.write_json(new / "package.json", keep, mode=None, indent=1)
         for rel, blob in files.items():
             out = new / rel
             if out.resolve().parent != new.resolve() and new.resolve() not in out.resolve().parents:
                 raise ValueError(f"The package has a file that would land outside it ({rel}).")
             out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(blob)
-        os.chmod(new, 0o755)
-        old_one = None
-        if dest.exists():
-            old_one = folder / f".{ident}.old-{os.getpid()}"
-            os.replace(dest, old_one)
-        os.replace(new, dest)
-        if old_one is not None:
-            shutil.rmtree(old_one, ignore_errors=True)
+            store.write_bytes(out, blob, mode=None)
+        try:
+            os.chmod(new, 0o755)
+        except OSError:
+            pass
+        for directory, _, _ in os.walk(new, topdown=False):
+            store._fsync_dir(Path(directory))
+        token = uuid.uuid4().hex
+        backup = folder / f".{ident}.rollback-{token}"
+        discard = folder / f".discard-{token}"
+        with store.locked(folder / "extensions", wait=0):
+            _recover(folder)
+            if dest.is_symlink() or (dest.exists() and not dest.is_dir()):
+                raise ValueError("Something that isn't an extension is where this one would go, so it wasn't installed.")
+            if dest.exists():
+                os.replace(dest, backup)
+                store._fsync_dir(folder)
+            try:
+                os.replace(new, dest)
+                store._fsync_dir(folder)
+                if backup.exists():
+                    backup.rename(discard)
+                    store._fsync_dir(folder)
+            except OSError:
+                if backup.exists():
+                    try:
+                        _restore(folder, dest, backup)
+                    except OSError as err:
+                        raise OSError(f"The previous extension is kept at {backup}. ({err})") from err
+                raise
+        shutil.rmtree(discard, ignore_errors=True)
     except OSError as err:
         shutil.rmtree(new, ignore_errors=True)
         raise ValueError(f"The extension couldn't be written ({err.strerror or err}).") from err
@@ -180,20 +233,40 @@ def _row(ident: str, manifest: dict, where: Path) -> dict:
             "folder": str(where)}
 
 
-def _off(folder: Path) -> set:
+def _extension_dirs(folder: Path) -> list:
     try:
-        got = json.loads((folder / "off.json").read_text(encoding="utf-8"))
-        return {str(x) for x in got} if isinstance(got, list) else set()
-    except (OSError, ValueError):
-        return set()
+        return sorted(d for d in folder.iterdir() if d.is_dir() and _ID.fullmatch(d.name))
+    except FileNotFoundError:
+        return []
+
+
+def _off(folder: Path, *, rebuild=False) -> set:
+    path = folder / "off.json"
+    got = store.read_json(path, kind=list)
+    if got is None:
+        kept = next(iter(sorted(folder.glob("off.json.damaged-*"), reverse=True)), None)
+        if kept is None:
+            return set()
+        if rebuild:
+            return {d.name for d in _extension_dirs(folder)}
+        raise store.Damaged(path, str(kept))
+    if not all(isinstance(ident, str) for ident in got):
+        kept = path.with_name(f"off.json.damaged-{uuid.uuid4().hex}")
+        try:
+            path.rename(kept)
+        except OSError:
+            raise store.Damaged(path, "") from None
+        raise store.Damaged(path, str(kept))
+    return set(got)
 
 
 def set_on(ident: str, on: bool, folder=None) -> None:
     folder = Path(folder or DIR)
-    off = _off(folder)
-    (off.discard if on else off.add)(ident)
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "off.json").write_text(json.dumps(sorted(off)), encoding="utf-8")
+    path = folder / "off.json"
+    with store.locked(path, wait=0):
+        off = _off(folder, rebuild=True)
+        (off.discard if on else off.add)(ident)
+        store.write_json(path, sorted(off), mode=0o600, preserve_mode=True)
 
 
 def remove(ident: str, folder=None) -> bool:
@@ -201,21 +274,37 @@ def remove(ident: str, folder=None) -> bool:
     folder = Path(folder or DIR)
     if not _ID.match(ident or ""):
         return False
-    dest = folder / ident
-    if dest.is_symlink() or not dest.is_dir() or dest.resolve().parent != folder.resolve():
+    if not folder.is_dir():
         return False
-    shutil.rmtree(dest)
-    set_on(ident, True, folder)
+    with store.locked(folder / "extensions", wait=0):
+        _recover(folder)
+        dest = folder / ident
+        if dest.is_symlink() or not dest.is_dir() or dest.resolve().parent != folder.resolve():
+            return False
+        shutil.rmtree(dest)
+        set_on(ident, True, folder)
     return True
 
 
-def installed(folder=None) -> list:
+def installed(folder=None, *, errors=None) -> list:
     folder, out = Path(folder or DIR), []
-    off = _off(folder)
     try:
-        dirs = sorted(d for d in folder.iterdir() if d.is_dir() and _ID.match(d.name))
+        dirs = _extension_dirs(folder)
     except OSError:
         return out
+    try:
+        if folder.exists():
+            with store.locked(folder / "off.json", wait=0):
+                off = _off(folder)
+        else:
+            off = set()
+    except (store.Damaged, OSError) as err:
+        off = {d.name for d in dirs}
+        problem = f"Forge kept extensions off because it couldn't read their settings. {err}"
+        if errors is None:
+            print(problem, file=sys.stderr)
+        else:
+            errors.append(problem)
     for d in dirs:
         try:
             manifest = _read_manifest((d / "package.json").read_text(encoding="utf-8"))
@@ -226,11 +315,11 @@ def installed(folder=None) -> list:
     return out
 
 
-def gather(langs: dict, folder=None, commands: dict = None) -> dict:
+def gather(langs: dict, folder=None, commands: dict = None, *, errors=None) -> dict:
     """Everything the switched-on extensions add: {themes: [{ext, label, path, dark}], snippets: {language: {prefix:
     (description, body)}}, types: [(glob, language)], keys: {command: sequence}, commands: [{ext, title, run}]}."""
     out = {"themes": [], "snippets": {}, "types": [], "keys": {}, "commands": []}
-    for row in installed(folder):
+    for row in installed(folder, errors=errors):
         if not row["on"]:
             continue
         base, con = Path(row["folder"]), row["manifest"].get("contributes") if isinstance(row["manifest"].get("contributes"), dict) else {}

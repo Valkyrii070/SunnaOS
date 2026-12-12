@@ -39,6 +39,7 @@ import huginn_container as hc
 import huginn_debug as hd
 import huginn_emmet as emmet
 import huginn_extensions as hx
+import huginn_store
 import huginn_textmate as tmg
 import huginn_notebook as nbk
 import huginn_remote as hr
@@ -2003,7 +2004,16 @@ class Code(QObject):
             if "wrap" in self._state:
                 self._user["editor.wordWrap"] = "on" if self._state["wrap"] else "off"
         self._theme = self._state.get("theme") if isinstance(self._state.get("theme"), dict) else {}
+        self._extension_recovery = ""
+        if not self._demo:
+            try:
+                hx.recover()
+            except OSError as err:
+                self._extension_recovery = f"Couldn't recover an interrupted extension update. {err}"
         self._apply_settings()
+        problem = self._extension_problem
+        if problem and not self._demo:
+            QTimer.singleShot(0, lambda: self.said.emit(problem, True))
 
     # ---------------------------------------------------------------- settings (VS Code's names; the project's lie over the user's)
     def setting(self, key: str, d=None):
@@ -2099,7 +2109,9 @@ class Code(QObject):
     # ---------------------------------------------------------------- extensions (huginn_extensions.py says what they can be)
     def _ext_data(self) -> dict:
         if getattr(self, "_ext", None) is None:
-            self._ext = hx.gather(LANGS)
+            errors = []
+            self._ext = hx.gather(LANGS, errors=errors)
+            self._extension_problem = "\n".join(filter(None, [self._extension_recovery, *errors]))
         return self._ext
 
     def _ext_changed(self) -> None:
@@ -2148,9 +2160,15 @@ class Code(QObject):
         return t.get("rules") if t.get("name") and t.get("rules") else None
 
     extensions = Property("QVariantList", lambda self: [{k: v for k, v in row.items() if k != "manifest"} for row in hx.installed()], notify=changed)
+    extensionProblem = Property(str, lambda self: self._extension_problem, notify=changed)
     extensionThemes = Property("QVariantList", lambda self: list(self._ext_data()["themes"]), notify=changed)
     extensionCommands = Property("QVariantList", lambda self: list(self._ext_data()["commands"]), notify=changed)
     extensionsFound = Signal("QVariantList", str)            # what the registry answered, or why it didn't
+    extensionInstalled = Signal()
+
+    @staticmethod
+    def _installed_extension_message(row: dict) -> str:
+        return f"Installed “{row['name']}”: {row['takes']}." + (f" Left out: {row['leaves']}." if row["leaves"] else "")
 
     @Slot(str, result=str)
     def installExtension(self, path: str) -> str:
@@ -2162,11 +2180,38 @@ class Code(QObject):
         except (ValueError, OSError) as err:
             return str(err)
         self._ext_changed()
-        return f"Installed “{row['name']}”: {row['takes']}." + (f" Left out: {row['leaves']}." if row["leaves"] else "")
+        return self._installed_extension_message(row)
+
+    @Slot(str)
+    def installExtensionInBackground(self, path: str) -> None:
+        if not path.strip():
+            return
+
+        def go():
+            try:
+                row = hx.install(path)
+            except (ValueError, OSError) as err:
+                self._back.emit(lambda text=str(err): self.said.emit(text, True))
+                return
+
+            def done():
+                self._ext_changed()
+                self.extensionInstalled.emit()
+                self.said.emit(self._installed_extension_message(row), False)
+
+            self._back.emit(done)
+
+        threading.Thread(target=go, daemon=True).start()
 
     @Slot(str)
     def removeExtension(self, ident: str) -> None:
-        if hx.remove(ident):
+        try:
+            removed = hx.remove(ident)
+        except (huginn_store.Damaged, OSError) as err:
+            self.said.emit(f"Couldn't finish removing the extension. {err}", True)
+            self._ext_changed()
+            return
+        if removed:
             if self._theme.get("ext") == ident:
                 self.clearTheme()
             self._ext_changed()
@@ -2174,7 +2219,10 @@ class Code(QObject):
     @Slot(str, bool)
     def setExtensionOn(self, ident: str, on: bool) -> None:
         if any(row["id"] == ident for row in hx.installed()):
-            hx.set_on(ident, on)
+            try:
+                hx.set_on(ident, on)
+            except (huginn_store.Damaged, OSError) as err:
+                self.said.emit(f"Couldn't save the extension setting. {err}", True)
             self._ext_changed()
 
     @Slot(str, str, result=str)
@@ -2231,7 +2279,7 @@ class Code(QObject):
         def go():
             try:
                 row = hx.fetch(namespace, name)
-                text, bad = f"Installed “{row['name']}”: {row['takes']}." + (f" Left out: {row['leaves']}." if row["leaves"] else ""), False
+                text, bad = self._installed_extension_message(row), False
             except ValueError as err:
                 text, bad = str(err), True
             except (OSError, KeyError, TypeError) as err:          # (never a thread dying with "Fetching…" left up)

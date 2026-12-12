@@ -977,7 +977,10 @@ GlassWindow {
                     property bool looking: false
                     property bool store: false                       // looking in the registry, not at what is installed
                     onVisibleChanged: if (visible) { store = false; found = []; why = ""; extFind.text = "" }
-                    Connections { target: Backend; function onExtensionsFound(rows, why) { extPage.found = rows; extPage.why = why; extPage.looking = false } }
+                    Connections { target: Backend
+                        function onExtensionsFound(rows, why) { extPage.found = rows; extPage.why = why; extPage.looking = false }
+                        function onExtensionInstalled() { extFind.text = "" }
+                    }
                     Row { id: extTop; width: parent.width; height: 30; spacing: 6
                         Seg { text: "Installed"; on: !extPage.store; onClicked: extPage.store = false }
                         Seg { text: "Open VSX"; on: extPage.store; tip: "The open registry of VS Code extensions (open-vsx.org)"; onClicked: { extPage.store = true; if (!extPage.found.length && !extPage.looking) { extPage.looking = true; Backend.searchExtensions("") } } }
@@ -985,10 +988,14 @@ GlassWindow {
                             onAccepted: extPage.go() }
                         Seg { text: extPage.store ? "Search" : "Install"; onClicked: extPage.go() } }
                     function go() { if (store) { looking = true; why = ""; Backend.searchExtensions(extFind.text) }
-                        else { var said = Backend.installExtension(extFind.text); if (said) { toast.say(said, said.indexOf("Installed") !== 0); if (said.indexOf("Installed") === 0) extFind.text = "" } } }
-                    Label { y: 38; width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
+                        else Backend.installExtensionInBackground(extFind.text) }
+                    Label { id: extIntro; y: 38; width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
                         text: "Forge uses the parts of a VS Code extension that are data: colour themes, snippets, file types, key bindings. An extension's program runs only inside VS Code itself, so Code leaves that part out and says so." }
-                    ListView { id: extList; objectName: "extList"; visible: !extPage.store; y: 78; width: parent.width; height: parent.height - 78; clip: true; boundsBehavior: Flickable.StopAtBounds; spacing: 4
+                    Label { id: extWarning; y: extIntro.y + extIntro.height + 6; width: parent.width; wrapMode: Text.WordWrap
+                        visible: !extPage.store && text.length > 0; text: card.kind === "extensions" ? Backend.extensionProblem : "" }
+                    ListView { id: extList; objectName: "extList"; visible: !extPage.store
+                        y: extWarning.visible ? Math.max(78, extWarning.y + extWarning.height + 6) : 78
+                        width: parent.width; height: parent.height - y; clip: true; boundsBehavior: Flickable.StopAtBounds; spacing: 4
                         model: card.kind === "extensions" ? Backend.extensions : []
                         delegate: Rectangle { id: extRow; required property var modelData; width: extList.width - 6; height: extCol.height + 16; radius: 10; color: Qt.alpha(Theme.t.text, 0.04)
                             readonly property var themes: Backend.extensionThemes.filter(function (t) { return t.ext === extRow.modelData.id })
