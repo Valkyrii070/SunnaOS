@@ -392,14 +392,15 @@ def _same(a, b) -> bool:
     return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
 
 
-def update_json(path, change, default=None, *, kind=dict, wait: float = None, damaged=None, **how):
+def update_json(path, change, default=None, *, kind=dict, wait: float = None, damaged=None, after=None, **how):
     """Change a JSON file several programs keep: read it, `change(data)`, write it, all under its lock, so what another
     program saved meanwhile stays. `change` alters the data in place, or returns what should be there instead. Nothing
     is written when that comes to the same. Returns the data as it is now.
 
-    default    what to start from when there's no file yet ({} or [] if not given)
+    default    what to start from when there's no file yet ({} or [] if not given), or what makes it
     damaged    a file that can't be read is kept aside (read_json), and Damaged is raised; or, given this, the change
                goes on from what damaged(error) returns: what the program still knows, never just "nothing"
+    after      called at the end, still under the lock: for a second file that must agree with this one
     wait, how  as for locked(), and as for write_json()
 
     Raises OSError (Busy among them) when it couldn't be done; the file is then as it was."""
@@ -408,7 +409,7 @@ def update_json(path, change, default=None, *, kind=dict, wait: float = None, da
         try:
             data = read_json(path, kind=kind)
             if data is None:
-                there, data = False, copy.deepcopy(default) if default is not None else kind()
+                there, data = False, _first(default, kind)
         except Damaged as err:
             if damaged is None:
                 raise
@@ -417,7 +418,13 @@ def update_json(path, change, default=None, *, kind=dict, wait: float = None, da
         data = _changed(data, change)
         if not _same(before, data) or (not there and data):
             write_json(path, data, **how)
+        if after is not None:
+            after()
         return data
+
+
+def _first(default, kind):
+    return copy.deepcopy(default() if callable(default) else default) if default is not None else kind()
 
 
 def _changed(data, change):
@@ -437,14 +444,21 @@ class Later:
     that thread."""
     WAIT = 5.0                                                     # seconds for the lock, each time it's tried
 
-    def __init__(self, path, *, failed=None, **how):
+    def __init__(self, path, *, failed=None, default=None, kind=dict, **how):
         self._path, self._failed, self._how = Path(path), failed, how
+        self._default, self._kind = default, kind
         self._waiting, self._running, self._guard = [], False, threading.Condition()
+        self._writing = None                                       # (the changes last written, and what came of them)
 
     def change(self, change) -> None:
         with self._guard:
             self._waiting.append(change)
-            if self._running:
+        self.again()
+
+    def again(self) -> None:
+        """Try what's still waiting (after a failure: the disk may have room by now)."""
+        with self._guard:
+            if self._running or not self._waiting:
                 return
             self._running = True
         try:
@@ -452,20 +466,32 @@ class Later:
         except RuntimeError:                                       # (the program is already closing: no more threads)
             self._work()
 
-    def read(self, default=None, kind=dict):
+    def read(self):
         """The file as it will be: with the changes still on their way. Raises what reading it raises, except that a
         damaged file is left where it is (ValueError): it may be someone's editor, half way through saving."""
         with self._guard:
             waiting = list(self._waiting)                          # (before the file: one written in between is in both)
         try:
-            data = json.loads(self._path.read_bytes().decode("utf-8"))
+            data = self._get()
         except FileNotFoundError:
-            data = copy.deepcopy(default) if default is not None else kind()
-        if not isinstance(data, kind):
-            raise ValueError("not what this app keeps")
+            data = _first(self._default, self._kind)
+        with self._guard:
+            writing = self._writing
+        if waiting and writing is not None and waiting[:len(writing[0])] == writing[0] and _same(data, writing[1]):
+            waiting = waiting[len(writing[0]):]                    # (the file has just been written: those are in it)
         for change in waiting:
             data = _changed(data, change)
         return data
+
+    # (what a file that isn't JSON does its own way)
+    def _get(self):
+        data = json.loads(self._path.read_bytes().decode("utf-8"))
+        if not isinstance(data, self._kind):
+            raise ValueError("not what this app keeps")
+        return data
+
+    def _put(self, change) -> None:
+        update_json(self._path, change, self._default, kind=self._kind, wait=self.WAIT, **self._how)
 
     def settle(self, wait: float = 10.0) -> bool:
         """Wait for the changes to be in the file (tests, and whatever is about to read it). False if they aren't."""
@@ -485,9 +511,11 @@ class Later:
             def every(data, waiting=waiting):
                 for change in waiting:
                     data = _changed(data, change)
+                with self._guard:
+                    self._writing = waiting, copy.deepcopy(data)
                 return data
             try:
-                update_json(self._path, every, wait=self.WAIT, **self._how)
+                self._put(every)
             except Busy as err:
                 if threading.main_thread().is_alive():
                     continue                                       # (its turn will come)
@@ -505,3 +533,84 @@ class Later:
             self._guard.notify_all()
         if self._failed is not None:
             self._failed(err)
+
+
+# ------------------------------------------------------------------- lists of things, changed in two places at once
+def row_changes(before: list, after: list, key) -> list:
+    """What was done to a list of things (events, people), as [(as it was or None, as it is or None)], told apart by
+    `key(thing)`."""
+    was, now = {key(r): r for r in before}, {key(r): r for r in after}
+    return [(was.get(k), r) for k, r in now.items() if k not in was or not _same(was[k], r)] + [(r, None) for k, r in was.items() if k not in now]
+
+
+def merge_fields(old: dict, mine: dict, theirs: dict, join=None):
+    """One thing changed in two places, field by field: each side's changes, or None when both changed the same field
+    to something different (unless `join(field, old, mine, theirs)` has an answer)."""
+    out = dict(theirs)
+    for field in {**old, **mine}:
+        was, here, there = old.get(field), mine.get(field), theirs.get(field)
+        if _same(here, was) or _same(here, there):
+            continue
+        if not _same(there, was):
+            here = join(field, was, here, there) if join is not None else None
+            if here is None:
+                return None
+        if here is None:
+            out.pop(field, None)
+        else:
+            out[field] = here
+    return out
+
+
+def lay_over(rows: list, changes: list, *, key, copy_of, join=None) -> list:
+    """The list as someone else left it (`rows`), with what was done here (row_changes) on top. A thing changed in both
+    places gets both changes; where they can't both be had, theirs stays and `copy_of(mine)` is added beside it (always
+    the same copy, for the same thing). One removed here but changed there meanwhile stays; one changed here but removed
+    there comes back (`copy_of(mine, True)` says as what)."""
+    rows = list(rows)
+    at = {key(r): n for n, r in enumerate(rows) if isinstance(r, dict)}
+
+    def add(row) -> None:
+        if key(row) not in at:
+            at[key(row)] = len(rows)
+            rows.append(row)
+    for old, new in changes:
+        n = at.get(key(old if new is None else new))
+        there = None if n is None else rows[n]
+        if new is None:
+            if there is not None and _same(there, old):
+                rows[n] = None
+                del at[key(old)]
+        elif there is None:
+            add(new if old is None else copy_of(new, True))
+        elif not _same(there, new):
+            both = new if old is not None and _same(there, old) else merge_fields(old or {}, new, there, join)
+            if both is None:
+                add(copy_of(new))
+            else:
+                rows[n] = both
+    return [r for r in rows if r is not None]
+
+
+def set_aside(path) -> str:
+    """Move a file that can't be read out of the way, as read_json does: where to, or "" if it couldn't be."""
+    path = Path(path)
+    kept = path.with_name(f"{path.name}.damaged-{time.strftime('%Y%m%d-%H%M%S')}")
+    try:
+        os.replace(path, kept)
+    except OSError:
+        return ""
+    return str(kept)
+
+
+def lost_since(path, when: float) -> bool:
+    """Whether the file is gone, or was damaged and kept aside (read_json) after this moment: things that aren't in it
+    then were lost, not removed by anyone."""
+    path = Path(path)
+    if not path.exists():
+        return True
+    for kept in path.parent.glob(path.name + ".damaged-*"):
+        with contextlib.suppress(OSError):
+            if kept.stat().st_ctime >= when:                       # (renaming a file sets that)
+                return True
+    return False

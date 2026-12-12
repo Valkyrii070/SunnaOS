@@ -4,6 +4,7 @@ Each class here is the engine behind one screen in qml/. They keep to the same r
 anything that goes wrong, nothing slow on the window's thread, and files written whole or not at all.
 """
 import base64
+import copy
 import csv
 import datetime as dt
 import hashlib
@@ -774,10 +775,12 @@ def _vc_split(text: str, sep: str = ";") -> list:
 def read_vcards(text: str) -> list:
     """Every card in a .vcf, as plain dicts. What Huginn has no field for is kept in "extra" and written back."""
     lines = re.sub(r"\r?\n[ \t]", "", text.replace("\r\n", "\n")).split("\n")
-    cards, now = [], None
+    cards, now, raw, same = [], None, [], {}
     for line in lines:
         upper = line.strip().upper()
+        raw.append(line)
         if upper == "BEGIN:VCARD":
+            raw = []
             now = {"id": "", "name": "", "given": "", "family": "", "org": "", "title": "", "phones": [], "emails": [], "address": "",
                    "birthday": "", "site": "", "notes": "", "fav": False, "extra": []}
             continue
@@ -787,7 +790,10 @@ def read_vcards(text: str) -> list:
             if not now["name"]:
                 now["name"] = " ".join(p for p in (now["given"], now["family"]) if p) or now["org"] or (now["emails"][0]["value"] if now["emails"] else "")
             if now["name"] or now["phones"] or now["emails"]:
-                now["id"] = now["id"] or uuid.uuid4().hex
+                if not now["id"]:                                  # (always the same one, so a card without one can be told again)
+                    mark = "\n".join(raw)
+                    same[mark] = same.get(mark, 0) + 1
+                    now["id"] = hashlib.sha256(f"{mark}\n{same[mark]}".encode("utf-8", "replace")).hexdigest()[:32]
                 cards.append(now)
             now = None
             continue
@@ -885,9 +891,80 @@ def write_vcards(cards: list) -> str:
     return "\r\n".join(out) + ("\r\n" if out else "")
 
 
+def card_key(card: dict) -> tuple:
+    """Which card this is: its id, and the online account it came from."""
+    return card["id"], next((x for x in card.get("extra") or [] if x.startswith("X-HUGINN-ACCOUNT:")), "")
+
+
+def as_written(card: dict) -> dict:
+    """A card as it's read back from the file, so two can be compared."""
+    return next(iter(read_vcards(write_vcards([card]))), card)
+
+
+def card_apart(card: dict, name: str) -> dict:
+    """A card kept beside another version of itself: one of this address book's own, under another name."""
+    out = dict(card, id=hashlib.sha256(write_vcards([card]).encode("utf-8")).hexdigest()[:32],
+               extra=[x for x in card.get("extra") or [] if not x.startswith("X-HUGINN-ACCOUNT")])
+    if name:
+        out["name"] = f"{card['name']} ({name})"
+    return as_written(out)
+
+
+def card_back(card: dict, gone: bool = False) -> dict:
+    """For huginn_store.lay_over: this window's version of a card, when the address book's own has gone another way."""
+    if gone:
+        return card_apart(card, "") if card_key(card)[1] else card
+    return card_apart(card, "your change")
+
+
+def address_book(path: Path) -> list:
+    """Everyone in it. Raises ValueError when there's something in the file but no card that can be read."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    cards = read_vcards(text)
+    if text.strip() and not cards:
+        raise ValueError("not an address book")
+    return cards
+
+
+def update_contacts(path: Path, change, *, known=None, wait: float = None, after=None) -> list:
+    """huginn_store.update_json for the address book: read it, `change(cards)`, write it, all under its lock. One that
+    can't be read is kept aside, and the change goes on from `known()`, or huginn_store.Damaged is raised."""
+    with huginn_store.locked(path, wait):
+        there = True
+        try:
+            cards = address_book(path)
+        except FileNotFoundError:
+            there, cards = False, known() if known is not None else []
+        except ValueError:
+            kept = huginn_store.set_aside(path)
+            if known is None:
+                raise huginn_store.Damaged(path, kept) from None
+            there, cards = False, known()
+        before = write_vcards(cards) if there else ""
+        new = change(list(cards))
+        cards = cards if new is None else new
+        text = write_vcards(cards)
+        if text != before:
+            huginn_store.write_text(path, text, mode=0o600)
+        if after is not None:
+            after()
+        return cards
+
+
+class _CardsLater(huginn_store.Later):
+    """Changes to the address book on their way to its file."""
+
+    def _get(self):
+        return address_book(self._path)
+
+    def _put(self, change) -> None:
+        update_contacts(self._path, change, known=self._default, wait=self.WAIT)
+
+
 class Contacts(QObject):
     """An address book kept as one ordinary .vcf file, so any other app or phone can read it."""
     changed = Signal()
+    _unsaved = Signal(str)                                         # (from the thread that saves)
     failed = Signal(str)
     said = Signal(str)
 
@@ -895,15 +972,16 @@ class Contacts(QObject):
         super().__init__()
         self._file = file or DATA_HOME / "contacts.vcf"
         self._demo = demo
-        self._cards = []
+        self._cards, self._base, self._shown, self._trouble, self._unsaid = [], [], None, False, False
         if demo:
             self._cards = read_vcards(DEMO_CARDS)
         else:
-            try:
-                self._cards = read_vcards(self._file.read_text(encoding="utf-8", errors="replace"))
-            except OSError:
-                self._cards = []
-            self._gone, self._seen = set(), self._stamp()
+            self._later = _CardsLater(self._file, default=lambda: self._base, kind=list,
+                                      failed=lambda err: self._unsaved.emit(str(getattr(err, "strerror", "") or err)))
+            self._unsaved.connect(self._say_unsaved)
+            self._seen = self._stamp()
+            if not self._take() and self._seen is not None:
+                QTimer.singleShot(0, lambda: self.failed.emit("Your contacts couldn't be read. The file is left as it is, or kept beside the new one."))
             self._watch = QTimer(self)                             # another window, Mail handing over a card, Huginn sync
             self._watch.setInterval(4000)
             self._watch.timeout.connect(self._follow)
@@ -918,47 +996,53 @@ class Contacts(QObject):
 
     def _follow(self) -> None:
         """Every few seconds: the address book as it is on disk now (another window, Mail, another computer through
-        Huginn sync), people added, changed and removed. Each change made here is saved at once, so it's never behind."""
+        Huginn sync), people added, changed and removed, under this window's own changes that aren't there yet."""
+        if self._trouble:                                          # (a save failed: tried again, and said again if it fails again)
+            self._trouble = False
+            self._later.again()
         if self._stamp() == self._seen:
             return
         self._seen = self._stamp()
-        if not self._file.exists():
-            return
+        if self._file.exists():
+            self._take()
+
+    def _take(self) -> bool:
+        """The people as the file has them, or will in a moment."""
         try:
-            disk = [c for c in read_vcards(self._file.read_text(encoding="utf-8", errors="replace")) if c["id"] not in self._gone]
-        except OSError:
-            return
+            disk = self._later.read()
+        except (OSError, ValueError):                              # (what's here stays; the next change puts it back)
+            return False
+        self._base = copy.deepcopy(disk)
         if disk != self._cards:
             self._cards = disk
             self.changed.emit()
+        return True
 
-    def _absorb(self) -> None:
-        """Take in people another window added, keeping out the ones this window removed."""
-        if self._stamp() == self._seen:
-            return
-        self._seen = self._stamp()
-        try:
-            disk = read_vcards(self._file.read_text(encoding="utf-8", errors="replace"))
-        except OSError:
-            return
-        mine = {c["id"] for c in self._cards}
-        fresh = [c for c in disk if c["id"] not in mine and c["id"] not in self._gone]
-        if fresh:
-            self._cards.extend(fresh)
-            self.changed.emit()
-
-    def _keep(self) -> bool:
+    def _keep(self, changes: list = None) -> None:
+        """Put what this window did into the address book as it is by then: people that sync, an online account or
+        another window added or changed meanwhile stay so, and someone changed here and there gets both changes. On a
+        thread of its own, so the window never waits."""
         if self._demo:
-            return True
-        try:
-            self._seen = None
-            self._absorb()                                         # never write over what another window added meanwhile
-            huginn_store.write_text(self._file, write_vcards(self._cards), mode=0o600)
-            self._seen = self._stamp()
-            return True
-        except OSError as err:
-            self.failed.emit(f"Couldn't save your contacts: {err.strerror or err}")
-            return False
+            return
+        if changes is None:
+            changes = huginn_store.row_changes(self._base, self._cards, card_key)
+        changes = [(copy.deepcopy(old), new and as_written(new)) for old, new in changes]
+        if not changes:
+            return
+        self._later.change(lambda cards: huginn_store.lay_over(cards, changes, key=card_key, copy_of=card_back))
+        self._take()
+        here = {card_key(c) for c in self._cards}
+        for old, new in changes:
+            if new is None and card_key(old) in here:
+                self.said.emit(f"{old['name']} was just changed somewhere else, so they're still here. Delete them again if you don't need them.")
+            elif old is not None and new is not None and card_key(card_back(new)) in here:
+                self.said.emit(f"{new['name']} was also changed somewhere else. Both are in your contacts.")
+
+    def _say_unsaved(self, why: str) -> None:
+        if not self._unsaid:
+            self._unsaid = True                                    # (once, though it's tried again every few seconds)
+            self.failed.emit(f"Couldn't save your contacts: {why}. Your changes are here until they can be.")
+        self._trouble = True
 
     @staticmethod
     def _sort_key(card: dict) -> str:
@@ -986,6 +1070,7 @@ class Contacts(QObject):
         c = next((c for c in self._cards if c["id"] == ident), None)
         if not c:
             return {}
+        self._shown = copy.deepcopy(c)                             # (what save() is told is a change to this)
         out = {k: v for k, v in c.items() if k != "extra"}
         out["initials"] = self._initials(c["name"])
         out["birthdayText"] = ""
@@ -1024,19 +1109,19 @@ class Contacts(QObject):
             except ValueError:
                 self.failed.emit("Write a birthday as year-month-day, like 1990-04-23.")
                 return ""
-        card = next((c for c in self._cards if c["id"] == ident), None)
-        before = [dict(c) for c in self._cards]
-        if card is None:
-            card = {"id": uuid.uuid4().hex, "fav": False, "extra": [], "given": "", "family": ""}
-            self._cards.append(card)
+        # as they were when the form was filled in: what came since (sync, an account) isn't undone by the form
+        old = self._shown if ident and self._shown is not None and self._shown["id"] == ident else next((c for c in self._cards if c["id"] == ident), None)
+        card = copy.deepcopy(old) if old is not None else {"id": uuid.uuid4().hex, "fav": False, "extra": [], "given": "", "family": ""}
         if card.get("name") != name:
             card["given"], card["family"] = "", ""                 # the parts are worked out again from the new name
         card.update({"name": name or org or (emails[0]["value"] if emails else phones[0]["value"]), "org": org, "title": str(fields.get("title", "")).strip(),
                      "phones": phones, "emails": emails, "address": str(fields.get("address", "")).strip(), "birthday": birthday,
                      "site": str(fields.get("site", "")).strip(), "notes": str(fields.get("notes", "")).strip()})
-        if not self._keep():
-            self._cards = before
-            return ""
+        if self._demo:
+            self._cards = [c for c in self._cards if c["id"] != card["id"]] + [card]
+        elif old is None or as_written(card) != as_written(old):
+            self._unsaid = False
+            self._keep([(old, card)])
         self.changed.emit()
         return card["id"]
 
@@ -1050,12 +1135,8 @@ class Contacts(QObject):
 
     @Slot(str)
     def remove(self, ident: str) -> None:
-        before = list(self._cards)
         self._cards = [c for c in self._cards if c["id"] != ident]
-        if not self._demo:
-            self._gone.add(ident)
-        if not self._keep():
-            self._cards = before
+        self._keep()
         self.changed.emit()
 
     @Slot(str, result=int)
@@ -1074,7 +1155,7 @@ class Contacts(QObject):
 
         def mark(c):
             return (c["name"].lower(), (c["phones"][0]["value"] if c["phones"] else ""), (c["emails"][0]["value"].lower() if c["emails"] else ""))
-        have, ids, before, added = {mark(c) for c in self._cards}, {c["id"] for c in self._cards}, list(self._cards), 0
+        have, ids, added = {mark(c) for c in self._cards}, {c["id"] for c in self._cards}, 0
         for c in new:
             if mark(c) in have:
                 continue
@@ -1084,9 +1165,8 @@ class Contacts(QObject):
             ids.add(c["id"])
             self._cards.append(c)
             added += 1
-        if added and not self._keep():
-            self._cards = before
-            return 0
+        if added:
+            self._keep()
         self.changed.emit()
         self.said.emit(f"{added} added." if added else ("Everyone in that file is already here." if new else "No contacts were found in that file."))
         return added

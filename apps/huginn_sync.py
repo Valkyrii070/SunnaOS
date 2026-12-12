@@ -9,8 +9,9 @@
                 <device>.huginnsync, the system <device>.huginnos), so a file-syncing service never sees a conflict.
     sealing     AES-256-GCM with a key made from the group key (HKDF), as the browser does: without the group key the
                 folder is unreadable, to the service that copies it and to anyone who finds the USB stick.
-    merging     per item, the newest change wins; deletions are remembered for 180 days. A note changed on two
-                computers between syncs is never lost: the other version is kept beside it, named after its computer.
+    merging     per item, the newest change wins; deletions are remembered for 180 days. A note, an event or a contact
+                changed on two computers between syncs is never lost: the other version is kept beside it, named after
+                its computer.
     when        a few minutes after sign-in and every five minutes after (the session's helpers, huginn_helpers.py: so only while someone is signed in), and Sync Now in
                 Settings › Sync.
 
@@ -143,6 +144,17 @@ def bifrost_hash(data) -> str:
     return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:24]
 
 
+BRANCHING = ("calendar", "contacts")                             # (records of these say which versions they came after: "p")
+
+
+def _after(record) -> list:
+    """The versions a new one comes after: the one it replaces, and those before that. A computer whose own version isn't
+    among them knows the two were changed apart. Older versions of Sunna OS leave it out, and the newest just wins."""
+    if not record:
+        return []
+    return (([record["h"]] if record.get("h") else []) + [h for h in record.get("p") or [] if h != record.get("h")])[:20]
+
+
 def bifrost_scan(known: dict, current: dict, device: str, collections, now: float = None) -> int:
     """Notes what changed here since the last look: new and changed items get this device and a time later than the
     item's last; items gone get a tombstone. Returns how many changed."""
@@ -158,11 +170,12 @@ def bifrost_scan(known: dict, current: dict, device: str, collections, now: floa
             record = have.get(item_id)
             if record is None or record.get("del") or record.get("h") != h:
                 stamp = max(now, float((record or {}).get("m") or 0) + 0.001)
-                have[item_id] = {"h": h, "m": stamp, "d": device, "x": data}
+                have[item_id] = {"h": h, "m": stamp, "d": device, "x": data, **({"p": _after(record)} if collection in BRANCHING else {})}
                 changed += 1
         for item_id, record in list(have.items()):
             if item_id not in items and not record.get("del"):
-                have[item_id] = {"h": "", "m": max(now, float(record.get("m") or 0) + 0.001), "d": device, "x": None, "del": True}
+                have[item_id] = {"h": "", "m": max(now, float(record.get("m") or 0) + 0.001), "d": device, "x": None, "del": True,
+                                 **({"p": _after(record)} if collection in BRANCHING else {})}
                 changed += 1
     cutoff = now - BIFROST_TOMBSTONE_DAYS * 86400
     for have in known.values():
@@ -173,7 +186,8 @@ def bifrost_scan(known: dict, current: dict, device: str, collections, now: floa
 
 
 def bifrost_records(known: dict, collections) -> list:
-    return [{"c": c, "i": i, "m": r["m"], "d": r["d"], "h": r.get("h", ""), "x": r.get("x"), **({"del": True} if r.get("del") else {})}
+    return [{"c": c, "i": i, "m": r["m"], "d": r["d"], "h": r.get("h", ""), "x": r.get("x"), **({"del": True} if r.get("del") else {}),
+             **({"p": r["p"]} if isinstance(r.get("p"), list) else {})}
             for c in collections for i, r in known.get(c, {}).items()]
 
 
@@ -204,7 +218,9 @@ def bifrost_merge(known: dict, records: list, collections, now: float = None) ->
         if mine is not None and (float(mine.get("m", 0)), str(mine.get("d", ""))) >= stamp:
             continue
         h = record.get("h") if isinstance(record.get("h"), str) and 0 < len(record["h"]) <= 64 else bifrost_hash(data)
-        have[item_id] = {"h": "" if deleted else h, "m": stamp[0], "d": stamp[1], "x": data, **({"del": True} if deleted else {})}
+        after = record.get("p")
+        after = {"p": [v for v in after[:20] if isinstance(v, str) and len(v) <= 64]} if isinstance(after, list) and collection in BRANCHING else {}
+        have[item_id] = {"h": "" if deleted else h, "m": stamp[0], "d": stamp[1], "x": data, **({"del": True} if deleted else {}), **after}
         changes.setdefault(collection, {})[item_id] = data
     return changes
 
@@ -446,6 +462,7 @@ class KeyKeeper:
 SETTINGS_KEPT_HERE = {"uiScale", "adaptiveSync", "allowTearing", "sharpX11", "widgets", "wallpaperStamp", "overviewOpen",
                       "frameTimes", "gameStats", "barEverywhere", "spacesAllScreens"}   # this computer's screens and hardware
 NOTE_MAX = 2 * 1024 * 1024
+LOCK_WAIT = 30                                                    # seconds for another program to finish changing a file; then next time
 
 
 def _safe_name(name: str) -> str:
@@ -590,64 +607,102 @@ class Local:
     # Calendar: each event by its id (the Calendar app keeps them in one JSON list)
     def _read_calendar(self) -> list:
         try:
-            data = json.loads(self.calendar.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            return self._events(json.loads(self.calendar.read_bytes().decode("utf-8")))
+        except (FileNotFoundError, ValueError):                   # (one that can't be read at all stops the round: it isn't empty)
             return []
+
+    @staticmethod
+    def _events(data) -> list:
         return [e for e in data if isinstance(e, dict) and isinstance(e.get("id"), str) and {"id", "date", "title"} <= e.keys()] \
             if isinstance(data, list) else []
 
     def scan_calendar(self) -> dict:
         return {bifrost_item_id("event", e["id"]): {"event": e} for e in self._read_calendar()}
 
-    def apply_calendar(self, changes: dict) -> None:
-        events = self._read_calendar()
-        at = {bifrost_item_id("event", e["id"]): n for n, e in enumerate(events)}
-        drop = set()
-        for item_id, change in changes.items():
-            if change is None:
-                if item_id in at:
-                    drop.add(at[item_id])
-            elif isinstance(change.get("event"), dict) and isinstance(change["event"].get("id"), str) \
-                    and {"id", "date", "title"} <= change["event"].keys():
-                if item_id in at:
-                    events[at[item_id]] = change["event"]
-                else:
-                    at[item_id] = len(events)
-                    events.append(change["event"])
-        events = [e for n, e in enumerate(events) if n not in drop]
+    def _own_copy(self, e: dict) -> dict:
+        from huginn_app_calendar import Calendar
+        return Calendar.apart(e, self.name)
+
+    def apply_calendar(self, changes: dict, seen: dict = None, clashes: set = (), after=None) -> set:
+        """Put another computer's events into the calendar, under the lock every writer of it takes. `seen`: the events as
+        they were scanned; one changed here since isn't touched, and is given back, to be looked at again. `clashes`:
+        changed on both computers: ours is kept beside theirs, named after this computer, as a note is. `after` is
+        called when they're in the file, still under the lock."""
         import huginn_store
-        huginn_store.write_json(self.calendar, events, mode=None, indent=1)  # (an open Calendar takes it in within seconds)
+        late = set()
+
+        def change(rows: list) -> list:
+            return self._settle(self._events(rows), changes, seen, clashes, late, "event", lambda e: {"id", "date", "title"} <= e.keys(), self._own_copy, "title")
+        huginn_store.update_json(self.calendar, change, kind=list, damaged=lambda err: [], wait=LOCK_WAIT, after=after and (lambda: after(late)), mode=0o600, indent=1)
+        return late                                               # (an open Calendar takes it in within seconds)
+
+    def _settle(self, rows: list, changes: dict, seen, clashes, late: set, kind: str, valid, copy_of, name: str) -> list:
+        at = {bifrost_item_id(kind, r["id"]): n for n, r in enumerate(rows)}
+        drop, copies = set(), []
+        for item_id, change in changes.items():
+            mine = rows[at[item_id]] if item_id in at else None
+            if seen is not None and mine != (seen.get(item_id) or {}).get(kind):
+                late.add(item_id)
+                continue
+            theirs = change.get(kind) if isinstance(change, dict) else None
+            if change is not None and not (isinstance(theirs, dict) and isinstance(theirs.get("id"), str) and theirs["id"] and valid(theirs)):
+                continue
+            if mine is not None and item_id in clashes:
+                copies.append(copy_of(mine))
+                self.kept_copies.append(copies[-1][name])
+            if theirs is None:
+                if mine is not None:
+                    drop.add(at[item_id])
+            elif mine is not None:
+                rows[at[item_id]] = theirs
+            else:
+                at[item_id] = len(rows)
+                rows.append(theirs)
+        have = {r["id"] for r in rows}
+        return [r for n, r in enumerate(rows) if n not in drop] + [c for c in copies if c["id"] not in have]
 
     # Contacts: each card by its UID (the Contacts app keeps one ordinary .vcf)
     def _read_contacts(self) -> list:
+        from huginn_more import address_book
         try:
-            from huginn_more import read_vcards
-            return [c for c in read_vcards(self.contacts.read_text(encoding="utf-8", errors="replace")) if c.get("id")]
-        except (OSError, ImportError):
+            return address_book(self.contacts)
+        except (FileNotFoundError, ValueError):
             return []
 
     def scan_contacts(self) -> dict:
         return {bifrost_item_id("card", c["id"]): {"card": c} for c in self._read_contacts()}
 
-    def apply_contacts(self, changes: dict) -> None:
-        from huginn_more import write_vcards
+    def apply_contacts(self, changes: dict, seen: dict = None, clashes: set = (), after=None) -> set:
+        """As apply_calendar, for the address book."""
+        from huginn_more import card_apart, update_contacts
+        late = set()
+        update_contacts(self.contacts, lambda cards: self._settle(cards, changes, seen, clashes, late, "card", lambda c: "name" in c,
+                                                                  lambda c: card_apart(c, self.name), "name"),
+                        known=lambda: [], wait=LOCK_WAIT, after=after and (lambda: after(late)))
+        return late
+
+    def restore(self, collection: str, known: dict, since: float) -> None:
+        """Events or people that were synced and went with their file (gone, or damaged and kept aside, since the last
+        round): put back as they were. Taken for removed, they'd be removed on every other computer too."""
         import huginn_store
-        cards = self._read_contacts()
-        at = {bifrost_item_id("card", c["id"]): n for n, c in enumerate(cards)}
-        drop = set()
-        for item_id, change in changes.items():
-            if change is None:
-                if item_id in at:
-                    drop.add(at[item_id])
-            elif isinstance(change.get("card"), dict) and isinstance(change["card"].get("id"), str) and change["card"]["id"]:
-                card = change["card"]
-                if item_id in at:
-                    cards[at[item_id]] = card
-                else:
-                    at[item_id] = len(cards)
-                    cards.append(card)
-        cards = [c for n, c in enumerate(cards) if n not in drop]
-        huginn_store.write_text(self.contacts, write_vcards(cards), mode=0o600)
+        path, read, put = (self.calendar, self._read_calendar, self.apply_calendar) if collection == "calendar" else \
+            (self.contacts, self._read_contacts, self.apply_contacts)
+        have = {i: r["x"] for i, r in known.items() if not r.get("del") and isinstance(r.get("x"), dict)}
+        if not have or not (huginn_store.lost_since(path, since) or self._broken(collection)):
+            return
+        kind = "event" if collection == "calendar" else "card"
+        here = {bifrost_item_id(kind, r["id"]) for r in read()}
+        put({i: x for i, x in have.items() if i not in here}, seen={})      # (seen: not one that's back by the time it's locked)
+
+    def _broken(self, collection: str) -> bool:
+        from huginn_more import address_book
+        try:
+            if collection == "calendar":
+                return not isinstance(json.loads(self.calendar.read_bytes().decode("utf-8")), list)
+            address_book(self.contacts)
+        except (FileNotFoundError, ValueError):
+            return True
+        return False
 
     # Huginn OS's settings: each setting by its name, but not this computer's own (its screens, its hardware)
     def _read_settings(self) -> dict:
@@ -704,18 +759,29 @@ class Local:
             out["settings"] = self.scan_settings()
         return out
 
-    def apply(self, changes: dict, conflicts: dict = None) -> None:
-        conflicts = conflicts or {}
+    def apply(self, changes: dict, conflicts: dict = None, seen: dict = None, keep=None) -> None:
+        """`seen`: the events and cards as they were scanned. `keep({collection: ids left alone, changed here since})` is
+        called when everything is in, while the calendar and the address book are still locked: to save what sync knows
+        of them, so neither can be without the other."""
+        conflicts, seen = conflicts or {}, seen or {}
         if changes.get("notes"):
             self.apply_notes(changes["notes"], conflicts.get("notes", set()))
         if changes.get("reminders"):
             self.apply_reminders(changes["reminders"])
-        if changes.get("calendar"):
-            self.apply_calendar(changes["calendar"])
-        if changes.get("contacts"):
-            self.apply_contacts(changes["contacts"])
         if changes.get("settings"):
             self.apply_settings(changes["settings"])
+        left = {}
+
+        def done(collection: str, ids: set) -> None:
+            left[collection] = ids
+            if collection == "calendar" and changes.get("contacts"):
+                self.apply_contacts(changes["contacts"], seen.get("contacts"), conflicts.get("contacts", ()), lambda late: done("contacts", late))
+            elif keep is not None:
+                keep(left)
+        if changes.get("calendar"):
+            self.apply_calendar(changes["calendar"], seen.get("calendar"), conflicts.get("calendar", ()), lambda late: done("calendar", late))
+        elif changes.get("contacts"):
+            self.apply_contacts(changes["contacts"], seen.get("contacts"), conflicts.get("contacts", ()), lambda late: done("contacts", late))
 
 
 # ------------------------------------------------------------------------------------------------------ the engine
@@ -745,6 +811,21 @@ def note_conflicts(before: dict, changes: dict, device: str) -> set:
         if data is None or not mine or mine.get("del") or mine.get("d") != device or not isinstance(mine.get("x"), dict):
             continue
         if data.get("from") != _content(mine["x"]) and data.get("text") != mine["x"].get("text"):
+            out.add(item_id)
+    return out
+
+
+def changed_apart(before: dict, known: dict, changes: dict, device: str) -> set:
+    """Events or people another computer changed (or removed) that had been changed here too, neither from the other's
+    version. Not an online account's: the account has the say there."""
+    def account(data) -> bool:
+        thing = data.get("event") or data.get("card") or {} if isinstance(data, dict) else {}
+        return bool(thing.get("account")) or any(str(x).startswith("X-HUGINN-ACCOUNT") for x in thing.get("extra") or [])
+    out = set()
+    for item_id, data in changes.items():
+        mine, theirs = before.get(item_id), known[item_id]
+        if mine and not mine.get("del") and mine.get("d") == device and isinstance(theirs.get("p"), list) \
+                and mine.get("h") not in (theirs.get("h"), *theirs["p"]) and not account(mine.get("x")) and not account(data):
             out.add(item_id)
     return out
 
@@ -1145,6 +1226,9 @@ class Sync:
         known = self.state["known"]
         if "settings" in collections and known.get("settings"):
             self.local.restore_settings(known["settings"])
+        for collection in BRANCHING:
+            if collection in collections and known.get(collection):
+                self.local.restore(collection, known[collection], self.state["last_sync"])
         current = self.local.scan(collections)
         if "notes" in current:
             current["notes"] = with_parents(known.get("notes", {}), current["notes"])
@@ -1152,11 +1236,11 @@ class Sync:
             bifrost_scan(known, {"settings": current.pop("settings")}, self.device, ["settings"], 1.0)
         bifrost_scan(known, current, self.device, [c for c in collections if c in current], now)
 
-    def _round(self, folder: Path, names: list, now: float) -> dict:
+    def _round(self, folder: Path, names: list, now: float, again: int = 3) -> dict:
         collections = self.collections()
         known = self.state["known"]
         self._scan(collections, now)
-        before = dict(known.get("notes", {}))
+        before = {c: dict(known.get(c, {})) for c in ("notes", *BRANCHING)}
         changes, seen = {}, 0
         for name in names:
             if not name.endswith(OWN_SUFFIX) or name == f"{self.device}{OWN_SUFFIX}":
@@ -1172,8 +1256,25 @@ class Sync:
             except (TypeError, ValueError):
                 at = 0.0
             self.state["devices"][payload["device"]] = {"name": str(payload.get("name") or "Another computer")[:60], "seen": at if math.isfinite(at) else 0.0}
-        self.local.kept_copies = []
-        self.local.apply(changes, {"notes": note_conflicts(before, changes.get("notes", {}), self.device)})
+        self.local.kept_copies, late = [], {}
+
+        def keep(left: dict) -> None:
+            """What was changed here while this round was at it (since the scan) isn't touched: as if it hadn't come yet."""
+            for collection, ids in left.items():
+                for item_id in ids:
+                    late[item_id] = collection
+                    known[collection].pop(item_id, None)
+                    if item_id in before[collection]:
+                        known[collection][item_id] = before[collection][item_id]
+            self._save_state()
+        clashes = {"notes": note_conflicts(before["notes"], changes.get("notes", {}), self.device),
+                   **{c: changed_apart(before[c], known.get(c, {}), changes.get(c, {}), self.device) for c in BRANCHING}}
+        self.local.apply(changes, clashes, {c: {i: r.get("x") for i, r in before[c].items()} for c in BRANCHING}, keep)
+        if late and again and not self.state.get("fresh"):
+            kept, out = self.local.kept_copies, self._round(folder, names, now, again - 1)      # (now with that change)
+            self.state["kept"] = (self.state["kept"] + kept)[-20:]
+            self._save_state()
+            return {**out, "kept": kept + out["kept"], "changed": out["changed"] + sum(len(v) for v in changes.values()) - len(late)}
         self.state["fresh"] = False
         if self.local.kept_copies:
             self.state["kept"] = (self.state["kept"] + self.local.kept_copies)[-20:]
@@ -1402,7 +1503,7 @@ if QObject is not object:
                 if r and r.get("error"):
                     self.said.emit(r["error"], True)
                 elif r and r.get("kept"):
-                    self.said.emit(f"A note was changed here and on another computer: yours is kept as \"{r['kept'][0]}\".", False)
+                    self.said.emit(f"The same thing was changed here and on another computer: yours is kept as \"{r['kept'][0]}\".", False)
             self._work("syncing", lambda: Sync().run(), then)
 
         @Slot(str)

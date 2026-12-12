@@ -4,7 +4,9 @@ The sign-in screen, the desktop's own widgets, calendar alerts and your online a
 without the rest of huginn_app.py: it needs only QtCore. It never imports huginn_app.
 """
 import calendar as cal
+import copy
 import datetime as dt
+import hashlib
 import json
 import re
 import uuid
@@ -18,6 +20,7 @@ from huginn_app_core import DATA_HOME, send_by_mail
 
 class Calendar(QObject):
     changed = Signal()
+    _failed = Signal(str)                                          # (from the thread that saves)
     problem = Property(str, lambda self: getattr(self, "_problem", ""), notify=changed)   # a save that failed, a file kept aside
 
     def __init__(self, demo: bool, target: Path = None, page: str = ""):
@@ -26,9 +29,11 @@ class Calendar(QObject):
         self._demo = demo
         today = dt.date.today()
         self._year, self._month, self._selected = today.year, today.month, today
+        self._seen, self._base, self._later = self._stamp(), [], None
         self._events = self._sample(today) if demo else self._load()
-        self._alert_target = ("", "")
-        self._gone, self._notice, self._seen = set(), "", self._stamp()
+        self._base = copy.deepcopy(self._events)                   # as the file has them, with the changes already on their way
+        self._alert_target, self._notice = ("", ""), ""
+        self._failed.connect(self._say_failed)
         if not demo:
             self._watch = QTimer(self)                             # another window, Mail handing over an invitation, Huginn sync
             self._watch.setInterval(4000)
@@ -68,30 +73,64 @@ class Calendar(QObject):
 
     def _follow(self) -> None:
         """Every few seconds: what changed on disk since (another window, Mail, another computer through Huginn sync)
-        is taken in whole: added, changed and removed events. This window saves each change of its own at once, so the
-        file is never behind it."""
+        is taken in whole: added, changed and removed events, under this window's own changes that aren't there yet."""
+        if self._demo:
+            return
         self._reminders()
+        if getattr(self, "_problem", "").startswith("Couldn't save"):
+            if self._later.settle(0):
+                self._problem = ""
+                self.changed.emit()
+            self._later.again()
         if self._stamp() == self._seen:
             return
         self._seen = self._stamp()
-        if not self._file.exists():
+        if self._file.exists():
+            self._take()
+
+    _absorb = _follow                                              # (Today, in the shell, calls it by this name)
+
+    def _take(self) -> None:
+        """The events as the file has them, or will in a moment."""
+        try:
+            disk = self._sound(self._later.read())
+        except (OSError, ValueError):                              # (what's here stays; the next change puts it back)
             return
-        disk = [e for e in self._load() if e["id"] not in self._gone]
+        self._base = copy.deepcopy(disk)
         if disk != self._events:
             self._events = disk
             self.changed.emit()
 
-    def _absorb(self) -> None:
-        """Take in what another window wrote, keeping what this one removed."""
-        self._reminders()
-        if self._stamp() == self._seen:
-            return
-        self._seen = self._stamp()
-        mine = {e["id"] for e in self._events}
-        fresh = [e for e in self._load() if e["id"] not in mine and e["id"] not in self._gone]
-        if fresh:
-            self._events.extend(fresh)
-            self.changed.emit()
+    @staticmethod
+    def event_key(e: dict) -> tuple:
+        """Which event this is: its id, and the account it came from (two accounts may hold the same one)."""
+        return e.get("id"), e.get("account") or ""
+
+    @staticmethod
+    def apart(e: dict, name: str) -> dict:
+        """An event kept beside another version of itself: an ordinary one of this calendar's own, under another name."""
+        out = {k: v for k, v in e.items() if k not in ("account", "cal", "colour", "series", "instead_of")}
+        out["id"] = "kept-" + hashlib.sha256(json.dumps(e, sort_keys=True).encode("utf-8")).hexdigest()[:24]
+        if name:
+            out["title"] = f"{e['title']} ({name})"
+        return out
+
+    @staticmethod
+    def put_back(e: dict, gone: bool = False) -> dict:
+        """For huginn_store.lay_over: this window's version of an event, when the calendar's own has gone another way."""
+        if gone:                                                       # (removed there, changed here: an account's becomes your own)
+            return Calendar.apart(e, "") if e.get("account") else e
+        return Calendar.apart(e, "your change")
+
+    @staticmethod
+    def join_fields(field: str, old, mine, theirs):
+        """Days skipped in two places are all skipped."""
+        if field != "repeat" or not (isinstance(mine, dict) and isinstance(theirs, dict)):
+            return None
+        was, here, there = ({k: v for k, v in (r or {}).items() if k != "skip"} for r in (old, mine, theirs))
+        if here != there and was not in (here, there):
+            return None
+        return {**(there if here == was else here), "skip": sorted(set(mine.get("skip") or []) | set(theirs.get("skip") or []))}
 
     notice = Property(str, lambda self: self._notice, notify=changed)
 
@@ -102,7 +141,6 @@ class Calendar(QObject):
         Friday of the month", "the 15th and the last day", "the fourth Thursday of November". The few patterns beyond
         those (picking the n-th of a set, by week number) come in once, on their first day. A file that cancels
         starts with a {"cancel": True} marker; a changed single day of a series carries "series" and "instead_of"."""
-        import hashlib
         lines = []
         for raw in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
             if raw[:1] in (" ", "\t") and lines:
@@ -246,7 +284,6 @@ class Calendar(QObject):
                     removed.append(e)
                 if e["id"] in by_id:
                     self._events = [x for x in self._events if x["id"] != e["id"]]
-                    self._gone.add(e["id"])
                     removed.append(e)
                 continue
             if day and series in by_id and by_id[series].get("repeat"):               # that day moves: the series skips it
@@ -268,8 +305,7 @@ class Calendar(QObject):
                         old.pop(field, None)
                     old.update(new)
                     changed.append(old)
-        if fresh or changed or removed:
-            self._save()
+        kept = self._save() if fresh or changed or removed else ""
         shown = (fresh or changed or [e for e in found if e["id"] in by_id] or found)
         if shown and not cancel:
             first = dt.date.fromisoformat(shown[0]["date"])
@@ -283,6 +319,7 @@ class Calendar(QObject):
             self._notice = " ".join(x for x in (f"Added {name(fresh)}." if fresh else "", f"Updated {name(changed)} to match." if changed else "") if x)
         else:
             self._notice = f"{name(found)} {'is' if len(found) == 1 else 'are'} already in your calendar."
+        self._notice = kept or self._notice
         self.changed.emit()
 
     @Slot()
@@ -301,32 +338,52 @@ class Calendar(QObject):
 
     def _load(self) -> list:
         import huginn_store
+        self._later = huginn_store.Later(self._file, kind=list, default=lambda: self._base, damaged=lambda err: self._base, indent=1,
+                                         failed=lambda err: self._failed.emit(str(getattr(err, "strerror", "") or err)))
         try:
-            data = huginn_store.read_json(self._file, [], kind=list)
-        except huginn_store.Damaged as err:
-            # (a damaged calendar was read as an empty one, and the next save made that so)
-            self._problem = "The calendar file couldn't be read" + (f"; it was kept as {Path(err.kept).name}." if err.kept else ".")
-            return []
+            return self._sound(self._later.read())
         except OSError:
             return []
+        except ValueError:
+            pass
+        # (a damaged calendar was read as an empty one, and the next save made that so)
+        try:
+            with huginn_store.locked(self._file, 0):               # (not while someone is putting it right)
+                return self._sound(huginn_store.read_json(self._file, [], kind=list))
+        except huginn_store.Damaged as err:
+            self._problem = "The calendar file couldn't be read" + (f"; it was kept as {Path(err.kept).name}." if err.kept else ".")
+        except OSError:
+            self._problem = "The calendar file couldn't be read."
+        return []
+
+    @staticmethod
+    def _sound(data: list) -> list:
         return [e for e in data if isinstance(e, dict) and {"id", "date", "title"} <= e.keys()]
 
-    def _save(self) -> None:
+    def _save(self) -> str:
+        """Put what this window did since the last save into the file as it is by then: other programs' events (sync,
+        online accounts, another window) stay, and an event changed here and there gets both changes. On a thread of its
+        own, so the window never waits. Says what had to be kept, when that isn't simply what was asked for."""
         if self._demo:
-            return
+            return ""
         import huginn_store
-        try:
-            self._seen = None
-            self._absorb()                                         # never write over what another window added meanwhile
-            huginn_store.write_json(self._file, self._events, indent=1)
-            self._seen = self._stamp()
-            if getattr(self, "_problem", "").startswith("Couldn't save"):
-                self._problem = ""
-                self.changed.emit()
-        except OSError as err:
-            # said in the window, not only on stderr (every change went on as if saved)
-            self._problem = f"Couldn't save the calendar: {err.strerror or err}. Your changes are here until it can be."
-            self.changed.emit()
+        changes = copy.deepcopy(huginn_store.row_changes(self._base, self._events, self.event_key))
+        if not changes:
+            return ""
+        self._later.change(lambda rows: huginn_store.lay_over(rows, changes, key=self.event_key, copy_of=self.put_back, join=self.join_fields))
+        self._take()
+        here = {self.event_key(e) for e in self._events}
+        for old, new in changes:
+            if new is None and self.event_key(old) in here:
+                return f"“{old['title']}” was just changed somewhere else, so it's still here. Remove it again if you don't need it."
+            if old is not None and new is not None and self.event_key(self.put_back(new)) in here:
+                return f"“{new['title']}” was also changed somewhere else. Both are in your calendar."
+        return ""
+
+    def _say_failed(self, why: str) -> None:
+        # said in the window, not only on stderr (every change went on as if saved)
+        self._problem = f"Couldn't save the calendar: {why}. Your changes are here until it can be."
+        self.changed.emit()
 
     REPEATS = {"daily": "every day", "weekly": "every week", "monthly": "every month", "yearly": "every year"}
     ALERT_MINUTES = (0, 5, 10, 15, 30, 60)
@@ -557,7 +614,7 @@ class Calendar(QObject):
         for e in self._events:
             if e["id"] == event_id and e.get("repeat"):
                 e["repeat"]["skip"] = sorted(set(e["repeat"].get("skip") or []) | {iso})
-        self._save()
+        self._notice = self._save() or self._notice
         self.changed.emit()
 
     @Slot(str, str, str)
@@ -584,6 +641,5 @@ class Calendar(QObject):
     @Slot(str)
     def remove(self, event_id: str) -> None:
         self._events = [e for e in self._events if e["id"] != event_id]
-        self._gone.add(event_id)
-        self._save()
+        self._notice = self._save() or self._notice
         self.changed.emit()

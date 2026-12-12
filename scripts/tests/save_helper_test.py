@@ -357,6 +357,7 @@ try:
         ("apps/huginn_store.py", "staged_write"): "canonical streaming safe-save context manager",
         ("apps/huginn_store.py", "copy_file"): "canonical verified safe file copy",
         ("apps/huginn_store.py", "read_json"): "quarantines unreadable JSON aside (move, not write)",
+        ("apps/huginn_store.py", "set_aside"): "a damaged file that isn't JSON moved aside, as read_json does",
         # Streaming network / IPC downloads to .part
         ("apps/huginn_ai.py", "download_local"): "streaming multi-GB GGUF model download with resume and SHA-256",
         ("apps/huginn_dictate.py", "download"): "streaming Whisper model download",

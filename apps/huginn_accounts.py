@@ -424,8 +424,9 @@ class Link:
         return p["caldav" if kind == "cal" else "carddav"].format(email=urllib.parse.quote(self.acct["email"]))
 
 
-def sync_calendars(link: Link, cache: dict, local: list, log) -> tuple:
-    """Bring one account's calendars into step. Returns (events from the account, new cache)."""
+def sync_calendars(link: Link, cache: dict, local: list, log, lost: list = None) -> tuple:
+    """Bring one account's calendars into step. Returns (events from the account, new cache, how many changes were sent).
+    `lost` gets the events changed here that the server wouldn't take (it had changed them too, or it's read only)."""
     acct = link.acct
     now = dt.datetime.now(dt.timezone.utc)
     start, end = now - dt.timedelta(days=WINDOW_BACK), now + dt.timedelta(days=WINDOW_AHEAD)
@@ -456,6 +457,13 @@ def sync_calendars(link: Link, cache: dict, local: list, log) -> tuple:
                     length = dt.timedelta(minutes=int(entry.get("minutes", 60)))
                     body["start"] = {"dateTime": s.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S"), "timeZone": "UTC"}
                     body["end"] = {"dateTime": (s + length).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S"), "timeZone": "UTC"}
+                there = graph_event(link.web.json("GET", f"{GRAPH}/me/events/{entry['graph']}?$select=id,subject,start,end,isAllDay",
+                                                  headers={"Prefer": 'outlook.timezone="UTC"'}))
+                if event_hash({**there, "repeat": e.get("repeat")}) not in (entry.get("hashes", {}).get(i), event_hash(e)):
+                    log(f"“{e['title']}” changed on the server too; the server's version was kept.")
+                    if lost is not None:
+                        lost.append(e)
+                    continue
                 link.web.json("PATCH", f"{GRAPH}/me/events/{entry['graph']}", body)
                 pushed += 1
             elif len(ids) == 1 and not e.get("repeat"):          # a series with its exceptions is left to the server
@@ -463,8 +471,10 @@ def sync_calendars(link: Link, cache: dict, local: list, log) -> tuple:
                 status, headers, _ = link.web.call("PUT", href, new.encode("utf-8"), {"Content-Type": "text/calendar; charset=utf-8", "If-Match": entry.get("etag", "")})
                 if status < 300:
                     pushed += 1
-                elif status == 412:
+                else:
                     log(f"“{e['title']}” changed on the server too; the server's version was kept.")
+                    if lost is not None:
+                        lost.append(e)
     # then everything comes back from the server
     events, fresh = [], {}
     if acct["provider"] == "microsoft":
@@ -520,44 +530,61 @@ def sync_contacts(link: Link) -> list:
     return out
 
 
-def merge_calendar(acct_id: str, events: list) -> None:
-    """Swap this account's events in calendar.json for the fresh ones, leaving everything else untouched."""
-    try:
-        local = json.loads(CAL_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        local = []
-    keep = [e for e in local if isinstance(e, dict) and e.get("account") != acct_id]
+LOCK_WAIT = 30                                          # seconds for another program to finish changing a file; then next time
+
+
+def merge_calendar(acct_id: str, events: list, was: list = None, lost: list = (), after=None) -> None:
+    """Swap this account's events in calendar.json for the fresh ones, leaving everything else untouched, under the lock
+    every writer of it takes. `was`: the calendar as it was when the fresh ones were asked for. What has been changed or
+    removed here since then stays so (the next round sends it); if the account changed the same event too, ours is kept
+    beside it, as one of this calendar's own, and so are the `lost` ones. `after` is called under the same lock."""
     import huginn_store
-    huginn_store.write_json(CAL_FILE, keep + events, mode=None, indent=1)
+    from huginn_app_calendar import Calendar
+    at_first = {e["id"]: e for e in was or [] if isinstance(e, dict) and e.get("account") == acct_id and "id" in e}
+
+    def swap(rows: list) -> list:
+        mine = {e["id"]: e for e in rows if isinstance(e, dict) and e.get("account") == acct_id and "id" in e}
+        fresh, gone, ours = {e["id"]: e for e in events}, set(), list(lost)
+        for i, old in at_first.items():
+            e, there = mine.get(i), fresh.get(i)
+            if e is not None and event_hash(e) == event_hash(old):
+                continue                                         # (as it was: the account's version, whatever it is)
+            if there is None or event_hash(there) != event_hash(old):
+                if e is not None and (there is None or event_hash(there) != event_hash(e)):
+                    ours.append(e)
+            elif e is None:
+                gone.add(i)
+            else:
+                fresh[i] = {**{k: v for k, v in there.items() if k != "repeat"}, **{k: e[k] for k in ("title", "date", "time", "repeat") if k in e}}
+        keep = [e for e in rows if not isinstance(e, dict) or e.get("account") != acct_id]
+        have = {e.get("id") for e in keep if isinstance(e, dict)}
+        copies = {c["id"]: c for c in (Calendar.apart(e, "your change") for e in ours)}
+        return keep + [{**e, **{k: fresh[e["id"]].get(k) for k in ("title", "date", "time", "repeat") if k in fresh[e["id"]]}} for e in events if e["id"] not in gone] + [c for i, c in copies.items() if i not in have]
+    huginn_store.update_json(CAL_FILE, swap, kind=list, wait=LOCK_WAIT, after=after, mode=0o600, indent=1)
 
 
 def merge_contacts(acct_id: str, vcards: list) -> int:
     """Swap this account's cards in contacts.vcf for the fresh ones; each carries X-HUGINN-ACCOUNT so it can be found."""
     sys.path.insert(0, str(HERE))
-    from huginn_more import read_vcards, write_vcards
-    try:
-        cards = read_vcards(CARD_FILE.read_text(encoding="utf-8", errors="replace"))
-    except OSError:
-        cards = []
+    from huginn_more import read_vcards, update_contacts
     tag = f"X-HUGINN-ACCOUNT:{acct_id}"
-    keep = [c for c in cards if tag not in (c.get("extra") or [])]
     fresh = []
     for text in vcards:
         for c in read_vcards(text):
             c["extra"] = [x for x in (c.get("extra") or []) if not x.startswith("X-HUGINN-ACCOUNT")] + [tag]
             fresh.append(c)
-    import huginn_store
-    huginn_store.write_text(CARD_FILE, write_vcards(keep + fresh), mode=None)
+    update_contacts(CARD_FILE, lambda cards: [c for c in cards if tag not in (c.get("extra") or [])] + fresh, wait=LOCK_WAIT)
     return len(fresh)
 
 
 def forget_everywhere(acct_id: str) -> None:
-    """Take an account's events and cards off this computer (nothing on the server changes)."""
-    merge_calendar(acct_id, [])
-    try:
-        merge_contacts(acct_id, [])
-    except Exception:                                                # noqa: BLE001
-        pass
+    """Take an account's events and cards off this computer (nothing on the server changes). It may have to wait for
+    another program to finish with them: not for the window's thread."""
+    for merge in (merge_calendar, merge_contacts):
+        try:
+            merge(acct_id, [])
+        except Exception as err:                                     # noqa: BLE001
+            print(f"huginn-accounts: {err}", file=sys.stderr)
     for f in (STATE_DIR / f"{acct_id}.cal.json",):
         f.unlink(missing_ok=True)
 
@@ -568,19 +595,19 @@ def sync_one(acct: dict, secret: dict, rotated=None, log=print) -> dict:
     services = acct.get("services") or {}
     try:
         if services.get("calendar"):
+            import huginn_store
             cache_file = STATE_DIR / f"{acct['id']}.cal.json"
             try:
                 cache = json.loads(cache_file.read_text(encoding="utf-8"))
+                if huginn_store.lost_since(CAL_FILE, cache_file.stat().st_mtime):
+                    cache = {}                                   # (lost with the calendar file, not deleted here: nothing to delete there)
             except (OSError, ValueError):
                 cache = {}
-            try:
-                local = json.loads(CAL_FILE.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                local = []
-            events, fresh, pushed = sync_calendars(link, cache, local, log)
-            merge_calendar(acct["id"], events)
-            STATE_DIR.mkdir(parents=True, exist_ok=True)
-            cache_file.write_text(json.dumps(fresh), encoding="utf-8")
+            with huginn_store.locked(CAL_FILE, LOCK_WAIT):       # (a damaged one is kept aside, and said)
+                local = huginn_store.read_json(CAL_FILE, [], kind=list)
+            lost = []
+            events, fresh, pushed = sync_calendars(link, cache, local, log, lost)
+            merge_calendar(acct["id"], events, local, lost, lambda: huginn_store.write_json(cache_file, fresh, mode=0o600))
             result.update(events=len(events), sent=pushed)
         else:
             merge_calendar(acct["id"], [])
@@ -881,7 +908,7 @@ class Accounts(QObject):
             if acct["services"].get("mail"):
                 set_mail(acct, secret, self._vault, True)
         except (self._hv.VaultError, OSError) as err:
-            forget_everywhere(acct["id"])
+            threading.Thread(target=forget_everywhere, args=(acct["id"],)).start()
             self.said.emit(f"Signed in, but couldn't keep the sign-in in Passwords: {err}", True)
             self.changed.emit()
             return
@@ -982,7 +1009,7 @@ class Accounts(QObject):
                     self._vault.set_secret("accounts", ident, None)
             except (OSError, self._hv.VaultError):
                 pass
-            forget_everywhere(ident)
+            threading.Thread(target=forget_everywhere, args=(ident,)).start()
             self._status.pop(ident, None)
             write_status(self._status)
         self.changed.emit()

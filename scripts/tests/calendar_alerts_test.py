@@ -24,6 +24,7 @@ def run(root, tmp):
     calendar.select("2030-01-02")
     calendar.addRepeating("Later alert", "14:00", "", 5)
     calendar.addRepeating("Silent", "14:00", "", 0)
+    assert calendar._later.settle()                                # (saved on a thread of its own)
     path = DATA_HOME / "calendar.json"
     rows = json.loads(path.read_text())
     assert [e["alert"] for e in rows] == [5, 0]

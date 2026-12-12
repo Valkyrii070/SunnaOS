@@ -119,7 +119,7 @@ Column {
     SetCard { visible: pg.on; title: "Sync folder"
         SetRow { title: pg.st.folder || "None"; sub: "Where your devices meet"; glyph: "folder"; tile: "#0A8071"
             Btn { text: "Change…"; enabled: !pg.busy; onClicked: pg.chooseFolder(function (p) { Sync.setFolder(p) }) } }
-        SetRow { visible: (pg.st.kept || []).length > 0; title: "Notes kept from both computers"; sub: (pg.st.kept || []).join(", "); glyph: "doc"; tile: "#C98A00" } }
+        SetRow { visible: (pg.st.kept || []).length > 0; title: "Kept from both computers"; sub: (pg.st.kept || []).join(", "); glyph: "doc"; tile: "#C98A00" } }
     SetCard { visible: pg.on || (pg.canJoin && pg.key !== "off")
         SetRow { title: "Stop syncing on this computer"; sub: "What's here stays. The other devices keep syncing without it."; glyph: "x"; tile: "#8A3B3B"
             Btn { text: "Stop Syncing"; enabled: !pg.busy
