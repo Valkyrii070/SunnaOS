@@ -18,6 +18,7 @@ with TemporaryDirectory() as tmp:
     from PySide6.QtGui import QGuiApplication
     import huginn_code as code
     import huginn_extensions as extensions
+    import huginn_store as store
 
     app = QGuiApplication([])
     root = Path(tmp)
@@ -94,4 +95,50 @@ ext.install(package, folder)
     assert not extensions.installed(installed, errors=[])[0]["on"]
     extensions.set_on(ident, True, installed)
     assert extensions.installed(installed)[0]["on"] and kept.read_bytes() == corrupt
+
+    manifest["name"] = "disabled"
+    (package / "package.json").write_text(json.dumps(manifest), encoding="utf-8")
+    extensions.install(package, installed)
+    extensions.set_on("example.disabled", False, installed)
+    holder = """
+import sys, time
+from huginn_store import locked
+with locked(sys.argv[1]):
+    print("locked", flush=True)
+    if sys.argv[2] == "brief":
+        time.sleep(0.25)
+    else:
+        sys.stdin.read(1)
+"""
+    for hold in ("brief", "long"):
+        with subprocess.Popen([sys.executable, "-c", holder, str(off), hold], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              env=dict(os.environ, PYTHONPATH=str(apps)), text=True) as process:
+            assert process.stdout.readline().strip() == "locked"
+            errors = []
+            rows = extensions.installed(installed, errors=errors)
+            assert {row["id"]: row["on"] for row in rows} == {ident: True, "example.disabled": False}
+            assert not errors
+
+    real_lock = store.locked
+
+    def busy_installer(path, wait):
+        if path == installed / "extensions":
+            assert wait == 5
+            raise store.Busy("an installer is still working")
+        return real_lock(path, wait)
+
+    with patch.object(store, "locked", side_effect=busy_installer), patch.object(extensions, "DIR", installed):
+        window = code.Code()
+        assert not window.extensionProblem
+        assert {row["id"]: row["on"] for row in window.extensions} == {ident: True, "example.disabled": False}
+
+    discard = installed / (".discard-" + "a" * 32)
+    discard.mkdir()
+    (discard / "old").write_text("discarded", encoding="utf-8")
+    unrelated = installed / ".discard-other"
+    unrelated.mkdir()
+    linked = installed / (".discard-" + "b" * 32)
+    linked.symlink_to(unrelated, target_is_directory=True)
+    extensions.recover(installed)
+    assert not discard.exists() and unrelated.is_dir() and linked.is_symlink()
     print("Forge restores failed or interrupted extension updates and keeps damaged settings")

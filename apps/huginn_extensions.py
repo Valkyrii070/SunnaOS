@@ -45,6 +45,7 @@ MAX_PACKAGE = 200 * 1024 * 1024       # a package fetched from the registry
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}\.[a-z0-9][a-z0-9._-]{0,99}$")
 _PART = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 _ROLLBACK = re.compile(r"\.(.+)\.rollback-([0-9a-f]{32})$")
+_DISCARD = re.compile(r"\.discard-[0-9a-f]{32}$")
 
 
 def _safe(rel: str) -> str:
@@ -124,14 +125,20 @@ def _recover(folder: Path) -> None:
         dest = folder / ident
         if _ID.fullmatch(ident) and pid.isdecimal() and backup.is_dir() and not backup.is_symlink() and not os.path.lexists(dest):
             _restore(folder, dest, backup)
+    for discarded in folder.glob(".discard-*"):
+        if _DISCARD.fullmatch(discarded.name) and not discarded.is_symlink() and discarded.is_dir():
+            shutil.rmtree(discarded, ignore_errors=True)
 
 
 def recover(folder=None) -> None:
     """Restore an extension if a previous update stopped before it committed."""
     folder = Path(folder or DIR)
     if folder.is_dir():
-        with store.locked(folder / "extensions", wait=0):
-            _recover(folder)
+        try:
+            with store.locked(folder / "extensions", wait=5):
+                _recover(folder)
+        except store.Busy:
+            pass                                            # the other installer holds the lock and handles recovery
 
 
 def install(path, folder=None) -> dict:
@@ -192,7 +199,7 @@ def install(path, folder=None) -> dict:
         token = uuid.uuid4().hex
         backup = folder / f".{ident}.rollback-{token}"
         discard = folder / f".discard-{token}"
-        with store.locked(folder / "extensions", wait=0):
+        with store.locked(folder / "extensions", wait=5):
             _recover(folder)
             if dest.is_symlink() or (dest.exists() and not dest.is_dir()):
                 raise ValueError("Something that isn't an extension is where this one would go, so it wasn't installed.")
@@ -240,17 +247,28 @@ def _extension_dirs(folder: Path) -> list:
         return []
 
 
-def _off(folder: Path, *, rebuild=False) -> set:
+def _off(folder: Path, *, rebuild=False, quarantine=True) -> set:
     path = folder / "off.json"
-    got = store.read_json(path, kind=list)
-    if got is None:
+    missing = object()
+    if quarantine:
+        got = store.read_json(path, missing, kind=list)
+    else:
+        try:
+            got = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            got = missing
+        except ValueError:
+            raise store.Damaged(path, "") from None
+    if got is missing:
         kept = next(iter(sorted(folder.glob("off.json.damaged-*"), reverse=True)), None)
         if kept is None:
             return set()
         if rebuild:
             return {d.name for d in _extension_dirs(folder)}
         raise store.Damaged(path, str(kept))
-    if not all(isinstance(ident, str) for ident in got):
+    if not isinstance(got, list) or not all(isinstance(ident, str) for ident in got):
+        if not quarantine:
+            raise store.Damaged(path, "")
         kept = path.with_name(f"off.json.damaged-{uuid.uuid4().hex}")
         try:
             path.rename(kept)
@@ -263,7 +281,7 @@ def _off(folder: Path, *, rebuild=False) -> set:
 def set_on(ident: str, on: bool, folder=None) -> None:
     folder = Path(folder or DIR)
     path = folder / "off.json"
-    with store.locked(path, wait=0):
+    with store.locked(path, wait=1):
         off = _off(folder, rebuild=True)
         (off.discard if on else off.add)(ident)
         store.write_json(path, sorted(off), mode=0o600, preserve_mode=True)
@@ -276,7 +294,7 @@ def remove(ident: str, folder=None) -> bool:
         return False
     if not folder.is_dir():
         return False
-    with store.locked(folder / "extensions", wait=0):
+    with store.locked(folder / "extensions", wait=5):
         _recover(folder)
         dest = folder / ident
         if dest.is_symlink() or not dest.is_dir() or dest.resolve().parent != folder.resolve():
@@ -294,8 +312,11 @@ def installed(folder=None, *, errors=None) -> list:
         return out
     try:
         if folder.exists():
-            with store.locked(folder / "off.json", wait=0):
-                off = _off(folder)
+            try:
+                with store.locked(folder / "off.json", wait=1):
+                    off = _off(folder)
+            except store.Busy:
+                off = _off(folder, quarantine=False)
         else:
             off = set()
     except (store.Damaged, OSError) as err:
