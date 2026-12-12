@@ -9,7 +9,11 @@ Column {
     readonly property bool have: typeof Sync !== "undefined"
     readonly property var st: have ? Sync.status : ({})
     readonly property bool on: !!st.on
+    readonly property string key: st.key || ""                      // where the sync key is, or why there's none ("" until it's known)
+    readonly property bool paused: !!st.keyTitle                    // sync is set up here, or can't be: keyTitle and keyText say why
     readonly property string busy: have ? Sync.busy : ""
+    readonly property bool canJoin: !on && ["off", "missing", "damaged"].indexOf(key) >= 0
+    readonly property bool warn: paused || !!st.error
     readonly property var others: (st.devices || []).filter(function (d) { return !d.this })
     property string folder: ""
     property string shownKey: ""
@@ -31,31 +35,36 @@ Column {
     // the state in one card
     Rectangle { width: parent.width; height: 150; radius: Theme.t.radiusCard; color: Theme.t.group; border.width: 1; border.color: Theme.t.separator; clip: true
         Rectangle { x: parent.width - 220; y: -60; width: 300; height: 300; radius: 150; opacity: 0.22
-            gradient: Gradient { GradientStop { position: 0; color: pg.st.error ? "#E8A10C" : pg.on ? "#27C281" : "#4C8DFF" } GradientStop { position: 1; color: "transparent" } } }
+            gradient: Gradient { GradientStop { position: 0; color: pg.warn ? "#E8A10C" : pg.on ? "#27C281" : "#4C8DFF" } GradientStop { position: 1; color: "transparent" } } }
         Rectangle { x: 24; width: 72; height: 72; radius: 36; anchors.verticalCenter: parent.verticalCenter
-            color: pg.st.error ? Qt.rgba(0.96, 0.62, 0.04, 0.18) : pg.on ? Qt.rgba(0.15, 0.76, 0.5, 0.18) : Qt.rgba(0.3, 0.55, 1, 0.18)
-            Glyph { id: mark; anchors.centerIn: parent; name: pg.st.error ? "warning" : pg.busy === "syncing" ? "refresh" : "cloud"; size: 38
-                ink: pg.st.error ? "#E8A10C" : pg.on ? "#27C281" : "#4C8DFF"
+            color: pg.warn ? Qt.rgba(0.96, 0.62, 0.04, 0.18) : pg.on ? Qt.rgba(0.15, 0.76, 0.5, 0.18) : Qt.rgba(0.3, 0.55, 1, 0.18)
+            Glyph { id: mark; anchors.centerIn: parent; name: pg.warn ? "warning" : pg.busy === "syncing" ? "refresh" : "cloud"; size: 38
+                ink: pg.warn ? "#E8A10C" : pg.on ? "#27C281" : "#4C8DFF"
                 RotationAnimation on rotation { running: pg.busy === "syncing" || pg.busy === "joining"; loops: Animation.Infinite; from: 360; to: 0; duration: 1400
                     onRunningChanged: if (!running) mark.rotation = 0 } } }
         Column { x: 116; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 116 - 190; spacing: 4
             Label { font.pixelSize: 21; font.weight: Font.Light
-                text: !pg.on ? "Sync between your computers" : pg.st.error ? "Sync needs a look" : pg.others.length ? "In step with " + pg.others.length + (pg.others.length === 1 ? " other device" : " other devices") : "Waiting for your other devices" }
+                text: pg.paused ? pg.st.keyTitle : !pg.on ? "Sync between your computers" : pg.warn ? "Sync needs a look" : pg.others.length ? "In step with " + pg.others.length + (pg.others.length === 1 ? " other device" : " other devices") : "Waiting for your other devices" }
             Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true
-                text: !pg.on ? "Notes, Reminders, Calendar, Contacts and Sunna OS's settings, with Huginn's Favorites, Reading List, passwords and open tabs. Through a folder you choose, sealed so only your devices can read it. No account."
-                      : pg.st.error ? pg.st.error : "Last synced " + pg.ago(pg.st.lastSync) + ". It syncs by itself every few minutes." } }
+                text: pg.paused ? pg.st.keyText : !pg.on ? "Notes, Reminders, Calendar, Contacts and Sunna OS's settings, with Huginn's Favorites, Reading List, passwords and open tabs. Through a folder you choose, sealed so only your devices can read it. No account."
+                      : pg.warn ? pg.st.error : "Last synced " + pg.ago(pg.st.lastSync) + ". It syncs by itself every few minutes." } }
         Btn { visible: pg.on; anchors { right: parent.right; rightMargin: 22; verticalCenter: parent.verticalCenter }
-            text: pg.busy === "syncing" ? "Syncing…" : "Sync Now"; enabled: !pg.busy; onClicked: Sync.syncNow() } }
+            text: pg.busy === "syncing" ? "Syncing…" : "Sync Now"; enabled: !pg.busy; onClicked: Sync.syncNow() }
+        Btn { visible: pg.paused && (pg.key === "locked" || pg.key === "unreachable" || pg.key === "nokeyring"); anchors { right: parent.right; rightMargin: 22; verticalCenter: parent.verticalCenter }
+            primary: true; enabled: !pg.busy
+            text: pg.key === "locked" ? (pg.busy === "unlocking" ? "Unlocking…" : "Unlock…") : (pg.busy === "looking" ? "Trying…" : "Try Again")
+            onClicked: pg.key === "locked" ? Sync.unlock() : Sync.refresh() } }
 
     // ---------------------------------------------------------------- not set up: start, or join
-    SetCard { visible: !pg.on; title: "Start syncing"
+    // (starting makes a new key, so only when it's certain there's none here; joining also puts right a key that's gone or can't be read)
+    SetCard { visible: pg.key === "off"; title: "Start syncing"
         note: "Pick a folder that reaches your other computers: one Syncthing, Nextcloud or Dropbox keeps in step, a network share, or a USB stick you carry. Each device only ever writes its own file there, sealed with your group's key."
         SetRow { title: pg.folder || "No folder chosen"; sub: pg.folder ? "The sync folder" : "Choose where your devices meet"; glyph: "folder"; tile: "#0A8071"
             Row { spacing: 8
                 Btn { text: "Choose…"; onClicked: pg.chooseFolder(function (p) { pg.folder = p }) }
                 Btn { primary: true; text: pg.busy === "joining" && !pg.joining ? "Starting…" : "Start Syncing"; enabled: pg.folder !== "" && !pg.busy
                     onClicked: { pg.joining = false; Sync.setUp(pg.folder) } } } } }
-    SetCard { visible: !pg.on; title: "Join your other devices"
+    SetCard { visible: pg.canJoin; title: "Join your other devices"
         note: "Already syncing somewhere? On that device, open Settings › Sync (or Huginn's Sync settings) and show the pairing key, then paste it here. Choose the same sync folder as it uses."
         Item { width: parent.width; height: 58
             TextBox { id: keyBox; x: 16; width: parent.width - 32 - joinBtn.width - 10; height: 34; anchors.verticalCenter: parent.verticalCenter; mono: true; placeholder: "HB1-… or HB2-…" }
@@ -101,7 +110,7 @@ Column {
         SetRow { title: pg.st.folder || "None"; sub: "Where your devices meet"; glyph: "folder"; tile: "#0A8071"
             Btn { text: "Change…"; enabled: !pg.busy; onClicked: pg.chooseFolder(function (p) { Sync.setFolder(p) }) } }
         SetRow { visible: (pg.st.kept || []).length > 0; title: "Notes kept from both computers"; sub: (pg.st.kept || []).join(", "); glyph: "doc"; tile: "#C98A00" } }
-    SetCard { visible: pg.on
+    SetCard { visible: pg.on || (pg.canJoin && pg.key !== "off")
         SetRow { title: "Stop syncing on this computer"; sub: "What's here stays. The other devices keep syncing without it."; glyph: "x"; tile: "#8A3B3B"
             Btn { text: "Stop Syncing"; enabled: !pg.busy
                 onClicked: win.confirm("Stop syncing on this computer?", "Your notes, reminders and settings stay as they are here. To sync again, you'll need the pairing key from another device.", "Stop Syncing", function () { Sync.leave() }, true) } } }

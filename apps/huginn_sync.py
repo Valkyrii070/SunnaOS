@@ -20,6 +20,7 @@ other; ci-smoke checks that against the browser's copy.
     huginn-sync run | status | setup FOLDER | join KEY [FOLDER] | folder PATH | key | collections a,b | leave
 """
 import base64
+import contextlib
 import hashlib
 import hmac
 import json
@@ -299,10 +300,43 @@ def device_name() -> str:
 
 
 # ------------------------------------------------------------------------------------------ the group key
+class KeyTrouble(Exception):
+    """The group key couldn't be had, or kept: said to the person as it is, so it never holds a key."""
+
+
+# why sync is paused, or can't start: (what the card says, why and what to do)
+KEY_WORDS = {
+    "locked": ("Sync is waiting for your keyring",
+               "Your sync key is safe, but the keyring that holds it is locked. Unlock it to carry on syncing."),
+    "unreachable": ("Sync is waiting for your keyring",
+                    "The keyring that holds your sync key isn't answering. Nothing was changed. If this stays, restart the computer."),
+    "nokeyring": ("Sunna OS can't keep a sync key safely right now",
+                  "The keyring isn't answering, so syncing wasn't started and nothing was changed. Restart the computer and try again."),
+    "missing": ("This computer's sync key is missing",
+                "Your files here are fine. To sync again, join with the pairing key from another device."),
+    "damaged": ("This computer's sync key can't be read",
+                "What was saved was left as it is, and syncing is paused. Join again with the pairing key from another device."),
+}
+KEY_PLACES = {"ready": "in the desktop's keyring", "file": "in a file only your account can read"}
+STILL_LOCKED = "The keyring is still locked, so nothing was changed."
+
+
 class KeyKeeper:
     """Where the group key lives: the browser's place for it, so both find the same key. The desktop's keyring
-    (secret-tool) when one is running, or a file only you can read."""
+    (secret-tool) when one is running, or a file only you can read.
+
+    ask() tells the keyring's answers apart, which secret-tool alone can't (it fails the same way for all of them):
+        key      here it is
+        bad      something is saved, but it isn't a key
+        locked   it's saved, behind a locked keyring
+        shut     nothing found, but the keyring is locked, so that isn't certain
+        none     the keyring is open and has no key
+        empty    there is no keyring yet (saving would ask for a password for a new one)
+        silent   no answer, or not one that makes sense"""
     SERVICE = "Huginn Bifrost"
+    ATTRS = ("service", "huginn-bifrost", "key", "group")
+    TRY = ("service", "huginn-bifrost-try", "key", "try")         # (an entry with no secret in it, to have the keyring opened)
+    QUICK, SLOW, PERSON = 8, 20, 180                              # seconds: a question, reading or saving, someone typing a password
 
     def __init__(self, folder: Path = None):
         self.folder = Path(folder) if folder else browser_dir()
@@ -310,30 +344,76 @@ class KeyKeeper:
     def _file(self) -> Path:
         return self.folder / "key"
 
-    def load(self):
-        if shutil.which("secret-tool"):
-            try:
-                out = subprocess.run(["secret-tool", "lookup", "service", "huginn-bifrost", "key", "group"], capture_output=True, timeout=20)
-                if out.returncode == 0 and out.stdout.strip():
-                    key = bytes.fromhex(out.stdout.decode().strip())
-                    if len(key) == 32:
-                        return key
-            except (OSError, ValueError, subprocess.SubprocessError):
-                pass
+    def _bus(self, *what):
+        """A question to the keyring over the message bus: its answer, or None. It opens no window and shows no secret."""
         try:
-            key = bytes.fromhex(self._file().read_text().strip())
-            return key if len(key) == 32 else None
-        except (OSError, ValueError):
+            out = subprocess.run(["busctl", "--user", "--json=short", f"--timeout={self.QUICK}", *what], capture_output=True, timeout=self.QUICK + 2)
+            return json.loads(out.stdout)["data"] if out.returncode == 0 else None
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
             return None
 
-    def where(self) -> str:
-        return "in a file only your account can read" if self._file().exists() else "in the desktop's keyring"
+    def _tool(self, *what, secret: str = "", wait: float = SLOW):
+        """secret-tool's exit code and what it printed, or (None, b"") when it isn't there or took too long. A secret goes
+        in through its input, never on the command line."""
+        try:
+            out = subprocess.run(["secret-tool", *what], input=secret.encode(), capture_output=True, timeout=wait)
+            return out.returncode, out.stdout
+        except (OSError, subprocess.SubprocessError):
+            return None, b""
+
+    def ask(self):
+        """(one of the answers above, the key or None). Never opens the keyring's window."""
+        name, root, service = "org.freedesktop.secrets", "/org/freedesktop/secrets", "org.freedesktop.Secret.Service"
+        found = self._bus("call", name, root, service, "SearchItems", "a{ss}", "2", *self.ATTRS)
+        if not (isinstance(found, list) and len(found) == 2 and all(isinstance(part, list) for part in found)):
+            return "silent", None
+        if found[0]:
+            code, out = self._tool("lookup", *self.ATTRS)
+            if code != 0 or not out.strip():
+                return "silent", None
+            key = self._parse(out)
+            return ("key", key) if key else ("bad", None)
+        if found[1]:
+            return "locked", None
+        default = self._bus("call", name, root, service, "ReadAlias", "s", "default")
+        if not (isinstance(default, list) and len(default) == 1 and isinstance(default[0], str) and default[0].startswith("/")):
+            return "silent", None
+        if default[0] == "/":
+            return "empty", None
+        locked = self._bus("get-property", name, default[0], "org.freedesktop.Secret.Collection", "Locked")
+        return {True: "shut", False: "none"}.get(locked if isinstance(locked, bool) else None, "silent"), None
+
+    def unlock(self, answer: str) -> None:
+        """Has the keyring ask for its password, and gives someone the time to type it. The caller asks again after."""
+        if answer == "locked":
+            self._tool("lookup", *self.ATTRS, wait=self.PERSON)
+        elif answer in ("shut", "empty"):                         # (nothing of ours to open: an entry with no secret in it)
+            self._tool("store", "--label", "Sunna OS", *self.TRY, secret="sunna", wait=self.PERSON)
+            self._tool("clear", *self.TRY)
+
+    @staticmethod
+    def _parse(raw: bytes):
+        try:
+            key = bytes.fromhex(raw.decode("ascii").strip())
+        except ValueError:
+            return None
+        return key if len(key) == 32 else None
+
+    def read_file(self):
+        """(the key in the file or None, whether there's a file that can't be read as a key)."""
+        try:
+            key = self._parse(self._file().read_bytes())
+        except FileNotFoundError:
+            return None, False
+        except OSError:
+            return None, True
+        return key, key is None
 
     def save(self, secret: bytes) -> None:
         self.folder.mkdir(parents=True, exist_ok=True)
         if shutil.which("secret-tool"):
             try:
-                subprocess.run(["secret-tool", "store", "--label", self.SERVICE, "service", "huginn-bifrost", "key", "group"],
+                subprocess.run(["secret-tool", "store", "--label", self.SERVICE, *self.ATTRS],
                                input=secret.hex().encode(), check=True, capture_output=True, timeout=20)
                 try:
                     self._file().unlink()
@@ -345,13 +425,15 @@ class KeyKeeper:
         import huginn_store
         huginn_store.write_text(self._file(), secret.hex(), mode=0o600)
 
-    def delete(self) -> None:
-        if shutil.which("secret-tool"):
-            subprocess.run(["secret-tool", "clear", "service", "huginn-bifrost", "key", "group"], capture_output=True, timeout=20)
-        try:
+    def forget(self) -> None:
+        """Takes the key out of the keyring, and looks that it's gone (a locked one is passed over without a word)."""
+        self._tool("clear", *self.ATTRS)
+        if self.ask()[0] not in ("none", "empty"):
+            raise KeyTrouble("The sync key couldn't be removed from your keyring, so this computer is still syncing. Try again.")
+
+    def delete_file(self) -> None:
+        with contextlib.suppress(FileNotFoundError):
             self._file().unlink()
-        except OSError:
-            pass
 
 
 # ---------------------------------------------------------------------------------------------- what syncs here
@@ -662,8 +744,58 @@ class Sync:
         self.browser = Path(browser) if browser else browser_dir()
         self.local = local or Local()
         self.keeper = keeper or KeyKeeper(self.browser)
-        self.secret = self.keeper.load()
+        self._look()
         self.config = self._load_config()
+        self.state = self._load_state()
+
+    # the group key
+    def _look(self) -> None:
+        """Asks for the key, and works out where that leaves sync: `key_state` is "ready" (in the keyring), "file" (in use,
+        but in an ordinary file), "off" (never set up here), or one of KEY_WORDS (paused, and why)."""
+        self.ring, key = self.keeper.ask()
+        filed, unreadable = self.keeper.read_file()
+        self.secret = key or filed
+        had = unreadable or any((folder / "state.sealed").exists() for folder in (self.own, self.browser))
+        if key:
+            self.key_state = "ready"
+        elif filed:
+            self.key_state = "file"
+        elif self.ring == "locked" or (self.ring == "shut" and had):
+            self.key_state = "locked"
+        elif self.ring == "silent":
+            self.key_state = "unreachable" if had else "nokeyring"
+        elif self.ring == "bad" or unreadable:
+            self.key_state = "damaged"
+        else:
+            self.key_state = "missing" if had else "off"
+
+    def look_again(self) -> float:
+        """How long until the background should ask for the key again. Never, when it's certain that sync is off."""
+        if self.key_state == "off":
+            return math.inf
+        return 60 if self.key_state in ("locked", "unreachable") else 600
+
+    @contextlib.contextmanager
+    def _key_lock(self):
+        """One change to the key at a time (Settings, the background, the command)."""
+        import fcntl
+        folder = Path(os.environ.get("XDG_RUNTIME_DIR") or self.own)
+        folder.mkdir(parents=True, exist_ok=True)
+        with open(folder / "huginn-sync-key.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
+
+    def _open_keyring(self) -> None:
+        """For someone who's there: has a locked keyring ask for its password, then looks again."""
+        self._look()
+        if self.ring in ("locked", "shut", "empty"):
+            self.keeper.unlock(self.ring)
+            self._look()
+        if self.ring in ("locked", "shut", "empty"):
+            raise KeyTrouble(STILL_LOCKED)
+
+    def unlock(self) -> None:
+        self._open_keyring()
         self.state = self._load_state()
 
     # settings and state
@@ -734,8 +866,15 @@ class Sync:
 
     # joining and leaving
     def setup(self, folder: str) -> None:
-        """A new group, syncing through this folder (the browser joins it too)."""
-        self._become(secrets.token_bytes(32), folder, maker=True)
+        """A new group, syncing through this folder (the browser joins it too). Only when it's certain there's no key
+        here yet: a new one would take its place."""
+        with self._key_lock():
+            self._open_keyring()
+            if self.secret:
+                raise KeyTrouble("This computer already syncs. To start a new group, choose Stop Syncing first.")
+            if self.key_state not in ("off", "nokeyring"):
+                raise KeyTrouble(". ".join(KEY_WORDS[self.key_state]))
+            self._become(secrets.token_bytes(32), folder, maker=True)
 
     def join(self, key_text: str, folder: str = "") -> None:
         parsed = bifrost_key_from_text(key_text)
@@ -828,19 +967,30 @@ class Sync:
         self._save_browser_config(browser)
 
     def leave(self) -> None:
+        with self._key_lock():
+            self._leave()
+
+    def _leave(self) -> None:
+        self._look()
+        if self.ring in ("locked", "shut"):
+            raise KeyTrouble("Unlock your keyring first, so the sync key can be removed.")
+        if self.ring == "silent" and self.key_state != "file":
+            raise KeyTrouble("The keyring isn't answering, so the sync key can't be removed. Restart the computer and try again.")
         own = self._own_file()
+        if self.ring in ("key", "bad"):
+            self.keeper.forget()                                  # (first: if it can't be removed, nothing has changed)
+        self.keeper.delete_file()
         if own:
             try:
                 own.unlink()
             except OSError:
                 pass
-        self.keeper.delete()
         for path in (self.own / "state.sealed", self.browser / "state.sealed"):
             try:
                 path.unlink()
             except OSError:
                 pass
-        self.secret = None
+        self.secret, self.key_state = None, "off"
         self.state = {"known": {}, "devices": {}, "last_sync": 0.0, "sent": 0.0, "error": "", "kept": []}
 
     # syncing
@@ -851,7 +1001,7 @@ class Sync:
     def run(self, now: float = None) -> dict:
         """One round: what changed here, what the other computers have, the merge, then this computer's file."""
         if not self.secret:
-            return {"error": "not set up"}
+            return {"error": KEY_WORDS[self.key_state][1] if self.key_state in KEY_WORDS else "not set up"}
         now = now or time.time()
         folder = self.group_folder()
         if folder is None:
@@ -944,10 +1094,11 @@ class Sync:
 
     def status(self) -> dict:
         browser = self.browser_config()
-        return {"on": bool(self.secret), "folder": self.folder(), "group": self.group(), "device": self.local.name,
+        title, text = KEY_WORDS.get(self.key_state, ("", ""))
+        return {"on": bool(self.secret), "key": self.key_state, "keyTitle": title, "keyText": text, "folder": self.folder(), "group": self.group(), "device": self.local.name,
                 "collections": self.collections(), "browser": [c for c in (browser.get("collections") or BROWSER_COLLECTIONS) if c in BROWSER_COLLECTIONS],
                 "lastSync": self.state["last_sync"], "error": self.state["error"], "kept": self.state["kept"][-5:],
-                "keyWhere": self.keeper.where() if self.secret else "", "devices": self.devices() if self.secret else []}
+                "keyWhere": KEY_PLACES.get(self.key_state, ""), "devices": self.devices() if self.secret else []}
 
 
 # ------------------------------------------------------------------------------------------- in the background
@@ -972,9 +1123,10 @@ def signature(s: "Sync") -> tuple:
 
 def watch(every: float = 300, look: float = 20, first_wait: float = 60) -> None:
     """huginn_helpers' sync: a round a minute after sign-in, then whenever something changed here or another
-    computer's file changed in the folder, and every five minutes anyway. Nothing at all while sync is off."""
+    computer's file changed in the folder, and every five minutes anyway. Nothing at all while sync is off. A keyring
+    that's locked or slow isn't "off": it's asked again (Sync.look_again)."""
     time.sleep(first_wait)
-    s, made, last_sig, last_run, conf = None, 0.0, None, 0.0, None
+    s, again, last_sig, last_run, conf = None, 0.0, None, 0.0, None
 
     def conf_now():
         try:
@@ -982,8 +1134,9 @@ def watch(every: float = 300, look: float = 20, first_wait: float = 60) -> None:
         except OSError:
             return None
     while True:
-        if s is None or conf_now() != conf or (s.secret and time.time() - made > 600):
-            s, made, conf = Sync(), time.time(), conf_now()     # (set up, joined or left in Settings since)
+        if s is None or conf_now() != conf or time.monotonic() >= again:
+            s, conf = Sync(), conf_now()                        # (set up, joined or left in Settings since)
+            again = time.monotonic() + s.look_again()
         if s.secret:
             sig = signature(s)
             if sig != last_sig or time.time() - last_run >= every:
@@ -992,7 +1145,8 @@ def watch(every: float = 300, look: float = 20, first_wait: float = 60) -> None:
                 except Exception as err:                      # noqa: BLE001 — tried again next time
                     print("huginn-sync:", err, file=sys.stderr)
                 s = Sync()                                      # (Settings may have changed it meanwhile)
-                last_sig, last_run, made, conf = signature(s), time.time(), time.time(), conf_now()
+                last_sig, last_run, conf = signature(s), time.time(), conf_now()
+                again = time.monotonic() + s.look_again()
         time.sleep(look)
 
 
@@ -1021,7 +1175,7 @@ if QObject is not object:
         @staticmethod
         def _demo_status() -> dict:
             now = time.time()
-            return {"on": True, "folder": str(Path.home() / "Nextcloud/Huginn"), "group": "3fa9c2", "device": "astrid-desktop",
+            return {"on": True, "key": "ready", "folder": str(Path.home() / "Nextcloud/Huginn"), "group": "3fa9c2", "device": "astrid-desktop",
                     "collections": list(COLLECTIONS), "browser": list(BROWSER_COLLECTIONS), "lastSync": now - 140, "error": "", "kept": [],
                     "keyWhere": "in the desktop's keyring",
                     "devices": [{"name": "astrid-desktop", "seen": now - 140, "what": ["browser", "system"], "this": True},
@@ -1059,6 +1213,12 @@ if QObject is not object:
         def refresh(self) -> None:
             if not self._demo:
                 self._work("looking", lambda: None)
+
+        @Slot()
+        def unlock(self) -> None:
+            """The keyring asks for its password; background sync carries on by itself within a minute."""
+            if not self._demo:
+                self._work("unlocking", lambda: (lambda s: (s.unlock(), s.run() if s.secret else None))(Sync()))
 
         @Slot(str)
         def setUp(self, folder: str) -> None:
@@ -1121,7 +1281,7 @@ if QObject is not object:
         @Slot()
         def leave(self) -> None:
             if self._demo:
-                self._status = {"on": False, "devices": [], "collections": list(COLLECTIONS), "browser": list(BROWSER_COLLECTIONS)}
+                self._status = {"on": False, "key": "off", "devices": [], "collections": list(COLLECTIONS), "browser": list(BROWSER_COLLECTIONS)}
                 self.changed.emit()
                 return
             self._work("leaving", lambda: Sync().leave(), lambda r: self.said.emit("This computer stopped syncing. What's on it stays.", False))
@@ -1134,8 +1294,16 @@ def main(argv) -> int:
         return 0
     s = Sync()
     cmd, rest = argv[0], argv[1:]
+    try:
+        return command(s, cmd, rest)
+    except (KeyTrouble, ValueError, OSError) as err:
+        print(f"huginn-sync: {err}", file=sys.stderr)
+        return 1
+
+
+def command(s: Sync, cmd: str, rest: list) -> int:
     if cmd == "run":
-        if not s.secret:
+        if s.key_state == "off":
             return 0                                              # (the timer, on a computer that doesn't sync)
         out = s.run()
     elif cmd == "status":
