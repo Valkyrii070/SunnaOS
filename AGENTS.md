@@ -161,7 +161,7 @@ change to an ARCHITECT path, stop and report it (see §8).
 
 Plus, for any of the apps above: **new** files `scripts/tests/<app>_*_test.py` / `<app>_*_ui.py`.
 
-**Office contract.** `huginn_office` is ARCHITECT (§2): Notes, Photos and Documents in `huginn_app.py` use its
+**Office contract.** `huginn_office` is ARCHITECT (§2): Notes, Photos and Documents (`huginn_app_*.py`) use its
 `demo_folder` and `write_atomic`. Files' thumbnails (`FileThumb` in `huginn_app_thumbs.py`) import four Office modules, so an
 Office worker must keep these names and their behaviour stable: `huginn_sheets.read_hsheet` (returns `(sheets, front)`),
 `huginn_xlsx.read` (returns `(sheets, dropped)`), `huginn_sheet_engine.Book` (`.sheets`, `.raw`, `.value`) with

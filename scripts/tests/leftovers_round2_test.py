@@ -78,7 +78,8 @@ check("…the picture itself is unchanged", 0x8825 in Image.open(pic).getexif())
 plain = Path(home) / "Pictures" / "plain.png"
 Image.new("RGB", (8, 8)).save(plain)
 check("…and one with no location goes as it is", happ.without_place(str(plain)) == str(plain))
-check("Photos watches its folders (P-6)", "self._watch.directoryChanged.connect" in src_app and "def _rescan" in src_app)
+src_photos = (KIT / "apps/huginn_app_photos.py").read_text()
+check("Photos watches its folders (P-6)", "self._watch.directoryChanged.connect" in src_photos and "def _rescan" in src_photos)
 src_thumbs = (KIT / "apps/huginn_app_thumbs.py").read_text()
 check("thumbnails are private and go after 30 days unused (P-7, F-07)", "os.chmod(kept, 0o600)" in src_thumbs and "30 * 86400" in src_thumbs)
 
