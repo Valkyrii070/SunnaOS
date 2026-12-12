@@ -66,6 +66,8 @@ daily_driver_test
 desk_test
 devices_test
 disks_background_test
+easel_background_save_test
+easel_background_save_ui
 easel_layers_menu_test
 easel_round11_test
 easel_round13_test
