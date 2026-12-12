@@ -48,6 +48,11 @@ with TemporaryDirectory() as tmp:
         assert config.stat().st_mode & 0o777 == 0o640
         assert games.compat_tools(root)["42"] == "proton_new"
         assert config.with_name("config.vdf.before-huginn").read_bytes() == old_config
+        current = config.read_bytes()
+        games.set_compat_tools(root, {"42": "", "0": ""})
+        removed = b'"42" { "name" "proton_new" "config" "extra" "future" "unchanged" }'
+        assert config.read_bytes() == current.replace(removed, b"")
+        config.write_bytes(current)
 
         local = root / "userdata/1/config/localconfig.vdf"
         local.parent.mkdir(parents=True)
@@ -55,8 +60,23 @@ with TemporaryDirectory() as tmp:
                          '"42" { "LaunchOptions" "A=1 %command% --kept" "future" "a" "future" "b" }\n'
                          '} } } } }\n', encoding="utf-8")
         old_local = local.read_bytes()
+        damaged = root / "userdata/0/config/localconfig.vdf"
+        damaged.parent.mkdir(parents=True)
+        bad = b'"UserLocalConfigStore" { "dangling"'
+        damaged.write_bytes(bad)
         assert games.hook_games(root, ["42"], "/test/huginn-game") == 1
         assert local.read_bytes() == old_local.replace(b"%command%", b"/test/huginn-game %command%")
+        assert damaged.read_bytes() == bad
+        good = local.read_bytes()
+        local.write_bytes(b"")
+        try:
+            games.hook_games(root, ["42"], "/test/huginn-game")
+        except ValueError as err:
+            assert "any account" in str(err)
+        else:
+            raise AssertionError("All accounts were unreadable")
+        assert damaged.read_bytes() == bad and local.read_bytes() == b""
+        local.write_bytes(good)
 
         accounts = root / "config/loginusers.vdf"
         accounts.write_text('"users" { "1" { "AccountName" "one" "MostRecent" "1" } '
@@ -72,7 +92,7 @@ with TemporaryDirectory() as tmp:
 
     app = games.Games(demo=True)
     app._demo, app._roots = False, [root]
-    app._steam = [{"appid": "42"}]
+    app._steam = [{"appid": "42", "id": "steam:42", "kind": "steam"}]
     app._profiles = {"42": {"proton": "proton_pending"}}
     app._file = root / "games.json"
     app._compat = {"42": "proton_new"}
@@ -83,15 +103,43 @@ with TemporaryDirectory() as tmp:
     app._apply_steam()
     app._apply_steam()
     assert len(jobs) == 1
-    work, done = jobs[0]
-    with patch.object(games, "steam_running", return_value=True):
-        try:
-            work()
-        except games.SteamOpen as err:
-            done(err)
-        else:
-            raise AssertionError("The background job ran with Steam open")
-    assert not app._busy and store.read_json(app._file)["steam"]["42"]["proton"] == "proton_pending"
-    assert any("Close Steam and Set Up" in text and not bad for text, bad in messages)
-    assert config.read_bytes() == old_config.replace(b'"proton_old"', b'"proton_new"')
+    def run_job(steam_open=False):
+        work, done = jobs.pop(0)
+        with patch.object(games, "steam_running", return_value=steam_open):
+            try:
+                result = work()
+            except games.SteamOpen as err:
+                result = err
+        done(result)
+
+    with patch.object(app, "_get_steamTools", return_value=[{"id": name} for name in ("first", "second", "third")]):
+        app.setOption("steam:42", "proton", "first")
+        app.setOption("steam:42", "proton", "second")
+        app.setDll("steam:42", "dinput8", "native")
+        assert len(jobs) == 1
+        run_job()
+        assert app._compat["42"] == "proton_pending"
+        assert app._pending()[1] == {"42": "second"}
+        assert len(jobs) == 1
+        run_job()
+        assert not jobs and games.compat_tools(root)["42"] == "second"
+        saved = store.read_json(app._file)["steam"]["42"]
+        assert saved["proton"] == "second" and saved["dlls"] == {"dinput8": "native"}
+        assert "dinput8=n" in (games.steam_side(False) / "42.sh").read_text()
+
+        app.setOption("steam:42", "proton", "first")
+        app.setOption("steam:42", "proton", "third")
+        run_job(steam_open=True)
+        assert not jobs
+        app.setOption("steam:42", "proton", "first")
+        run_job(steam_open=True)
+        assert not jobs
+        assert sum("Close Steam and Set Up" in text and not bad for text, bad in messages) == 1
+        assert store.read_json(app._file)["steam"]["42"]["proton"] == "first"
+        assert games.compat_tools(root)["42"] == "second"
+        app.setOption("steam:42", "proton", "third")
+        app.setOption("steam:42", "proton", "first")
+        _, failed = jobs.pop(0)
+        failed(OSError("injected disk error"))
+        assert not jobs and any("injected disk error" in text and bad for text, bad in messages)
     print("Games checks Steam again before saving, serializes changes, and preserves unrelated settings")

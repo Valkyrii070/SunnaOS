@@ -332,16 +332,23 @@ def _steam_settings_lock(root: Path):
     return huginn_store.locked(root.resolve() / "config/.huginn-settings", wait=0)
 
 
+class UnreadableSteamSettings(ValueError):
+    """Steam's existing settings could not be read or safely edited."""
+
+
 def _change_steam_vdf(path: Path, change, *, limit=40_000_000, keep_backup=True):
     import huginn_store
 
     _require_steam_closed()
-    path = path.resolve()
-    with path.open("rb") as source:
-        original = source.read(limit + 1)
-    if not original or len(original) > limit:
-        raise ValueError(f"Games couldn't safely read Steam's {path.name}.")
-    new, result = _edit_vdf(original.decode("utf-8", "surrogateescape"), change)
+    try:
+        path = path.resolve()
+        with path.open("rb") as source:
+            original = source.read(limit + 1)
+        if not original.strip() or len(original) > limit:
+            raise ValueError("The file is empty or too large.")
+        new, result = _edit_vdf(original.decode("utf-8", "surrogateescape"), change)
+    except (OSError, ValueError) as err:
+        raise UnreadableSteamSettings(f"Games couldn't safely read or edit Steam's {path.name}. {err}") from err
     data = new.encode("utf-8", "surrogateescape")
     if data == original:
         return result
@@ -767,6 +774,8 @@ def hook_games(root: Path, appids: list, wrapper: str) -> int:
     """Put Huginn's wrapper into these games' Launch Options, for every account. Steam must be closed. Returns how
     many settings files changed; each is kept as it was first, beside it (.before-huginn)."""
     def update(data):
+        if not isinstance(vget(data, "UserLocalConfigStore"), dict):
+            raise ValueError("Steam's account settings are missing.")
         apps = _block(data, "UserLocalConfigStore", "Software", "Valve", "Steam", "apps")
         dirty = False
         for appid in appids:
@@ -781,10 +790,16 @@ def hook_games(root: Path, appids: list, wrapper: str) -> int:
     if not appids:
         return 0
     with _steam_settings_lock(root):
-        paths = local_configs(root)
-        if not paths:
-            raise ValueError("Steam hasn't saved launch settings for an account here. Sign in to Steam and try again.")
-        return sum(_change_steam_vdf(path, update) for path in paths)
+        changed, usable = 0, False
+        for path in local_configs(root):
+            try:
+                changed += _change_steam_vdf(path, update)
+            except UnreadableSteamSettings:
+                continue
+            usable = True
+        if not usable:
+            raise ValueError("Games couldn't read Steam's launch settings for any account. Sign in to Steam and try again.")
+        return changed
 
 
 def steam_tool_name(folder: Path) -> str:
@@ -822,16 +837,16 @@ def set_compat_tools(root: Path, wants: dict) -> bool:
         mapping = _block(data, "InstallConfigStore", "Software", "Valve", "Steam", "CompatToolMapping")
         for appid, name in wants.items():
             appid = str(appid)
+            if appid == "0":
+                continue
             record = mapping.get(appid)
-            if name and record is None:
+            if not name:
+                mapping.pop(appid, None)
+            elif record is None:
                 mapping[appid] = {"name": name, "config": "", "priority": "250"}
-            elif name and isinstance(record, dict):
+            elif isinstance(record, dict):
                 _vset(record, "name", name)
-            elif not name and isinstance(record, dict):
-                for key in tuple(record):
-                    if key.lower() == "name":
-                        del record[key]
-            elif record is not None:
+            else:
                 raise ValueError(f"Steam's compatibility settings for {appid} can't be edited safely.")
         return True
 
@@ -985,6 +1000,8 @@ class Games(QObject):
         self._roots, self._have, self._picked, self._filter, self._query, self._busy = [], {}, "", "all", "", ""
         self._running, self._listing, self._folder = {}, [], str(Path.home())
         self._opts, self._compat = {}, {}                    # Steam's: each game's Launch Options, and its Proton
+        self._steam_apply_requested = False
+        self._steam_wait_announced = False
         if demo:
             self._demo_fill()
             return
@@ -1198,7 +1215,19 @@ class Games(QObject):
         script = steam_game_script(self._profile(g), self._have, flat, self._screen())
         return write_steam_side(steam_side(flat), g["appid"], script)
 
-    def _apply_steam(self, quiet: bool = False) -> None:
+    def _finish_steam_change(self, after=None) -> None:
+        requested = self._steam_apply_requested
+        self._steam_apply_requested = False
+        hooks, protons = self._pending()
+        if not hooks and not protons:
+            self._steam_wait_announced = False
+        elif requested:
+            self._apply_steam(quiet=True, after=after)
+            return
+        if after:
+            after(True)
+
+    def _apply_steam(self, quiet: bool = False, after=None) -> None:
         """What's waiting for Steam to be closed: Huginn's line in Launch Options, and Protons. Asks only if Steam
         is open (it would put its own copy back when it closes)."""
         if self._demo or not self._roots or self._busy:
@@ -1219,16 +1248,22 @@ class Games(QObject):
         def done(result):
             self._busy = ""
             if isinstance(result, Exception):
+                self._steam_apply_requested = False
                 if isinstance(result, SteamOpen):
-                    self.said.emit("Your changes are saved in Games. Use Close Steam and Set Up to apply them.", False)
+                    if not self._steam_wait_announced:
+                        self._steam_wait_announced = True
+                        self.said.emit("Your changes are saved in Games. Use Close Steam and Set Up to apply them.", False)
                 else:
                     self.said.emit(f"Couldn't set this up in Steam. {result}", True)
                 self.changed.emit()
+                if after:
+                    after(False)
                 return
             self._opts, self._compat = result
             if not quiet:
                 self.said.emit("Set up in Steam. These settings apply each time it starts.", False)
             self.changed.emit()
+            self._finish_steam_change(after)
         self.bg(work, done)
 
     @Slot()
@@ -1240,12 +1275,16 @@ class Games(QObject):
         hooks, protons = self._pending()
         if not cmd or (not hooks and not protons):
             return
+        root, wrapper = self._roots[0], str(steam_side(self._steam_flatpak()) / "huginn-game")
+        try:
+            for game in self._steam:
+                if game["appid"] in hooks:
+                    self._write_side(game)
+        except OSError as err:
+            self.said.emit(f"Couldn't save the game's settings for Steam. {err}", True)
+            return
         self._busy = "steam-setup"
         self.changed.emit()
-        root, flat = self._roots[0], self._steam_flatpak()
-        wrapper, screen = str(steam_side(flat) / "huginn-game"), self._screen()
-        games = [g for g in self._steam if g["appid"] in hooks]
-        profiles = {g["appid"]: self._profile(g) for g in games}
 
         def work():
             was = steam_running(strict=True)
@@ -1258,8 +1297,6 @@ class Games(QObject):
                 else:
                     raise RuntimeError("Steam didn't close. Close it yourself and try again.")
                 time.sleep(1)                                        # (it writes its files on the way out)
-            for g in games:
-                write_steam_side(steam_side(flat), g["appid"], steam_game_script(profiles[g["appid"]], self._have, flat, screen))
             hook_games(root, hooks, wrapper)
             if protons:
                 set_compat_tools(root, protons)
@@ -1268,14 +1305,20 @@ class Games(QObject):
         def done(result):
             self._busy = ""
             if isinstance(result, Exception):
+                self._steam_apply_requested = False
                 self.said.emit(str(result) if isinstance(result, RuntimeError) else f"Couldn't set this up in Steam: {result}", True)
                 self.changed.emit()
                 return
             was, self._opts, self._compat = result
-            if was:
-                self._steam_do("-silent")
-            self.said.emit("Set up in Steam. " + ("It's starting again. " if was else "") + "These settings apply each time the game starts.", False)
             self.changed.emit()
+
+            def finish(applied):
+                if was:
+                    self._steam_do("-silent")
+                if applied:
+                    self.said.emit("Set up in Steam. " + ("It's starting again. " if was else "") + "These settings apply each time the game starts.", False)
+
+            self._finish_steam_change(finish)
         self.bg(work, done)
 
     def _steam_flatpak(self) -> bool:
@@ -1522,10 +1565,6 @@ class Games(QObject):
         g = self._find(ident)
         if not g or key not in DEFAULTS or key == "dlls" or g.get("kind") in SHOPS:
             return
-        if g.get("kind") == "steam" and self._busy:
-            self.said.emit("Wait for the current Steam change to finish, then try again.", True)
-            self.changed.emit()
-            return
         if key == "proton" and g.get("kind") != "steam":
             return
         if isinstance(DEFAULTS[key], bool):
@@ -1557,7 +1596,10 @@ class Games(QObject):
         except OSError as err:
             self.said.emit(f"Couldn't save the game's settings for Steam: {err.strerror or err}", True)
             return
-        self._apply_steam()
+        if self._busy:
+            self._steam_apply_requested = True
+        else:
+            self._apply_steam()
 
     def _get_steamTools(self) -> list:
         """The Protons a Steam game can be set to: Steam's own choice, then each one on this computer."""
@@ -1588,10 +1630,6 @@ class Games(QObject):
         if not g or not DLL_NAME.match(name):
             if g:
                 self.said.emit("A DLL's name is letters, digits, dots and dashes, like dinput8.", True)
-            return
-        if g.get("kind") == "steam" and self._busy:
-            self.said.emit("Wait for the current Steam change to finish, then try again.", True)
-            self.changed.emit()
             return
         store = self._store(g)
         before = dict(store)
@@ -1803,12 +1841,16 @@ class Games(QObject):
         def done(result):
             self._busy = ""
             if isinstance(result, Exception):
+                self._steam_apply_requested = False
                 self.said.emit(str(result) if isinstance(result, (ValueError, RuntimeError)) else f"Couldn't switch: {result}", True)
                 self.changed.emit()
                 return
-            self._steam_do()
-            self.said.emit(f"Steam is starting as {account['name']}." + ("" if account["remembered"] else " It may ask for the password."), False)
-            self.refresh()
+            def finish(_applied):
+                self._steam_do()
+                self.said.emit(f"Steam is starting as {account['name']}." + ("" if account["remembered"] else " It may ask for the password."), False)
+                self.refresh()
+
+            self._finish_steam_change(finish)
         self.bg(work, done)
 
 
