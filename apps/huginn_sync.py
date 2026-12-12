@@ -404,7 +404,7 @@ class KeyKeeper:
         if answer == "locked":
             self._tool("lookup", *self.ATTRS, wait=self.PERSON)
         elif answer in ("shut", "empty"):                         # (nothing of ours to open: an entry with no secret in it)
-            self._tool("store", "--label", "Sunna OS", *self.TRY, secret="sunna", wait=self.PERSON)
+            self._tool("store", "--label", "Sunna OS", *self.TRY, secret=self.TRY[-1], wait=self.PERSON)
             self._tool("clear", *self.TRY)
 
     @staticmethod
