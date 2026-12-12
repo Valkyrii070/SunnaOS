@@ -39,6 +39,7 @@ clips_saveframe_stress_test
 clips_text_style_test
 code_ai_review_test
 code_debug_test
+code_extension_recovery_test
 code_fallback_save_test
 code_grammars_test
 code_helper_download_test
@@ -80,9 +81,11 @@ easel_round8_test
 easel_round9_test
 easel_subject_test
 everyday_round1_test
+files_settings_test
 files_unlock_background_test
 fuzz_round3_test
 gamemode_app_test
+games_steam_settings_test
 godot_manager_test
 greeter_test
 iamf_test

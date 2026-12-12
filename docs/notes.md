@@ -6306,3 +6306,24 @@ Checked here (Ubuntu 24.04 in WSL, offscreen), with stand-ins for keyrings, AI s
 throwaway files: each area's suites and the smoke test of every app. Not checked: a real keyring, its window or signing in
 by itself; a real power cut; a real network share; a real cloud AI service; running the language helpers; visible windows;
 real hardware.
+
+## Queue 7, first part: changes that stay when two programs save at once (2026-12-12)
+
+- **Settings, Calendar, Contacts and sync** (backlog 70, 69): `huginn_store` gained `locked` (one change to a file at a
+  time, across programs), `update_json` (read, change and write under that lock) and `Later` (the same on a thread of its
+  own, so a window never waits). Each program changes only what it means to. When one event or person was changed on two
+  computers, both versions are kept. Sync no longer takes a lost or damaged file for everything in it being deleted.
+- **Easel** (76): saves, and the recovery copy every 90 seconds, are packed and written on threads of their own, from
+  `Document.still()`. Saves never overlap, changes made meanwhile stay unsaved, and closing waits or asks. Exporting
+  still happens on the window's thread (item 94). Don't promote `828d8f2` alone: it undid the Forge fix `412c5f5` by
+  mistake, and `26118af` put it back.
+- **Forge** (79-81): a save straight over a file (its folder takes no new ones) makes a full copy first, puts the original
+  back if the write fails, and removes the copy after a good save. AI Apply never replaces a file that appeared since the
+  suggestion. A failed or cut-off extension update puts the working version back.
+- **Files and Drives** (71) share `files.json` under one lock. A drive still ejects when its setting can't be saved.
+- **Games** (82) checks that Steam is closed right before each write to Steam's files, and edits its own entries in place,
+  leaving the rest of the text as it was. A change made while Steam is open waits in Games.
+
+Checked here (Ubuntu 24.04 in WSL, offscreen), with throwaway files, made-up Steam folders, drives and extensions, and
+several real processes saving at once: each area's suites and the smoke test of every app. Not checked: real online
+accounts, two real computers syncing, real Steam, a real drive, a full disk, visible windows, real hardware.
