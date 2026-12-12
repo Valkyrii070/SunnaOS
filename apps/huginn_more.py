@@ -2729,7 +2729,7 @@ class Shelf(QObject):
             there = Path(path).resolve()
             if not there.is_file() or not any(there.is_relative_to(f.resolve()) for f in self._folders):
                 return
-            from huginn_app import move_to_trash
+            from huginn_app_core import move_to_trash
             move_to_trash(str(there))
         except (OSError, ImportError) as err:
             self.failed.emit(f"Couldn't move it to the Trash: {getattr(err, 'strerror', None) or err}")

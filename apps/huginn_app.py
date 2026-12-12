@@ -23,7 +23,6 @@ import threading
 import time
 import re
 import secrets
-import tempfile
 import uuid
 from pathlib import Path
 from urllib.parse import quote, unquote
@@ -41,229 +40,16 @@ from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
 from PySide6.QtQuick import QQuickImageProvider, QQuickWindow  # noqa: E402,F401
 
 from huginn_shell import make_theme  # noqa: E402
-
-DATA_HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn"
-AUDIO = {".mp3", ".flac", ".ogg", ".opus", ".m4a", ".wav", ".aac", ".iamf"}   # (.iamf: Eclipsa Audio's bare stream)
-VIDEO = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v"}
-IMAGES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp"}
-DOCS = {".pdf", ".txt", ".md", ".odt", ".docx", ".ods", ".xlsx", ".odp", ".pptx", ".csv"}
-
-
-def human_size(n: float) -> str:
-    for unit in ("B", "KB", "MB", "GB", "TB"):
-        if n < 1024 or unit == "TB":
-            return f"{n:.0f} {unit}" if unit in ("B", "KB") else f"{n:.1f} {unit}"
-        n /= 1024
-    return ""
-
-
-def said_place(path) -> str:
-    """A folder as people say it: "your Pictures folder", "Pictures › Screenshots", not /home/name/Pictures/Screenshots."""
-    path, home = Path(path), Path.home()
-    try:
-        rel = path.relative_to(home)
-    except ValueError:
-        return " › ".join(path.parts[1:]) or "/"
-    if not rel.parts:
-        return "your Home folder"
-    if len(rel.parts) == 1:
-        return f"your {rel.parts[0]} folder"
-    return " › ".join(rel.parts)
-
-
-def file_kind(path: Path) -> str:
-    if path.is_dir():
-        return "folder"
-    ext = path.suffix.lower()
-    return ("image" if ext in IMAGES else "music" if ext in AUDIO else "video" if ext in VIDEO
-            else "doc" if ext in DOCS else "file")
-
-
-# ------------------------------------------------------------------------------------------------ Trash
-# The freedesktop.org Trash layout, so Files' Trash view, Restore and any other file manager all agree.
-def trash_home() -> Path:
-    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "Trash"
-
-
-def mount_of(path: Path) -> Path:
-    """The top folder of the drive this path is on."""
-    path = Path(os.path.abspath(path))
-    while path.parent != path and not os.path.ismount(path):
-        path = path.parent
-    return path
-
-
-def _uid() -> int:
-    return os.getuid() if hasattr(os, "getuid") else 0
-
-
-def move_to_trash(path: str) -> None:
-    """Move a file or folder to the trash (never deletes outright). Raises OSError."""
-    src = Path(os.path.abspath(path))
-    if not os.path.lexists(src):
-        raise FileNotFoundError(2, "It is no longer there", str(src))
-    home = trash_home()
-    (home / "files").mkdir(parents=True, exist_ok=True)
-    (home / "info").mkdir(parents=True, exist_ok=True)
-    bin_dir, top = home, None
-    if os.lstat(src).st_dev != os.stat(home).st_dev:       # on another drive: use that drive's own trash, so nothing is copied
-        try:
-            top = mount_of(src.parent)
-            bin_dir = top / f".Trash-{_uid()}"
-            (bin_dir / "files").mkdir(parents=True, exist_ok=True, mode=0o700)
-            (bin_dir / "info").mkdir(parents=True, exist_ok=True, mode=0o700)
-        except OSError:
-            bin_dir, top = home, None
-    n = 1
-    while True:
-        stem, suffix = split_name(src.name)
-        name = src.name if n == 1 else f"{stem} {n}{suffix}"
-        note = bin_dir / "info" / f"{name}.trashinfo"
-        if not os.path.lexists(bin_dir / "files" / name):
-            try:
-                fd = os.open(note, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-                break
-            except FileExistsError:
-                pass
-        n += 1
-    where = str(src) if top is None else os.path.relpath(src, top)
-    with os.fdopen(fd, "w", encoding="utf-8") as out:
-        out.write(f"[Trash Info]\nPath={quote(where)}\nDeletionDate={dt.datetime.now().strftime('%Y-%m-%dT%H:%M:%S')}\n")
-    try:
-        try:
-            os.rename(src, bin_dir / "files" / name)
-        except OSError:
-            shutil.move(str(src), str(bin_dir / "files" / name))
-    except Exception:
-        note.unlink(missing_ok=True)
-        raise
-
+# (moved to a file of its own; every name is still huginn_app.X too, for the tests and whoever asks here)
+from huginn_app_core import (AUDIO, DATA_HOME, DOCS, DOUBLE_ENDINGS, IMAGES, VIDEO, _rm, _uid, file_kind,  # noqa: E402,F401 — some only pass through
+                             free_name, human_size, mount_of, move_to_trash, natural, said_place, send_by_mail,
+                             split_name, trash_bins, trash_home, trash_items, without_place)
 
 UNPACK_MOST_FILES = 200_000           # files Archives unpacks from one archive
-
-
-def trash_bins() -> list:
-    """Every trash this user has: [(folder, top of its drive or None for the home one)]."""
-    bins, seen = [(trash_home(), None)], set()
-    try:
-        with open("/proc/self/mounts", encoding="utf-8", errors="replace") as mounts:
-            tops = [line.split()[1].replace("\\040", " ") for line in mounts if len(line.split()) > 1]
-    except OSError:
-        tops = []
-    for top in tops:
-        # every drive move_to_trash can put a trash on (a second disk at /data, a separate /home, /tmp…): the trash
-        # listed only /media, /run/media and /mnt, so things trashed elsewhere were gone from view, for good
-        if top not in seen and not top.startswith(("/proc", "/sys", "/dev", "/run/user/")):
-            seen.add(top)
-            spot = Path(top) / f".Trash-{_uid()}"
-            try:
-                if spot.is_dir() and spot != trash_home():
-                    bins.append((spot, Path(top)))
-            except OSError:
-                continue
-    return bins
-
-
-def trash_items() -> list:
-    """What is in the trash: [{item, note, name, origin, when}], newest first."""
-    rows = []
-    for bin_dir, top in trash_bins():
-        try:
-            names = os.listdir(bin_dir / "files")
-        except OSError:
-            continue
-        for name in names:
-            item, note = bin_dir / "files" / name, bin_dir / "info" / f"{name}.trashinfo"
-            origin, when = "", 0.0
-            try:
-                for line in note.read_text(encoding="utf-8", errors="replace").splitlines():
-                    if line.startswith("Path="):
-                        origin = unquote(line[5:].strip())
-                        if origin and not os.path.isabs(origin):
-                            origin = str((top or Path.home()) / origin)
-                    elif line.startswith("DeletionDate="):
-                        try:
-                            when = dt.datetime.strptime(line[13:].strip()[:19], "%Y-%m-%dT%H:%M:%S").timestamp()
-                        except ValueError:
-                            pass
-            except OSError:
-                pass
-            if not when:
-                try:
-                    when = os.lstat(item).st_mtime
-                except OSError:
-                    continue
-            rows.append({"item": item, "note": note, "name": Path(origin).name if origin else name, "origin": origin, "when": when})
-    return sorted(rows, key=lambda r: -r["when"])
-
-
-def _rm(path) -> None:
-    """Delete for good: a file, a link, or a whole folder (links inside are not followed)."""
-    if os.path.isdir(path) and not os.path.islink(path):
-        shutil.rmtree(path)
-    else:
-        os.unlink(path)
-
-
-DOUBLE_ENDINGS = (".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tar.lz", ".tar.lzma")
-
-
-def split_name(name: str) -> tuple:
-    """(stem, ending), with endings like .tar.gz kept whole ("archive.tar.gz" → "archive", ".tar.gz": its second copy
-    is "archive 2.tar.gz", not "archive.tar 2.gz")."""
-    low = name.lower()
-    for end in DOUBLE_ENDINGS:
-        if low.endswith(end) and len(name) > len(end):
-            return name[:-len(end)], name[-len(end):]
-    if name.startswith(".") and name.count(".") == 1:
-        return name, ""
-    return Path(name).stem, Path(name).suffix
-
 
 # Ctrl with punctuation, as terminals send them (Ctrl+A–Z are worked out)
 CTRL_PUNCT = {Qt.Key_BracketRight.value: 0x1D, Qt.Key_Backslash.value: 0x1C, Qt.Key_Underscore.value: 0x1F, Qt.Key_At.value: 0x00,
               Qt.Key_AsciiCircum.value: 0x1E, Qt.Key_BracketLeft.value: 0x1B}
-
-
-def without_place(path: str) -> str:
-    """A picture with its location (EXIF GPS) as a copy without it, in a private temporary folder; the picture itself
-    when it has none or can't be read. The original is never changed."""
-    try:
-        from PIL import Image
-        with Image.open(path) as img:
-            exif = img.getexif()
-            if 0x8825 not in exif:
-                return path
-            del exif[0x8825]
-            folder = Path(tempfile.mkdtemp(prefix="huginn-send-"))
-            out = folder / Path(path).name
-            kw = {"exif": exif.tobytes()}
-            if img.format == "JPEG":
-                kw.update(quality=95, subsampling="keep" if img.mode == "RGB" else 0)
-            img.save(out, format=img.format, **kw)
-            return str(out)
-    except Exception:                                     # noqa: BLE001  (sent as it is rather than not at all)
-        return path
-
-
-def free_name(folder: Path, name: str, tag: str = "") -> Path:
-    """A name not taken in `folder`: "a.txt" → "a copy.txt" → "a copy 2.txt" (or "a 2.txt" with no tag). A folder (a real
-    one: not a link to one) has no ending."""
-    here = folder / name
-    stem, suffix = (name, "") if here.is_dir() and not here.is_symlink() else split_name(name)
-    n = 1
-    while True:
-        extra = (tag if n == 1 else f"{tag} {n}") if tag else ("" if n == 1 else f" {n}")
-        target = folder / f"{stem}{extra}{suffix}"
-        if not os.path.lexists(target):
-            return target
-        n += 1
-
-
-def natural(text: str) -> list:
-    """Sort key that puts "File 2" before "File 10"."""
-    return [(0, int(part), "") if part.isdigit() else (1, 0, part) for part in re.split(r"(\d+)", text.lower()) if part]
-
 
 KIND_NAMES = {"folder": "Folder", "image": "Picture", "music": "Audio", "video": "Video", "doc": "Document", "file": "File"}
 TRASH = "trash:"
@@ -2620,20 +2406,6 @@ class Files(QObject):
 
 
 # -------------------------------------------------------------------------------------------- Calendar
-def send_by_mail(paths=(), subject: str = "", body: str = "", event: dict = None) -> None:
-    """Start a message in Mail (or hand it to the Mail that's open) with these files attached. Nothing is sent from here."""
-    from urllib.parse import quote
-    parts = ["attach=" + quote(str(p), safe="") for p in paths if os.path.isfile(str(p))]
-    if subject:
-        parts.append("subject=" + quote(subject[:200], safe=""))
-    if body:
-        parts.append("body=" + quote(body[:60_000], safe=""))
-    if event:
-        parts.append("x-huginn-event=" + quote(json.dumps(event), safe=""))
-    subprocess.Popen([sys.executable, str(HERE / "huginn_app.py"), "mail", "mailto:?" + "&".join(parts)], start_new_session=True,
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-
 class Calendar(QObject):
     changed = Signal()
     problem = Property(str, lambda self: getattr(self, "_problem", ""), notify=changed)   # a save that failed, a file kept aside

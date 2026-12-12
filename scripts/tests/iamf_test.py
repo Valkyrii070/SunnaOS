@@ -122,8 +122,8 @@ eng = (KIT / "apps/qml/Engine.qml").read_text()
 check("the engine: its own sound off while Eclipsa plays, opened with each new file, kept in step five times a second",
       "audioOutput: eng.eclipsa ? null : out" in eng and "Eclipsa.open(source.toString())" in eng and "interval: 200" in eng
       and "Eclipsa.sync(mp.playbackState === MediaPlayer.PlayingState, mp.position, mp.playbackRate, out.volume, out.muted)" in eng)
-app = (KIT / "apps/huginn_app.py").read_text()
-check("Music and Video have it; Music lists bare .iamf streams", 'ctx.setContextProperty("Eclipsa", eclipsa)' in app and '".iamf"' in app.split("AUDIO = ", 1)[1].split("\n")[0])
+app, core = (KIT / "apps/huginn_app.py").read_text(), (KIT / "apps/huginn_app_core.py").read_text()
+check("Music and Video have it; Music lists bare .iamf streams", 'ctx.setContextProperty("Eclipsa", eclipsa)' in app and '".iamf"' in core.split("AUDIO = ", 1)[1].split("\n")[0])
 check("Music shows its status, Video flashes it", "eclipsaStatus" in (KIT / "apps/qml/Music.qml").read_text() and "onEclipsaStatusChanged" in (KIT / "apps/qml/Video.qml").read_text())
 check("Tempo exports it (.m4a)", '["iamf", "Eclipsa Audio (IAMF)"]' in (KIT / "apps/qml/Tempo.qml").read_text() and 'huginn_iamf.make(str(wav), str(target), title=name)' in (KIT / "apps/huginn_tempo.py").read_text())
 import huginn_clips
