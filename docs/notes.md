@@ -6263,3 +6263,24 @@ daily_driver, everyday_round1, gamemode_app, included, installer_dock, installer
 and a11y give the same results as the untouched tree (all pass); icon_coverage fails its GTK check on both (no GTK here).
 Welcome and About were looked at in light and dark, the installer at 1280 × 800, the boot screen as its pictures laid
 together, not on a real boot. Not on real hardware.
+
+## huginn_app.py: one file per app (2026-12-12)
+
+`huginn_app.py`, the program that starts every app, had grown to 7,237 lines with the workings of 13 apps in it. It is now
+526: the list of apps, `main()`, and the facts Settings › About shows. Nothing on screen was meant to change (backlog item 55).
+- **Where things are:** each app's workings are in `huginn_app_<name>.py` beside it: calendar, files, documents (PDF
+  Reader), notes, photos, terminal, screenshot, archives, media (Music and Media Player), calculator, clock and store.
+  `huginn_app_thumbs.py` has the small pictures Files and Photos draw, and `huginn_app_core.py` the file and Trash
+  helpers, with no Qt. The files sit beside `huginn_app.py`, not in a folder, so the build and Software Update carry them
+  as they are.
+- **Loading:** an app loads only its own workings. `huginn_app.X` still works for every old name. The split files never
+  import `huginn_app`; `app_split_test.py` checks that, and that none takes its own path for `huginn_app.py`'s.
+- **Background programs** (accounts, the session service, the sign-in widgets, the shell) load Calendar alone, where they
+  loaded every app: 8 to 27 MB less in each, measured in test processes.
+- **Starting an app:** Fonts, Calculator and Files start about 80 to 105 ms sooner and peak 21 to 23 MB lower.
+
+Checked here (Ubuntu 24.04 in WSL, offscreen): smoke 59 of 59; 74 suites one at a time, none failing that didn't before
+the split (9 fail on both); 600 random commands in each of 13 apps (`apps_fuzz.py`, walled off from real files and the
+network) with the same results as before; an update and Go Back in a throwaway folder, every file put back exactly.
+Not checked: a real or VM update and Go Back; visible windows; a real screen capture (Screenshot, Authenticator's scan);
+Terminal with a real shell (`pyte` isn't installed there); real hardware.
