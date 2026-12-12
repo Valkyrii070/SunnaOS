@@ -719,7 +719,7 @@ class CalendarAlerts:
             return []
 
     def _due(self, now):
-        from huginn_app import Calendar
+        from huginn_app_calendar import Calendar
 
         rows = self._read()
         if not rows:

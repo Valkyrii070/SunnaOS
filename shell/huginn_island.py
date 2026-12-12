@@ -589,7 +589,7 @@ class Live(QObject):
                 for d in apps:
                     if (d / "huginn_app.py").exists() and str(d) not in sys.path:
                         sys.path.append(str(d))
-                from huginn_app import Calendar
+                from huginn_app_calendar import Calendar
                 self._calendar = Calendar(False)
             rows = self._calendar.upcoming
         except Exception:                                   # noqa: BLE001 - no Calendar, or its file unreadable

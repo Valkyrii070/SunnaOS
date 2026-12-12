@@ -189,7 +189,7 @@ class Today(QObject):
     def _cal(self):
         if self._calendar is None:
             try:
-                from huginn_app import Calendar
+                from huginn_app_calendar import Calendar
                 self._calendar = Calendar(self._demo)
             except Exception:  # noqa: BLE001 — Calendar isn't installed
                 self._calendar = False

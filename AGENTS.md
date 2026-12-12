@@ -32,7 +32,9 @@ The working branch is **`dev`** (to be the GitHub default). `stable` is what ins
 | `third_party/smithay/` | Vendored Smithay (pinned commit, patched for tearing page flips) | ARCHITECT |
 | `third_party/{lhdc,libiamf,xdg-desktop-portal-wlr}/` | Outside code built into the image | ARCHITECT |
 | `shell/` | Shell: `huginn_shell.py`, `huginn_system.py`, `huginn_compositor.py`, greeter, locker, `qml/` (TopBar, Dock, Launcher, ControlCentre, Shell.qml…) | ARCHITECT |
-| `apps/huginn_app.py` | The one program that launches every app (`APPS` registry, backend dispatch, QML context) | ARCHITECT |
+| `apps/huginn_app.py` | The one program that launches every app (`APPS` registry, `main()`: backend dispatch and QML context), and the backends not split out yet (backlog item 55) | ARCHITECT |
+| `apps/huginn_app_core.py` | The file and Trash helpers those backends share; standard library only, no Qt (also imported by `huginn_more`) | ARCHITECT |
+| `apps/huginn_app_*.py` | Backends split out of `huginn_app.py`, one file per app, each still reachable as `huginn_app.X`. They must never import `huginn_app` (`scripts/tests/app_split_test.py`). `huginn_app_calendar` (QtCore only) is also imported by `huginn_accounts`, `huginn_sessiond`, `huginn_signin_widgets` and the shell | ARCHITECT |
 | `apps/qml/` (shared components) | Every QML file in `apps/qml/` that is **not** an app page named in `APPS`: Btn, Card, Field, Glyph, GlassWindow, Island*, Label, Pressable, Rail, Ring, Seg, Toggle, ToolBtn, TextBox, Toast, FileChooser, Portal*, Session*, Set* (Settings pages), … | ARCHITECT |
 | `apps/` (shared modules) | Modules imported from more than one app or from shell/system, e.g. `huginn_more`, `huginn_extra`, `huginn_vault`, `huginn_live`, `huginn_menu`, `huginn_look`, `huginn_store`, `huginn_recent`, `huginn_ai`, `huginn_capture`, `huginn_clipboard`, `huginn_colour`, `huginn_iamf`, `huginn_lazy`, `huginn_picker`, `huginn_helpers`, `huginn_packages`, `huginn_build`, `huginn_godot`, `huginn_games` | ARCHITECT |
 | `apps/` (system / security) | `huginn_sessiond`, `huginn_osupdate`, `huginn_release`, `huginn_snapshots`, `huginn_install_engine`, `huginn_installer`, `huginn_first_start`, `huginn_signind`, `huginn_signin_widgets`, `huginn_pam`, `huginn_polkit`, `huginn_pk`, `huginn_auth`, `huginn_accounts`, `huginn_portal*`, `huginn_sync`, `huginn_settings`, `huginn_phoned`, `huginn_sharing`, `huginn_devices`, `huginn_razer`, `huginn_corsair` | ARCHITECT |
@@ -171,7 +173,7 @@ thumbnails weren't checked beyond that.
 imports it (`huginn_gametesting`: `project_for_report`). `huginn_build` is imported only by Forge's files today
 (`huginn_code`, `huginn_code_game`, `huginn_code_studio`, `huginn_budgets`, `huginn_debug`) but stays ARCHITECT as listed.
 
-**QML-only work** on apps whose backend lives inside `apps/huginn_app.py` (files, calendar, store, music, video, notes,
+**QML-only work** on apps whose backend lives inside `apps/huginn_app.py` or a file split from it, `apps/huginn_app_*.py` (files, calendar, store, music, video, notes,
 photos, documents, calculator, clock, terminal, screenshot, archives): a worker may edit only that app's page
 (`apps/qml/<Page>.qml`). Backend changes go to the ARCHITECT.
 
@@ -184,7 +186,7 @@ security-sensitive.
 
 1. **How apps register.** An app is a key in `APPS = {key: (title, "Page.qml")}` plus a branch in `main()`
    that builds its `backend`. Adding, renaming or removing an app is an ARCHITECT change.
-   *apps/huginn_app.py:6320-6333, 6694-6932*
+   *apps/huginn_app.py (`APPS`, `main()`)*
 2. **What the QML context provides.** Every app page can use the context properties `Backend`, `Theme`, `Settings`,
    `Picker`, `LiveIsland`, `Mpris`, `demo`, `startPage`, `startHidden`, `osLogo`. Pages must not assume anything
    else. Do not rename these. *apps/huginn_app.py:6934-6960*
@@ -194,7 +196,7 @@ security-sensitive.
    fails on any line matching `.qml:<n>`, `Traceback`, `ReferenceError`, `TypeError`, `is not a type`,
    `Cannot assign`, `No module`, and needs a picture larger than 2,000 bytes. *scripts/ci-smoke.py (`PROBLEM`, `run`)*
 5. **Apps and QML are installed flat.** build.sh copies `apps/*.py`, `apps/qml/*.qml` and `apps/qml/*.png`, with no
-   subfolders. New code in a subfolder will not ship. QML file names must be unique within `apps/qml/`.
+   subfolders. New code in a subfolder will not ship, so what is split out of `huginn_app.py` goes in `huginn_app_<name>.py` beside it. QML file names must be unique within `apps/qml/`.
    *scripts/build.sh:519-521 (same for shell at 513-515)*
 6. **Each app's identity is `huginn-<key>` everywhere**: process name, `setDesktopFileName`, the `.desktop` file
    `config/overlay/usr/share/applications/huginn-<key>.desktop` with

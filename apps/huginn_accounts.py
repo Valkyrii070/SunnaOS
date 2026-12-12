@@ -358,8 +358,8 @@ def event_hash(e: dict) -> str:
 def read_ics(text: str) -> list:
     """Calendar's own reader, so events look exactly as they would if the file had been opened in Calendar."""
     sys.path.insert(0, str(HERE))
-    import huginn_app
-    return [e for e in huginn_app.Calendar.read_ics(text) if "id" in e]
+    from huginn_app_calendar import Calendar
+    return [e for e in Calendar.read_ics(text) if "id" in e]
 
 
 # ------------------------------------------------------------------------------------------- Microsoft Graph

@@ -280,7 +280,7 @@ def read_today(calendar=None) -> dict:
     """The next events in Calendar and Reminders: {events: [{title, date, time, reminder}]}."""
     try:
         if calendar is None:
-            from huginn_app import Calendar
+            from huginn_app_calendar import Calendar
             calendar = Calendar(False)
         rows = list(calendar.upcoming)[:6]
     except Exception:                                       # noqa: BLE001  (Calendar not installed, or its file unreadable)

@@ -1652,7 +1652,7 @@ class Glance(QObject):
         import datetime as dt
         try:
             if self._calendar is None:
-                from huginn_app import Calendar
+                from huginn_app_calendar import Calendar
                 self._calendar = Calendar(False)
             rows = self._calendar.upcoming[:2]
         except Exception:                                   # noqa: BLE001 - Calendar not installed or its file unreadable
