@@ -256,6 +256,7 @@ def states():
             ("synced before, no answer", Computer(A, mode="silent", synced=mine), "unreachable"),
             ("synced before, the key gone", Computer(synced=mine), "missing"),
             ("the browser synced before, the key gone", Computer(synced=[(A, "browser")]), "missing"),
+            ("two keys", Computer(B, file=A), "two"),
             ("a file that isn't a key", Computer(file="zzzz", synced=mine), "damaged"),
             ("an empty file", Computer(file="", synced=mine), "damaged"),
             ("never set up", Computer(), "off"),
@@ -284,6 +285,7 @@ def no_new_key():
             ("a file that isn't a key", Computer(file="zzzz")),
             ("already syncing, from the keyring", Computer(A, synced=mine)),
             ("already syncing, from the file", Computer(file=A, mode="silent", synced=mine)),
+            ("two keys", Computer(B, file=A)),
             ("the key behind a lock, opened when asked", Computer(A, mode="locked", opens=True, synced=mine))):
         pc.use()
         before, key = pc.everything(), pc.kept()
@@ -353,6 +355,182 @@ def joining_again():
     ok("  and says what went wrong without a traceback", Computer(mode="silent") and hs.main(["setup", str(pc.meet)]) == 1)
 
 
+def start_up(name):
+    """The computer starts again."""
+    hs.boot_id = lambda: name
+
+
+def moving():
+    mine = [(A, "own"), (A, "browser")]
+    # an ordinary move
+    start_up("one")
+    pc = Computer(file=A, synced=mine)
+    hs.Sync().move_key()
+    s = hs.Sync()
+    ok("the old file's key is saved in the keyring, and the file stays", pc.kept() == A and pc.filed() == A and s.key_state == "moving" and s.secret == A)
+    hs.Sync().move_key()
+    ok("  looking again in the same start-up leaves it there", pc.filed() == A)
+    start_up("two")
+    pc.ring(mode="silent")
+    hs.Sync().move_key()
+    ok("  a later start-up where the keyring doesn't answer leaves it there, and syncs from it",
+       pc.filed() == A and hs.Sync().secret == A and not hs.Sync().run()["error"])
+    pc.ring(mode="locked")
+    hs.Sync().move_key()
+    ok("  and so does one where it's locked", pc.filed() == A and hs.Sync().secret == A)
+    pc.ring(mode="open")
+    hs.Sync().move_key()
+    ok("  a later start-up that reads it back: the file goes", pc.kept() == A and not pc.file.exists() and hs.Sync().key_state == "ready")
+    ok("  and no key is in the note of the move", A.hex() not in (pc.own / "key-move.json").read_text())
+    pc.ring(mode="silent")
+    ok("  after that, no answer means waiting", hs.Sync().key_state == "unreachable" and refused(lambda: hs.Sync().setup(str(pc.meet))))
+
+    # keyrings that let it down
+    start_up("one")
+    for what, ring in (("no keyring", {"mode": "silent"}), ("a slow one", {"mode": "slow"}), ("a locked one", {"mode": "locked"}),
+                       ("one that isn't made yet", {"mode": "nodefault", "opens": True}), ("one that makes no sense", {"mode": "nonsense"}),
+                       ("one that refuses", {"refuses": True}), ("one that says it saved, and didn't", {"lies": True})):
+        pc = Computer(file=A, synced=mine, **ring)
+        before = pc.everything()
+        for boot in ("one", "two", "three"):
+            start_up(boot)
+            hs.Sync().move_key()
+        s = hs.Sync()
+        ok(f"three start-ups with {what}: nothing is deleted or changed", pc.everything() == before and pc.kept() is None)
+        ok("  it still syncs, from the file", s.key_state == "file" and s.secret == A and not s.run()["error"])
+        ok("  and nobody was asked for a password in the background", ring.get("mode") not in ("locked", "nodefault") or not pc.asked("store") + pc.asked("lookup"))
+    start_up("one")
+    pc = Computer(file=A, synced=mine)
+    hs.Sync().move_key()
+    pc.ring(items={})                                             # (it was never written to the disk)
+    start_up("two")
+    hs.Sync().move_key()
+    ok("a keyring that lost it over a restart: the file stays, and it's saved again", pc.filed() == A and pc.kept() == A)
+    pc.ring(items={})
+    start_up("three")
+    hs.Sync().move_key()
+    ok("  however many times", pc.filed() == A)
+    start_up("four")
+    hs.Sync().move_key()
+    ok("  until one start-up reads what an earlier one saved", not pc.file.exists() and pc.kept() == A)
+    for left in range(1, 9):                                      # it works at first, then stops answering, after each question
+        start_up("one")
+        pc = Computer(file=A, synced=mine, stops=left)
+        hs.Sync().move_key()
+        start_up("two")
+        hs.Sync().move_key()
+        ok(f"a keyring that stops after {left} answers: the file stays and is used", pc.filed() == A and hs.Sync().secret == A)
+    start_up("")
+    pc = Computer(file=A, synced=mine)
+    hs.Sync().move_key()
+    hs.Sync().move_key()
+    ok("when start-ups can't be told apart, the file stays", pc.filed() == A)
+
+    # in the background
+    start_up("one")
+    pc = Computer(file=A, synced=mine)
+    ok("the background moves it", background(pc, lambda: (pc.own / "key-move.json").exists()) and pc.kept() == A and pc.filed() == A)
+    start_up("two")
+    ok("  and takes the file away after a restart", background(pc, lambda: not pc.file.exists()) and pc.kept() == A)
+
+
+def two_keys():
+    start_up("one")
+    for what, pc, want in (("the file's opens what was synced", Computer(B, file=A, synced=[(A, "own"), (A, "browser")]), A),
+                           ("the keyring's does", Computer(A, file=B, synced=[(A, "own"), (A, "browser")]), A),
+                           ("only the browser has synced", Computer(B, file=A, synced=[(A, "browser")]), A)):
+        pc.use()
+        start_up("one")
+        ok(f"two keys, and {what}: that one is used", hs.Sync().secret == want)
+        hs.Sync().move_key()
+        ok("  it's in the keyring, and the file stays", pc.kept() == want and pc.file.exists())
+        start_up("two")
+        hs.Sync().move_key()
+        ok("  until after a restart", pc.kept() == want and not pc.file.exists() and hs.Sync().secret == want)
+    for what, synced in (("each opens some of it", [(A, "own"), (B, "browser")]), ("neither opens it", [(C, "own")]), ("nothing was synced", [])):
+        pc = Computer(B, file=A, synced=synced)
+        before = pc.everything()
+        for boot in ("one", "two", "three"):
+            start_up(boot)
+            hs.Sync().move_key()
+        ok(f"two keys, and {what}: both are kept, and sync is paused", hs.Sync().key_state == "two" and pc.kept() == B and pc.filed() == A and pc.everything() == before)
+        ok("  and no new key is made", refused(lambda pc=pc: hs.Sync().setup(str(pc.meet))) and pc.kept() == B and pc.filed() == A)
+        hs.Sync().join(hs.bifrost_key_text(C), str(pc.meet))
+        ok("  joining again settles it", hs.Sync().secret == C and pc.filed() == A and not hs.Sync().run()["error"])
+        hs.Sync().move_key()
+        pc.ring(mode="silent")
+        ok("  the file's key isn't used again, even with no answer", hs.Sync().secret is None and hs.Sync().key_state == "unreachable")
+        pc.ring(mode="open")
+        start_up("four")
+        hs.Sync().move_key()
+        ok("  and the file goes after the next restart", not pc.file.exists() and pc.kept() == C)
+    pc = Computer(B, file=A, mode="locked", synced=[(B, "own")])
+    ok("an old file from another group isn't used while the keyring is locked", hs.Sync().key_state == "locked" and hs.Sync().secret is None)
+
+
+def power_cuts():
+    """The computer stops dead before and after every step of the move that touches the disk or the keyring."""
+    import subprocess
+
+    def until_cut(at, work):
+        """Runs `work` in a process of its own that dies at its at-th step. True when it got to the end instead."""
+        pid = os.fork()
+        if pid == 0:
+            left = [at]
+
+            def step():
+                if left[0] == 0:
+                    os._exit(9)
+                left[0] -= 1
+
+            def watched(real):
+                def call(*args, **kw):
+                    step()
+                    out = real(*args, **kw)
+                    step()
+                    return out
+                return call
+            subprocess.run, os.replace, os.unlink = watched(subprocess.run), watched(os.replace), watched(os.unlink)
+            Path.unlink = watched(Path.unlink)
+            try:
+                work()
+            except BaseException:                                 # noqa: BLE001 — told to the parent
+                os._exit(3)
+            os._exit(0)
+        code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+        assert code in (0, 9), code
+        return code == 0
+
+    for what, before, make in (
+            ("saving it again, after the keyring lost it", ("one",), lambda: Computer(file=A, synced=[(A, "own"), (A, "browser")])),
+            ("saving it", (), lambda: Computer(file=A, synced=[(A, "own"), (A, "browser")])),
+            ("taking the file away", ("one",), lambda: Computer(file=A, synced=[(A, "own"), (A, "browser")])),
+            ("putting right an old key in the keyring", (), lambda: Computer(B, file=A, synced=[(A, "own")]))):
+        at, done, fine = 0, False, True
+        while not done:
+            pc = make()
+            for boot in before:
+                start_up(boot)
+                hs.Sync().move_key()
+            if "again" in what:
+                pc.ring(items={})
+            start_up("cut")
+            done = until_cut(at, lambda: hs.Sync().move_key())
+            found = A in (pc.kept(), pc.filed()) and hs.Sync().secret == A
+            if "away" not in what:
+                hs.Sync().move_key()                              # (only the program stopped, not the computer)
+                found = found and pc.file.exists()
+            for boot in ("later", "later still"):
+                start_up(boot)
+                hs.Sync().move_key()
+            found = found and pc.kept() == A and not pc.file.exists() and hs.Sync().secret == A
+            if not found:
+                fine = False
+                print("      lost after step", at)
+            at += 1
+        ok(f"stopped at each of {at - 1} points while {what}: the key is there, and the move finishes later", fine and at > 10)
+
+
 def unlocking():
     pc = Computer(A, mode="locked", opens=True, synced=[(A, "own")])
     s = hs.Sync()
@@ -390,7 +568,7 @@ def in_the_background():
         ok(f"asked again when {state}: {want}", s.look_again() == want)
 
 
-CHECKS = [answers, states, no_new_key, never_a_file, joining_again, unlocking, leaving, in_the_background]
+CHECKS = [answers, states, no_new_key, never_a_file, joining_again, moving, two_keys, power_cuts, unlocking, leaving, in_the_background]
 
 # --------------------------------------------------------------------------------------------------- all of it
 try:

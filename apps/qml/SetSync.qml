@@ -12,7 +12,7 @@ Column {
     readonly property string key: st.key || ""                      // where the sync key is, or why there's none ("" until it's known)
     readonly property bool paused: !!st.keyTitle                    // sync is set up here, or can't be: keyTitle and keyText say why
     readonly property string busy: have ? Sync.busy : ""
-    readonly property bool canJoin: !on && ["off", "missing", "damaged"].indexOf(key) >= 0
+    readonly property bool canJoin: !on && ["off", "missing", "two", "damaged"].indexOf(key) >= 0
     readonly property bool warn: paused || !!st.error
     readonly property var others: (st.devices || []).filter(function (d) { return !d.this })
     property string folder: ""

@@ -314,17 +314,32 @@ KEY_WORDS = {
                   "The keyring isn't answering, so syncing wasn't started and nothing was changed. Restart the computer and try again."),
     "missing": ("This computer's sync key is missing",
                 "Your files here are fine. To sync again, join with the pairing key from another device."),
+    "two": ("This computer has two sync keys",
+            "Sunna OS can't tell which one is right, so it kept both and paused syncing. Join again with the pairing key from another device."),
     "damaged": ("This computer's sync key can't be read",
                 "What was saved was left as it is, and syncing is paused. Join again with the pairing key from another device."),
 }
-KEY_PLACES = {"ready": "in the desktop's keyring", "file": "in a file only your account can read"}
+KEY_PLACES = {"ready": "in the desktop's keyring", "moving": "in the desktop's keyring", "file": "in a file only your account can read"}
 STILL_LOCKED = "The keyring is still locked, so nothing was changed."
+
+
+def boot_id() -> str:
+    """This start-up's own number ("" when it can't be told)."""
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except OSError:
+        return ""
+
+
+def group_of(secret: bytes) -> str:
+    """A key's group: its public name (the folder's, bifrost-<group>), which doesn't give the key away."""
+    return bifrost_keys(secret)["group"] if secret else ""
 
 
 class KeyKeeper:
     """Where the group key lives: the browser's place for it, so both find the same key. The desktop's keyring,
     or nowhere: it's never written to an ordinary file, which anyone with a copy of the home folder could read. (An older
-    version did that when the keyring didn't answer. Such a file is still read.)
+    version did that when the keyring didn't answer. Such a file is still read, until Sync.move_key has it in the keyring.)
 
     ask() tells the keyring's answers apart, which secret-tool alone can't (it fails the same way for all of them):
         key      here it is
@@ -741,24 +756,103 @@ class Sync:
 
     # the group key
     def _look(self) -> None:
-        """Asks for the key, and works out where that leaves sync: `key_state` is "ready" (in the keyring), "file" (in use,
-        but in an ordinary file), "off" (never set up here), or one of KEY_WORDS (paused, and why)."""
+        """Asks for the key, and works out where that leaves sync: `key_state` is "ready" (in the keyring), "moving" (there,
+        and still in an older version's file too), "file" (in use from that file), "off" (never set up here), or one of
+        KEY_WORDS (paused, and why)."""
         self.ring, key = self.keeper.ask()
         filed, unreadable = self.keeper.read_file()
-        self.secret = key or filed
-        had = unreadable or any((folder / "state.sealed").exists() for folder in (self.own, self.browser))
-        if key:
-            self.key_state = "ready"
-        elif filed:
-            self.key_state = "file"
-        elif self.ring == "locked" or (self.ring == "shut" and had):
+        mark = self._key_mark()
+        left = bool(filed) and mark.get("old") == group_of(filed)  # (the file's key isn't the one in use any more)
+        had = unreadable or left or any((folder / "state.sealed").exists() for folder in (self.own, self.browser))
+        self.secret = None
+        if key and filed and key != filed and not (left and mark.get("group") == group_of(key)):
+            self.secret = self._which(key, filed)
+            self.key_state = "two" if self.secret is None else "moving" if self.secret == key else "file"
+        elif key:
+            self.secret, self.key_state = key, "moving" if filed else "ready"
+        elif filed and not left and (self.ring in ("none", "empty") or self._may_be_ours(filed)):
+            self.secret, self.key_state = filed, "file"
+        elif self.ring == "locked" or (self.ring == "shut" and (had or filed)):
             self.key_state = "locked"
         elif self.ring == "silent":
-            self.key_state = "unreachable" if had else "nokeyring"
+            self.key_state = "unreachable" if had or filed else "nokeyring"
         elif self.ring == "bad" or unreadable:
             self.key_state = "damaged"
         else:
             self.key_state = "missing" if had else "off"
+
+    def _records(self) -> list:
+        """What was last synced here, sealed with the key it was synced with: this system's, and the browser's."""
+        out = []
+        for folder in (self.own, self.browser):
+            with contextlib.suppress(OSError):
+                out.append((folder / "state.sealed").read_bytes())
+        return out
+
+    def _which(self, key: bytes, filed: bytes):
+        """Two different keys here: the one that opens everything that was synced here, or None when neither does."""
+        records = self._records()
+        for one in (key, filed):
+            if records and all(bifrost_open(one, blob) is not None for blob in records):
+                return one
+        return None
+
+    def _may_be_ours(self, filed: bytes) -> bool:
+        """While the keyring can't say: False when everything synced here names another group, so the key in use is the
+        one in the keyring and this file is from before it."""
+        groups = set()
+        for blob in self._records():
+            with contextlib.suppress(ValueError, AttributeError):
+                groups.add(json.loads(blob.decode("utf-8")).get("group"))
+        return not groups or group_of(filed) in groups
+
+    # moving an older version's file into the keyring
+    def _key_mark(self) -> dict:
+        """What's known of the move: the group of the key that was saved and the start-up it was saved in ("boot"), and
+        the group of the file's key if that's a different one ("old"); or that it's done ("moved"). Never a key."""
+        try:
+            mark = json.loads((self.own / "key-move.json").read_text())
+        except (OSError, ValueError):
+            return {}
+        return mark if isinstance(mark, dict) else {}
+
+    def _set_key_mark(self, **mark) -> None:
+        path = self.own / "key-move.json"
+        if mark:
+            import huginn_store
+            huginn_store.write_json(path, mark, mode=0o600)
+        else:
+            path.unlink(missing_ok=True)
+
+    def move_key(self) -> None:
+        """One step towards having the key in the keyring only; the background and Settings take it each time they look.
+        First it's saved there, and read back. Only in a later start-up, when it has been read back again (so it
+        reached the disk, and a password opens it), does the file go. Until then the file is there to fall back on,
+        wherever this stops."""
+        if self.key_state not in ("file", "moving"):
+            return
+        with self._key_lock():
+            self._look()
+            filed = self.keeper.read_file()[0]
+            if not filed:
+                return
+            if self.key_state == "file" and self.ring in ("none", "key"):     # (open: nobody is asked for anything)
+                self._set_key_mark()                              # (a save from an earlier start-up didn't last: it no longer counts)
+                try:
+                    self.keeper.save(self.secret, KeyKeeper.SLOW)
+                except KeyTrouble:
+                    return                                        # (the file is still there: tried again later)
+                self._look()
+            if self.key_state != "moving":
+                return
+            here = {"group": group_of(self.secret), "old": "" if filed == self.secret else group_of(filed)}
+            mark, boot = self._key_mark(), boot_id()
+            if {k: mark.get(k) for k in here} != here or not mark.get("boot"):
+                self._set_key_mark(**here, boot=boot)
+            elif boot and mark["boot"] != boot:                   # (_look has just read it from the keyring)
+                self.keeper.delete_file()
+                self._set_key_mark(group=here["group"], moved=True)
+                self._look()
 
     def look_again(self) -> float:
         """How long until the background should ask for the key again. Never, when it's certain that sync is off."""
@@ -882,7 +976,11 @@ class Sync:
             self._ready_to_save()
             if self.secret and self.secret != secret:
                 raise KeyTrouble("This computer already syncs with another group. To join this one, choose Stop Syncing first.")
+            filed = self.keeper.read_file()[0]
             self._become(secret, folder or self.folder())
+            if filed:                                             # (it goes after the next start-up, as in move_key)
+                self._set_key_mark(group=group_of(secret), old="" if filed == secret else group_of(filed), boot=boot_id())
+                self._look()
             self.state["fresh"] = True
             self._save_state()
         if password_key:
@@ -982,12 +1080,13 @@ class Sync:
         self._look()
         if self.ring in ("locked", "shut"):
             raise KeyTrouble("Unlock your keyring first, so the sync key can be removed.")
-        if self.ring == "silent" and self.key_state != "file":
+        if self.ring == "silent" and (self.key_state != "file" or self._key_mark()):   # (it's in the keyring too)
             raise KeyTrouble("The keyring isn't answering, so the sync key can't be removed. Restart the computer and try again.")
         own = self._own_file()
         if self.ring in ("key", "bad"):
             self.keeper.forget()                                  # (first: if it can't be removed, nothing has changed)
         self.keeper.delete_file()
+        self._set_key_mark()
         if own:
             try:
                 own.unlink()
@@ -1143,7 +1242,12 @@ def watch(every: float = 300, look: float = 20, first_wait: float = 60) -> None:
             return None
     while True:
         if s is None or conf_now() != conf or time.monotonic() >= again:
-            s, conf = Sync(), conf_now()                        # (set up, joined or left in Settings since)
+            s = Sync()                                          # (set up, joined or left in Settings since)
+            try:
+                s.move_key()
+            except OSError as err:                              # (a full disk: the file is still there)
+                print("huginn-sync:", err, file=sys.stderr)
+            conf = conf_now()
             again = time.monotonic() + s.look_again()
         if s.secret:
             sig = signature(s)
@@ -1220,13 +1324,13 @@ if QObject is not object:
         @Slot()
         def refresh(self) -> None:
             if not self._demo:
-                self._work("looking", lambda: None)
+                self._work("looking", lambda: Sync().move_key())
 
         @Slot()
         def unlock(self) -> None:
             """The keyring asks for its password; background sync carries on by itself within a minute."""
             if not self._demo:
-                self._work("unlocking", lambda: (lambda s: (s.unlock(), s.run() if s.secret else None))(Sync()))
+                self._work("unlocking", lambda: (lambda s: (s.unlock(), s.move_key(), s.run() if s.secret else None))(Sync()))
 
         @Slot(str)
         def setUp(self, folder: str) -> None:
