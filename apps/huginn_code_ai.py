@@ -9,6 +9,7 @@ stays). It never sees what looks like a secret (.env files, keys), nor anything 
 change anything outside it either. What was sent, and where, is said under each answer."""
 import difflib
 import re
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -691,8 +692,14 @@ class ProjectAI(QObject):
             if why:
                 return why
             try:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(body, encoding="utf-8")
+                import huginn_store
+
+                with tempfile.TemporaryDirectory(prefix="forge-ai-") as scratch:
+                    source = Path(scratch) / "new"
+                    huginn_store.write_text(source, body)
+                    huginn_store.copy_file(source, target, overwrite=False, verify=False)
+            except FileExistsError:
+                return f"{p['rel']} is there now: look at it before making it again."
             except OSError as err:
                 return f"Couldn't make {p['rel']} ({err.strerror or err})."
             self.host.openFile(str(target), False)

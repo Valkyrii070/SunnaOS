@@ -32,6 +32,7 @@ slow frames, with their file and line.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -52,6 +53,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import huginn_godot_link as gl  # noqa: E402
+import huginn_store  # noqa: E402
 
 FILE = "budgets.toml"
 DECK_SIZE = "1280x800"
@@ -125,16 +127,35 @@ def read(root: Path) -> list:
 
 def add(root: Path, scene: str, fps: float = 60) -> int:
     """A budget for this scene at the end of budgets.toml (made when there's none): the line it starts on."""
-    path = Path(root) / FILE
+    path = (Path(root) / FILE).resolve()
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    lock = cache / "huginn" / "budget-locks" / hashlib.sha256(os.fsencode(path)).hexdigest()
+    with huginn_store.locked(lock, wait=0):
+        return _append_budget(path, scene, fps)
+
+
+def _append_budget(path: Path, scene: str, fps: float) -> int:
     try:
-        text = path.read_text(encoding="utf-8")
-    except OSError:
-        text = TEMPLATE
-    if text and not text.endswith("\n"):
-        text += "\n"
-    start = text.count("\n") + 1
-    text += f'\n[[budget]]\nscene = "{scene}"\nfps = {fps:g}\nseconds = 10\n'
-    path.write_text(text, encoding="utf-8")
+        original = path.read_bytes()
+    except FileNotFoundError:
+        original = None
+    data = TEMPLATE.encode("utf-8") if original is None else original
+    newline = b"\r\n" if b"\r\n" in data else b"\n"
+    if data and not data.endswith(b"\n"):
+        data += newline
+    start = data.count(b"\n") + 1
+    addition = f'\n[[budget]]\nscene = {json.dumps(scene, ensure_ascii=False)}\nfps = {fps:g}\nseconds = 10\n'
+    data += addition.encode("utf-8").replace(b"\n", newline)
+    if original is None:
+        with tempfile.TemporaryDirectory(prefix="forge-budget-") as scratch:
+            source = Path(scratch) / FILE
+            huginn_store.write_bytes(source, data)
+            huginn_store.copy_file(source, path, overwrite=False, verify=False)
+    else:
+        with huginn_store.staged_write(path, mode=None, preserve_mode=True) as staged:
+            staged.write_bytes(data)
+            if path.read_bytes() != original:
+                raise OSError(f"{FILE} changed on disk. Try adding the budget again.")
     return start
 
 
