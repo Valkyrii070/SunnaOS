@@ -5575,6 +5575,7 @@ def advice(sky: Sky) -> str:
         if self._cmd_key(command, root) in self._state.get("allowed", []):
             return True
         if self._lsp_trust_wait or getattr(self, "_trust_wait", None):
+            self.said.emit("Answer or dismiss the open trust question, then try the command again.", True)
             return False
         self._trust_wait = (self._cmd_key(command, root), retry, root)
         self.askTrust.emit({"what": what, "command": command.strip(), "folder": str(root or "")})
@@ -5588,6 +5589,24 @@ def advice(sky: Sky) -> str:
         self._state["allowed"] = got[-1000:]
         self._keep()
 
+    @Slot()
+    def dismissTrust(self) -> None:
+        if self._lsp_trust_wait:
+            self._lsp_deferred = getattr(self, "_lsp_deferred", set()) | {self._lsp_trust_wait}
+            self._lsp_trust_wait = None
+        self._trust_wait = None
+
+    @Slot()
+    def changeLanguageTrust(self) -> None:
+        if not self._root:
+            self.said.emit("Open a folder first.", True)
+            return
+        if self._lsp_trust_wait or getattr(self, "_trust_wait", None):
+            self.said.emit("Dismiss the open trust question first.", True)
+            return
+        self._lsp_trust_wait = self._root.resolve()
+        self.askTrust.emit({"folder": str(self._lsp_trust_wait), "languageServers": True})
+
     @Slot(bool)
     def trustAnswer(self, yes: bool) -> None:
         """The window's answer to askTrust: Run It (allowed from now on, as long as it reads the same) or Cancel."""
@@ -5598,6 +5617,12 @@ def advice(sky: Sky) -> str:
                 decisions = self._state["lsp_trust"] = {}
             decisions[str(root)] = yes
             self._keep()
+            if not yes:
+                for key in list(self._servers):
+                    if key[0] == root:
+                        client = self._servers.pop(key)
+                        if client:
+                            client.stop()
             existing = set(self._servers)
             for d in list(self._docs):
                 if (self._lsp_root(d), d.lang) not in existing:
@@ -5688,9 +5713,12 @@ def advice(sky: Sky) -> str:
         decisions = self._state.get("lsp_trust")
         if isinstance(decisions, dict) and str(root) in decisions:
             return decisions[str(root)] is True
+        if root in getattr(self, "_lsp_deferred", set()):
+            return False
         if not self._lsp_trust_wait and not getattr(self, "_trust_wait", None):
             self._lsp_trust_wait = root
-            QTimer.singleShot(0, lambda: self.askTrust.emit({"folder": str(root), "languageServers": True}))
+            QTimer.singleShot(0, lambda: self.askTrust.emit({"folder": str(root), "languageServers": True})
+                              if self._lsp_trust_wait == root else None)
         return False
 
     def _client_for(self, d: Doc, start: bool = True):

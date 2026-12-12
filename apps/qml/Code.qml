@@ -42,6 +42,14 @@ GlassWindow {
         function resume() {} function pause() {} function stepOver() {} function stepIn() {} function stepOut() {} function restart() {} function stop() {}
         function selectFrame(f) {} function expand(r) {} function evaluate(x) {} function clearConsole() {} }
     property var sheet: null
+    property var trustSheet: null
+    Connections { target: win
+        function onSheetChanged() {
+            var old = win.trustSheet
+            win.trustSheet = win.sheet && win.sheet.trust ? win.sheet : null
+            if (old && old !== win.sheet) Backend.dismissTrust()
+        }
+    }
     property var bug: null                                 // the bug report open beside the code (Backend.bugs.read)
     property bool studioOpen: false                        // the studio setup asked for (Ctrl+Shift+P, Build), over open files
     property string studioTab: "clone"
@@ -116,10 +124,11 @@ GlassWindow {
     // "Are you sure?" before something that can't be taken back: { title, text, button, danger, act } (act returns
     // why it didn't work, or ""). Asked from another sheet, that sheet comes back afterwards.
     function sure(o) { o.back = win.sheet && win.sheet.kind !== "sure" ? win.sheet : null; ask("sure", o) }
-    function unsure(accepted) {
+    function unsure(accepted, keepEditing) {
         var s = win.sheet
+        if (accepted || keepEditing) win.trustSheet = null
         win.sheet = s && s.back ? s.back : null
-        if (!accepted && s && s.trust) Backend.trustAnswer(false)
+        if (keepEditing) Backend.trustAnswer(false)
     }
     // Huginn AI (Settings › AI): explain, fix, change or write code, on what's selected or else the whole file
     readonly property bool aiOn: aiPanel.on("code")
@@ -346,6 +355,7 @@ GlassWindow {
             toast.say(on ? "Sunna AI suggests code when you pause, in grey: Tab takes it, Escape drops it." + (AI.state.provider === "local" ? "" : " Each pause is a request to " + (AI.state.label || "your service") + ".")
                          : "Sunna AI no longer suggests as you type.", false) } },
         { name: "Languages: Add Support…", key: "", run: function () { win.ask("langs", { mode: "manage" }) } },
+        { name: "Languages: Change Folder Trust…", key: "", run: function () { Backend.changeLanguageTrust() } },
         { name: "New Folder", key: "", run: function () { win.ask("new", { folder: Backend.root, dir: true }) } },
         { name: "Open Folder…", key: "Ctrl+O", run: function () { win.browseAt = Backend.root || Backend.home; win.ask("open") } },
         { name: "Close Folder", key: "", run: function () { Backend.closeFolder() } },
@@ -369,7 +379,7 @@ GlassWindow {
     Connections { target: Backend
         function onAskTrust(info) {
             if (info.languageServers) {
-                win.sure({ title: "Trust this folder for language tools?", trust: true, button: "Trust Folder", cancel: "Keep Editing",
+                win.sure({ title: "Trust this folder for language tools?", trust: true, languageTrust: true, button: "Trust Folder", cancel: "Keep Editing",
                            text: info.folder + "\n\nLanguage tools can run code from this folder to offer suggestions and check your work. You can keep opening and editing files without them.",
                            act: function () { Backend.trustAnswer(true); return "" } })
                 return
@@ -1244,7 +1254,7 @@ GlassWindow {
                     Btn { visible: card.kind === "new" && !(win.sheet && win.sheet.dir); text: "In a Language…"; onClicked: win.ask("langs", { mode: "new" }) }
                     Btn { objectName: "settleBtn"; visible: card.kind === "settle" && !win.sheet.why; primary: true; text: "Write the Merged Scene"
                         onClicked: { var s = win.sheet; win.sheet = null; var said = Backend.scenes.settle(s.rel, s.picks || {}); toast.say(said, !/^Settled/.test(said)) } }
-                    Btn { text: card.kind === "sure" && win.sheet.cancel ? win.sheet.cancel : card.kind === "deck" || card.kind === "locks" || card.kind === "diff" || card.kind === "branches" || card.kind === "settings" || card.kind === "keys" || card.kind === "history" || card.kind === "extensions" || card.kind === "langs" && win.sheet.mode !== "new" ? "Done" : "Cancel"; onClicked: { if (card.kind === "sure") win.unsure(); else win.sheet = null } }
+                    Btn { text: card.kind === "sure" && win.sheet.cancel ? win.sheet.cancel : card.kind === "deck" || card.kind === "locks" || card.kind === "diff" || card.kind === "branches" || card.kind === "settings" || card.kind === "keys" || card.kind === "history" || card.kind === "extensions" || card.kind === "langs" && win.sheet.mode !== "new" ? "Done" : "Cancel"; onClicked: { if (card.kind === "sure") win.unsure(false, !!win.sheet.languageTrust); else win.sheet = null } }
                     Btn { objectName: "leaveItBtn"; visible: card.kind === "diff" && win.sheet.proposal !== undefined && (Backend.project.proposals[win.sheet.proposal] || {}).state === "waiting"
                         text: "Leave It"; onClicked: { var k = win.sheet.proposal; win.sheet = null; Backend.project.discard(k) } }
                     Btn { objectName: "putInBtn"; visible: card.kind === "diff" && win.sheet.proposal !== undefined && (Backend.project.proposals[win.sheet.proposal] || {}).state === "waiting"; primary: true

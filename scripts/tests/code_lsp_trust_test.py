@@ -13,6 +13,8 @@ with TemporaryDirectory() as tmp:
     os.environ.update(HOME=tmp, XDG_CONFIG_HOME=tmp + "/config", XDG_DATA_HOME=tmp + "/data",
                       XDG_CACHE_HOME=tmp + "/cache", QT_QPA_PLATFORM="offscreen")
     from PySide6.QtGui import QGuiApplication
+    from PySide6.QtCore import QUrl
+    from PySide6.QtQml import QQmlComponent, QQmlEngine
     import huginn_code as code
 
     app = QGuiApplication([])
@@ -52,9 +54,35 @@ with TemporaryDirectory() as tmp:
         client = backend._client_for(backend._docs[-1], start=False)
         backend._helper_stopped("Python", client)
         assert server.call_count == 3 and len(prompts) == 2
+        running = [c for c in backend._servers.values() if c]
+        backend.changeLanguageTrust()
+        backend.trustAnswer(False)
+        assert all(c.stop.called for c in running) and not backend._servers
+        backend.changeLanguageTrust()
+        backend.trustAnswer(True)
+        assert server.call_count == 5
+        backend.changeLanguageTrust()
+        backend.dismissTrust()
+        assert backend._state["lsp_trust"][str(second)] is True
+        asked = len(prompts)
+        page = (repo / "apps/qml/Code.qml").read_text(encoding="utf-8")
+        handler = page.split("    Connections { target: win\n        function onSheetChanged()", 1)[1].split("\n    }", 1)[0]
+        engine = QQmlEngine()
+        engine.rootContext().setContextProperty("Backend", backend)
+        component = QQmlComponent(engine)
+        component.setData(("import QtQuick\nItem { id: win; property var sheet; property var trustSheet: null\n"
+                           "function replaceSheet() { sheet = ({trust: true}); sheet = ({kind: 'open'}) }\n"
+                           "Connections { target: win\nfunction onSheetChanged()" + handler + "\n}\n}").encode(), QUrl())
+        dialog = component.create()
+        assert dialog is not None, component.errorString()
+        assert not backend._trusted("Test", "test-command", lambda: None)
+        dialog.replaceSheet()
+        assert not backend._trusted("Test", "test-command", lambda: None)
+        assert len(prompts) == asked + 2
+        backend.dismissTrust()
         backend.closeFolder()
         reopened = code.Code(target=str(link))
         reopened.openFile(str(first / "main.py"))
-        assert server.call_count == 3
+        assert server.call_count == 5
         reopened.closeFolder()
 print("Forge language server trust passes.")
