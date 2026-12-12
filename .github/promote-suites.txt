@@ -10,10 +10,13 @@ osupdate_testswitch_test always
 osupdate_origin_test always
 ubuntu_move_test always
 a11y_test
+accounts_redirect_test
+ai_address_test
 animate_lipsync_test
 animate_pro_test
 animate_round2_test
 animate_test
+app_split_test
 archives_background_test
 backup_background_test
 backup_inside_test
