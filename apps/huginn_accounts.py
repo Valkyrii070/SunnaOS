@@ -98,7 +98,7 @@ def write_status(status: dict) -> None:
 
 # ------------------------------------------------------------------------------------------- talking HTTP
 class Web:
-    """HTTPS with an account's sign-in attached only on the original host."""
+    """HTTPS with an account's sign-in attached only on the original host and port."""
 
     def __init__(self, auth):
         self.auth = auth                                         # () -> {"Authorization": ...}
@@ -106,11 +106,20 @@ class Web:
     def call(self, method: str, url: str, body: bytes = None, headers: dict = None, depth: str = None, hops: int = 5) -> tuple:
         return self._call(method, url, body, headers, depth, hops, signed=True)
 
+    @staticmethod
+    def _port(address):
+        try:
+            port = address.port
+        except ValueError:
+            raise AccountError("The account address has an invalid port.") from None
+        return port if port is not None else (443 if address.scheme == "https" else 80)
+
     def _call(self, method, url, body, headers, depth, hops, *, signed):
         source = urllib.parse.urlsplit(url)
         if (not source.hostname or source.username is not None
                 or not (source.scheme == "https" or (source.scheme == "http" and source.hostname in ("localhost", "127.0.0.1", "::1")))):
             raise AccountError("Sunna only talks to accounts over HTTPS.")
+        source_server = source.hostname, self._port(source)
         h = {"User-Agent": "Huginn-OS-Online-Accounts", **(headers or {}), **(self.auth() if signed else {})}
         if depth is not None:
             h["Depth"] = depth
@@ -131,12 +140,12 @@ class Web:
                 dest = urllib.parse.urlsplit(target)
                 if source.scheme == "https" and dest.scheme != "https":
                     raise AccountError("The account redirected away from HTTPS. Sunna stopped to protect your sign-in.") from None
-                if err.code == 303:
-                    method, body = "GET", None
-                if dest.hostname != source.hostname:
+                if (dest.hostname, self._port(dest)) != source_server:
                     if method not in ("GET", "HEAD", "PROPFIND"):
                         raise AccountError("The account redirected the request to another server. Sunna stopped to protect your data.") from None
                     signed, body, headers = False, None, None
+                if err.code == 303:
+                    method, body = "GET", None
                 return self._call(method, target, body, headers, depth, hops - 1, signed=signed)
             if err.code in (401, 403):
                 if not signed:
