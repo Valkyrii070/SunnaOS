@@ -230,8 +230,17 @@ class FileList(QObject):
         if safety.is_file():
             self._office_safety_done = True
             return
+        import huginn_store
         try:
-            shutil.copyfile(target, safety)
+            huginn_store.copy_file(
+                target, safety, mode=None, preserve_mode=True, preserve_times=True, verify=True, overwrite=False,
+            )
+        except FileExistsError as err:
+            if safety.is_file():
+                self._office_safety_done = True
+                return
+            raise OSError(f"a safety copy of the original couldn't be made ({getattr(err, 'strerror', None) or err}), "
+                          f"so “{target.name}” hasn't been changed") from err
         except OSError as err:
             raise OSError(f"a safety copy of the original couldn't be made ({getattr(err, 'strerror', None) or err}), "
                           f"so “{target.name}” hasn't been changed") from err
