@@ -207,8 +207,8 @@ try:
         # Streaming / external-tool / binary-format / copyfile writers
         ("apps/huginn_animate_export.py", "video"): "ffmpeg video export",
         ("apps/huginn_animate_export.py", "svg"): "frame-by-frame streaming SVG export",
-        ("apps/huginn_app.py", "Files.compress"): "streaming zipfile/tarfile archive creation",
-        ("apps/huginn_app.py", "Files._transfer"): "chunked file copy with progress + file move",
+        ("apps/huginn_app_files.py", "Files.compress"): "streaming zipfile/tarfile archive creation",
+        ("apps/huginn_app_files.py", "Files._transfer"): "chunked file copy with progress + file move",
         ("apps/huginn_bugcapture.py", "zip_folder"): "streaming zipfile creation",
         ("apps/huginn_clips.py", "Clips.makeProxies"): "ffmpeg proxy transcode",
         ("apps/huginn_clips.py", "Clips.stabilise"): "ffmpeg vidstab render",

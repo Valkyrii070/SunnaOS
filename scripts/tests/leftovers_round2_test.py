@@ -37,10 +37,11 @@ check("a second archive.tar.gz is “archive 2.tar.gz”, not “archive.tar 2.g
 os.symlink(d / "real", d / "link.tar.gz")
 check("a link to a folder keeps its ending in a new name (F-8)", happ.free_name(d, "link.tar.gz").name == "link 2.tar.gz")
 src_app = (KIT / "apps/huginn_app.py").read_text()
-check("a Replace that fails part-way puts back what was there (F-2)", "def put_back()" in src_app and "left = put_back()" in src_app and "put_aside(target)" in src_app)
-check("staging names are new each time, so a file of yours can't be the staging file (F-6)", '.{secrets.token_hex(4)}.huginn-part' in src_app and 'open(part, "xb")' in src_app)
-check("Compress keeps links and says what it left out (F-3)", "kept as links" in src_app and "info.external_attr = (0o120777 << 16)" in src_app)
-check("undoing a trash whose name was taken says so (F-5)", "is taken where it came from, so it stays in the Trash" in src_app)
+src_files = (KIT / "apps/huginn_app_files.py").read_text()
+check("a Replace that fails part-way puts back what was there (F-2)", "def put_back()" in src_files and "left = put_back()" in src_files and "put_aside(target)" in src_files)
+check("staging names are new each time, so a file of yours can't be the staging file (F-6)", '.{secrets.token_hex(4)}.huginn-part' in src_files and 'open(part, "xb")' in src_files)
+check("Compress keeps links and says what it left out (F-3)", "kept as links" in src_files and "info.external_attr = (0o120777 << 16)" in src_files)
+check("undoing a trash whose name was taken says so (F-5)", "is taken where it came from, so it stays in the Trash" in src_files)
 import huginn_vcs as vcs
 check("Perforce names: @ # * % written as Perforce reads them (F-4)", vcs.p4_escape("notes@2x#1*%.png") == "notes%402x%231%2A%25.png")
 
