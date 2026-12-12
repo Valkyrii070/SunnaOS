@@ -6284,3 +6284,25 @@ the split (9 fail on both); 600 random commands in each of 13 apps (`apps_fuzz.p
 network) with the same results as before; an update and Go Back in a throwaway folder, every file put back exactly.
 Not checked: a real or VM update and Go Back; visible windows; a real screen capture (Screenshot, Authenticator's scan);
 Terminal with a real shell (`pyte` isn't installed there); real hardware.
+
+## Queue 6: Forge's safety, the sync key, and saves that survive a crash (2026-12-12)
+
+- **Forge** (backlog 64-66): it asks before starting language tools for a folder it hasn't seen. Cloud AI is asked about
+  once per conversation, with what will be sent on show; anything that looks like a secret is hidden, and as-you-type
+  suggestions from a cloud model are off until turned on in the panel. The TypeScript, C# and npm-based helpers are exact
+  versions checked against `apps/data/forge-npm-lock.json` or a fingerprint in the code, with npm's install scripts off.
+- **Sync's key** (67): the group key is kept in the desktop's keyring and is no longer written to a file when the keyring
+  doesn't answer. `KeyKeeper.ask` tells a locked, empty, missing or silent keyring apart with `busctl`, which opens no
+  window and shows no secret. `Sync.move_key` takes an older version's file into the keyring: saved, read back, and the
+  file removed in a later start-up after another read. Two different keys: the one that opens what was last synced here is
+  used; if neither does, sync pauses and both are kept. **Not to be promoted until a real keyring has been checked**
+  (item 88). The browser still has the old fallback.
+- **Photos, Office and Easel** (72-75): `huginn_store` gained `staged_write` (a safe save you can stream into) and
+  `copy_file` (a copy checked against its source, that can refuse to replace a file). photos.json, the kept originals,
+  Office's "(original)" copies, and every Word, Excel, PowerPoint and Easel save use them. A place with no permissions to
+  set, such as a network share, can still be saved to.
+
+Checked here (Ubuntu 24.04 in WSL, offscreen), with stand-ins for keyrings, AI services and package managers, and
+throwaway files: each area's suites and the smoke test of every app. Not checked: a real keyring, its window or signing in
+by itself; a real power cut; a real network share; a real cloud AI service; running the language helpers; visible windows;
+real hardware.
