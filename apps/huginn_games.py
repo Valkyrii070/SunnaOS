@@ -7,6 +7,7 @@ Heroic, the free launcher that signs in to those three shops: its lists are read
 launch arguments, environment, the performance overlay, GameMode, how Wine waits on locks, DLL preferences.
 Linux games run directly."""
 import calendar
+from copy import deepcopy
 import hashlib
 import json
 import os
@@ -42,10 +43,12 @@ DLL_NAME = re.compile(r"^[A-Za-z0-9_.\-]{1,40}$")
 def read_vdf(text: str) -> dict:
     """Valve's text format ("key" "value" pairs and "key" { ... } blocks) as nested dicts. Broken input gives
     whatever was read up to the break, never an error."""
-    tokens = re.findall(r'"((?:[^"\\]|\\.)*)"|([{}])', text)
+    tokens = re.findall(r'(//[^\r\n]*)|"((?:[^"\\]|\\.)*)"|([{}])', text)
     root: dict = {}
     stack, key = [root], None
-    for word, brace in tokens:
+    for comment, word, brace in tokens:
+        if comment:
+            continue
         if brace == "{":
             if key is None:
                 break
@@ -78,6 +81,86 @@ def write_vdf(data: dict, depth: int = 0) -> str:
             text = str(value).replace("\\", "\\\\").replace('"', '\\"')
             out.append(f'{tab}"{name}"\t\t"{text}"\n')
     return "".join(out)
+
+
+_VDF_TOKEN = re.compile(r'(?P<skip>[\s\ufeff]+|//[^\r\n]*)|(?P<word>"(?:[^"\\]|\\.)*")|(?P<brace>[{}])', re.DOTALL)
+
+
+def _vdf_layout(text: str) -> tuple:
+    """Read settings with their source positions, for edits that leave everything else in place."""
+    pos = 0
+
+    def tokens():
+        nonlocal pos
+        while pos < len(text):
+            token = _VDF_TOKEN.match(text, pos)
+            if token is None:
+                raise ValueError("Steam's settings use syntax Games can't safely edit.")
+            pos = token.end()
+            if token.lastgroup != "skip":
+                yield token
+
+    stream = iter(tokens())
+
+    def word(token):
+        return re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t"}.get(m[1], m[1]), token[0][1:-1])
+
+    def block(depth=0):
+        if depth > 64:
+            raise ValueError("Steam's settings are nested too deeply to edit.")
+        data, fields = {}, {}
+        for key in stream:
+            if key[0] == "}" and depth:
+                return data, fields, key.start()
+            value = next(stream, None)
+            if key.lastgroup != "word" or value is None or value[0] == "}":
+                raise ValueError("Steam's settings are incomplete or unreadable.")
+            child = block(depth + 1) if value[0] == "{" else None
+            name = word(key)
+            data[name] = child[0] if child else word(value)
+            fields.setdefault(name, []).append((key.start(), value.start(), pos, child))
+        if depth:
+            raise ValueError("Steam's settings are missing a closing brace.")
+        return data, fields, len(text)
+
+    return block()
+
+
+def _edit_vdf(text: str, change) -> tuple:
+    layout = _vdf_layout(text)
+    desired = deepcopy(layout[0])
+    result = change(desired)
+    edits = []
+
+    def visit(old, new, depth):
+        data, fields, end = old
+        for k, was in data.items():
+            if k in new and was == new[k]:
+                continue
+            if len(fields[k]) != 1:
+                raise ValueError(f"Steam's settings contain several entries named {k}. Games couldn't choose one safely.")
+            start, value, end_value, child = fields[k][0]
+            if k not in new:
+                edits.append((start, end_value, ""))
+            elif child and isinstance(new[k], dict):
+                visit(child, new[k], depth + 1)
+            elif not child and isinstance(new[k], str):
+                quoted = '"' + new[k].replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\t", "\\t") + '"'
+                edits.append((value, end_value, quoted))
+            else:
+                raise ValueError(f"Steam's setting {k} has a format Games can't safely change.")
+        additions = {k: v for k, v in new.items() if k not in data}
+        if additions:
+            indent = "\t" * max(0, depth - 1)
+            edits.append((end, end, "\n" + write_vdf(additions, depth) + indent))
+
+    visit(layout, desired, 0)
+    parts, at = [], 0
+    for start, end, content in sorted(edits):
+        parts.extend((text[at:start], content))
+        at = end
+    parts.append(text[at:])
+    return "".join(parts), result
 
 
 def vget(data, *path):
@@ -201,33 +284,83 @@ def account_playtime(root: Path, steamid: str) -> dict:
 def switch_account(root: Path, steamid: str, home: Path = None) -> str:
     """Make `steamid` the account Steam signs in with next time it starts. Steam must be closed. Returns the
     account's login name. Only Steam's own "who was here last" notes change; passwords are never touched."""
-    path = root / "config/loginusers.vdf"
-    data = read_vdf(_read(path))
-    users = vget(data, "users")
-    if not isinstance(users, dict) or steamid not in users:
-        raise ValueError("Steam doesn't know that account on this computer.")
-    for sid, user in users.items():
-        if isinstance(user, dict):
-            _vset(user, "MostRecent", "1" if sid == steamid else "0")
-            if sid == steamid:
-                _vset(user, "AllowAutoLogin", "1")
-    login = str(vget(users[steamid], "AccountName") or "")
-    if not login:
-        raise ValueError("That account has no login name saved.")
-    backup = path.with_name("loginusers.vdf.before-huginn")
-    if not backup.exists():
-        shutil.copy2(path, backup)
+    def select(data):
+        users = vget(data, "users")
+        if not isinstance(users, dict) or steamid not in users:
+            raise ValueError("Steam doesn't know that account on this computer.")
+        login = str(vget(users[steamid], "AccountName") or "")
+        if not login:
+            raise ValueError("That account has no login name saved.")
+        for sid, user in users.items():
+            if isinstance(user, dict):
+                _vset(user, "MostRecent", "1" if sid == steamid else "0")
+                if sid == steamid:
+                    _vset(user, "AllowAutoLogin", "1")
+        return login
+
+    with _steam_settings_lock(root):
+        login = _change_steam_vdf(root / "config/loginusers.vdf", select)
+        for registry in dict.fromkeys(((home or Path.home()) / ".steam/registry.vdf", root.parent / "registry.vdf")):
+            if not registry.is_file():
+                continue
+
+            def select_registry(data):
+                blocks = [data]
+                while blocks:
+                    block = blocks.pop()
+                    key = next((k for k in block if k.lower() == "autologinuser"), None)
+                    if key is not None:
+                        _vset(block, "AutoLoginUser", login)
+                        return
+                    blocks.extend(value for value in reversed(tuple(block.values())) if isinstance(value, dict))
+
+            _change_steam_vdf(registry, select_registry, limit=5_000_000, keep_backup=False)
+        return login
+
+
+class SteamOpen(RuntimeError):
+    """Steam can still write to the settings files."""
+
+
+def _require_steam_closed() -> None:
+    if steam_running(strict=True):
+        raise SteamOpen("Steam is open. Close it before applying these settings.")
+
+
+def _steam_settings_lock(root: Path):
     import huginn_store
-    huginn_store.write_text(path, write_vdf(data), mode=None)
-    for registry in ((home or Path.home()) / ".steam/registry.vdf", root.parent / "registry.vdf"):
-        text = _read(registry, 5_000_000)
-        if not text:
-            continue
-        safe = login.replace("\\", "\\\\").replace('"', '\\"')
-        new, count = re.subn(r'("AutoLoginUser"\s+)"(?:[^"\\]|\\.)*"', lambda m: f'{m.group(1)}"{safe}"', text, count=1)
-        if count and new != text:
-            huginn_store.write_text(registry, new, mode=None)
-    return login
+    return huginn_store.locked(root.resolve() / "config/.huginn-settings", wait=0)
+
+
+def _change_steam_vdf(path: Path, change, *, limit=40_000_000, keep_backup=True):
+    import huginn_store
+
+    _require_steam_closed()
+    path = path.resolve()
+    with path.open("rb") as source:
+        original = source.read(limit + 1)
+    if not original or len(original) > limit:
+        raise ValueError(f"Games couldn't safely read Steam's {path.name}.")
+    new, result = _edit_vdf(original.decode("utf-8", "surrogateescape"), change)
+    data = new.encode("utf-8", "surrogateescape")
+    if data == original:
+        return result
+    backup = path.with_name(path.name + ".before-huginn")
+    if keep_backup and not backup.exists():
+        try:
+            huginn_store.copy_file(path, backup, preserve_mode=True, preserve_times=True, overwrite=False)
+        except FileExistsError:
+            pass
+    with huginn_store.staged_write(path, mode=None, preserve_mode=True) as staged:
+        with staged.open("wb") as output:
+            output.write(data)
+            output.flush()
+            os.fsync(output.fileno())
+        with path.open("rb") as source:
+            if source.read(limit + 1) != original:
+                raise OSError(f"Steam's {path.name} changed on disk. Try applying the settings again.")
+        _require_steam_closed()
+    return result
 
 
 def _vset(block: dict, key: str, value: str) -> None:
@@ -633,11 +766,7 @@ def launch_options(root: Path) -> dict:
 def hook_games(root: Path, appids: list, wrapper: str) -> int:
     """Put Huginn's wrapper into these games' Launch Options, for every account. Steam must be closed. Returns how
     many settings files changed; each is kept as it was first, beside it (.before-huginn)."""
-    changed = 0
-    for path in local_configs(root):
-        data = read_vdf(_read(path))
-        if not data:
-            continue
+    def update(data):
         apps = _block(data, "UserLocalConfigStore", "Software", "Valve", "Steam", "apps")
         dirty = False
         for appid in appids:
@@ -647,14 +776,15 @@ def hook_games(root: Path, appids: list, wrapper: str) -> int:
             if new != old:
                 _vset(game, "LaunchOptions", new)
                 dirty = True
-        if dirty:
-            backup = path.with_name("localconfig.vdf.before-huginn")
-            if not backup.exists():
-                shutil.copy2(path, backup)
-            import huginn_store
-            huginn_store.write_text(path, write_vdf(data), mode=None)
-            changed += 1
-    return changed
+        return dirty
+
+    if not appids:
+        return 0
+    with _steam_settings_lock(root):
+        paths = local_configs(root)
+        if not paths:
+            raise ValueError("Steam hasn't saved launch settings for an account here. Sign in to Steam and try again.")
+        return sum(_change_steam_vdf(path, update) for path in paths)
 
 
 def steam_tool_name(folder: Path) -> str:
@@ -688,24 +818,25 @@ def compat_tools(root: Path) -> dict:
 
 def set_compat_tools(root: Path, wants: dict) -> bool:
     """Set games' Protons in Steam (appid -> name; "" = Steam's own choice). Steam must be closed."""
-    path = root / "config/config.vdf"
-    data = read_vdf(_read(path, 20_000_000))
-    if not data:
-        return False
-    mapping = _block(data, "InstallConfigStore", "Software", "Valve", "Steam", "CompatToolMapping")
-    for appid, name in wants.items():
-        hit = next((k for k in mapping if k == str(appid)), None)
-        if not name:
-            if hit is not None:
-                del mapping[hit]
-        else:
-            mapping[str(appid)] = {"name": name, "config": "", "priority": "250"}
-    backup = path.with_name("config.vdf.before-huginn")
-    if not backup.exists():
-        shutil.copy2(path, backup)
-    import huginn_store
-    huginn_store.write_text(path, write_vdf(data), mode=None)
-    return True
+    def update(data):
+        mapping = _block(data, "InstallConfigStore", "Software", "Valve", "Steam", "CompatToolMapping")
+        for appid, name in wants.items():
+            appid = str(appid)
+            record = mapping.get(appid)
+            if name and record is None:
+                mapping[appid] = {"name": name, "config": "", "priority": "250"}
+            elif name and isinstance(record, dict):
+                _vset(record, "name", name)
+            elif not name and isinstance(record, dict):
+                for key in tuple(record):
+                    if key.lower() == "name":
+                        del record[key]
+            elif record is not None:
+                raise ValueError(f"Steam's compatibility settings for {appid} can't be edited safely.")
+        return True
+
+    with _steam_settings_lock(root):
+        return _change_steam_vdf(root / "config/config.vdf", update, limit=20_000_000)
 
 
 # ============================================================================================== GE-Proton
@@ -902,14 +1033,16 @@ class Games(QObject):
         self._own = [g for g in data.get("games", []) if isinstance(g, dict) and g.get("id") and g.get("exe")]
         self._profiles = {k: v for k, v in (data.get("steam") or {}).items() if isinstance(v, dict)}
 
-    def _keep(self) -> None:
+    def _keep(self) -> bool:
         if self._demo:
-            return
+            return True
         try:
             import huginn_store
             huginn_store.write_json(self._file, {"games": self._own, "steam": self._profiles}, mode=None, indent=1)
         except OSError as err:
             self.said.emit(f"Couldn't save your games: {err.strerror or err}", True)
+            return False
+        return True
 
     def _demo_fill(self) -> None:
         now = time.time()
@@ -1068,30 +1201,29 @@ class Games(QObject):
     def _apply_steam(self, quiet: bool = False) -> None:
         """What's waiting for Steam to be closed: Huginn's line in Launch Options, and Protons. Asks only if Steam
         is open (it would put its own copy back when it closes)."""
-        if self._demo or not self._roots:
+        if self._demo or not self._roots or self._busy:
             return
         hooks, protons = self._pending()
         if not hooks and not protons:
             return
-        if steam_running():
-            self.changed.emit()                                   # the profile shows "Close Steam to set this up"
-            return
         root, wrapper = self._roots[0], str(steam_side(self._steam_flatpak()) / "huginn-game")
+        self._busy = "steam-apply"
+        self.changed.emit()
 
         def work():
-            for g in self._steam:
-                if g["appid"] in hooks:
-                    write_steam_side(steam_side(self._steam_flatpak()), g["appid"],
-                                     steam_game_script(self._profile(g), self._have, self._steam_flatpak(), screen))
+            _require_steam_closed()
             hook_games(root, hooks, wrapper)
             if protons:
                 set_compat_tools(root, protons)
             return launch_options(root), compat_tools(root)
-        screen = self._screen()
-
         def done(result):
+            self._busy = ""
             if isinstance(result, Exception):
-                self.said.emit(f"Couldn't set this up in Steam: {result}", True)
+                if isinstance(result, SteamOpen):
+                    self.said.emit("Your changes are saved in Games. Use Close Steam and Set Up to apply them.", False)
+                else:
+                    self.said.emit(f"Couldn't set this up in Steam. {result}", True)
+                self.changed.emit()
                 return
             self._opts, self._compat = result
             if not quiet:
@@ -1116,11 +1248,11 @@ class Games(QObject):
         profiles = {g["appid"]: self._profile(g) for g in games}
 
         def work():
-            was = steam_running()
+            was = steam_running(strict=True)
             if was:
                 subprocess.run(cmd + ["-shutdown"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
                 for _ in range(60):
-                    if not steam_running():
+                    if not steam_running(strict=True):
                         break
                     time.sleep(0.5)
                 else:
@@ -1390,6 +1522,10 @@ class Games(QObject):
         g = self._find(ident)
         if not g or key not in DEFAULTS or key == "dlls" or g.get("kind") in SHOPS:
             return
+        if g.get("kind") == "steam" and self._busy:
+            self.said.emit("Wait for the current Steam change to finish, then try again.", True)
+            self.changed.emit()
+            return
         if key == "proton" and g.get("kind") != "steam":
             return
         if isinstance(DEFAULTS[key], bool):
@@ -1402,9 +1538,14 @@ class Games(QObject):
                 return
             if key == "proton" and value not in [t["id"] for t in self._get_steamTools()]:
                 return
-        self._store(g)[key] = value
-        self._keep()
-        self._changed_steam(g)
+        profile = self._store(g)
+        before = dict(profile)
+        profile[key] = value
+        if self._keep():
+            self._changed_steam(g)
+        elif g.get("kind") == "steam":
+            profile.clear()
+            profile.update(before)
         self.changed.emit()
 
     def _changed_steam(self, g: dict) -> None:
@@ -1448,15 +1589,23 @@ class Games(QObject):
             if g:
                 self.said.emit("A DLL's name is letters, digits, dots and dashes, like dinput8.", True)
             return
+        if g.get("kind") == "steam" and self._busy:
+            self.said.emit("Wait for the current Steam change to finish, then try again.", True)
+            self.changed.emit()
+            return
         store = self._store(g)
+        before = dict(store)
         dlls = dict(store.get("dlls") or {})
         if how in ("native", "builtin"):
             dlls[name] = how
         else:
             dlls.pop(name, None)
         store["dlls"] = dlls
-        self._keep()
-        self._changed_steam(g)
+        if self._keep():
+            self._changed_steam(g)
+        elif g.get("kind") == "steam":
+            store.clear()
+            store.update(before)
         self.changed.emit()
 
     # ---- playing
@@ -1641,10 +1790,10 @@ class Games(QObject):
         self.changed.emit()
 
         def work():
-            if steam_running():
+            if steam_running(strict=True):
                 subprocess.run(cmd + ["-shutdown"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
                 for _ in range(40):
-                    if not steam_running():
+                    if not steam_running(strict=True):
                         break
                     time.sleep(0.5)
                 else:
@@ -1663,10 +1812,15 @@ class Games(QObject):
         self.bg(work, done)
 
 
-def steam_running() -> bool:
+def steam_running(*, strict=False) -> bool:
     try:
-        return subprocess.run(["pgrep", "-x", "steam"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5).returncode == 0
-    except (OSError, subprocess.SubprocessError):
+        result = subprocess.run(["pgrep", "-x", "steam"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+        if result.returncode not in (0, 1):
+            raise OSError("Couldn't check if Steam is running.")
+        return result.returncode == 0
+    except (OSError, subprocess.SubprocessError) as err:
+        if strict:
+            raise RuntimeError("Games couldn't verify that Steam is closed.") from err
         return False
 
 

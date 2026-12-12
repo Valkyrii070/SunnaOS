@@ -351,7 +351,7 @@ GlassWindow {
                     Choice { objectName: "runner"; options: Backend.runners; value: pane.g.runner || "auto"; onPicked: function (id) { Backend.setOption(pane.g.id, "runner", id) } } }
                 Label { visible: pane.g.kind === "steam"; text: "COMPATIBILITY"; secondary: true; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.4 }
                 Line { visible: pane.g.kind === "steam"; title: "Proton"; objectName: "protonLine"
-                    hint: pane.g.needsProton ? "Changes when Steam closes" : "For a Windows game. Steam's choice is usually its newest"
+                    hint: pane.g.needsProton ? "Waiting to be applied in Steam" : "For a Windows game. Steam's choice is usually its newest"
                     Choice { objectName: "proton"; options: Backend.steamTools; value: pane.g.proton || ""; onPicked: function (id) { Backend.setOption(pane.g.id, "proton", id) } } }
                 Line { title: "Lock waiting (sync)"; hint: "How Windows' way of waiting is imitated. Change it only if a game stutters or hangs."
                     Choice { objectName: "sync"; options: Backend.syncs; value: pane.g.sync || ""; onPicked: function (id) { Backend.setOption(pane.g.id, "sync", id) } } }
@@ -412,7 +412,8 @@ GlassWindow {
                         Label { objectName: "line"; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; secondary: true
                             text: pane.g.needsHook || pane.g.needsProton
                                   ? (Backend.busy === "steam-setup" ? "Closing Steam and setting this up…"
-                                     : "Steam is open, and would put back its own copy of this game's settings when it closes. Close it once to set this up; it starts again by itself.")
+                                     : Backend.busy === "steam-apply" ? "Checking Steam and applying these settings…"
+                                     : "These changes are saved in Games. Use Close Steam and Set Up to apply them.")
                                   : pane.g.hooked ? "Its Launch Options start it through Sunna, so the settings above apply each time it starts, from here or from Steam."
                                   : "Nothing to hand Steam: everything above is at its usual setting." }
                         Row { spacing: 6
