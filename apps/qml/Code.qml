@@ -132,7 +132,8 @@ GlassWindow {
     }
     // Huginn AI (Settings › AI): explain, fix, change or write code, on what's selected or else the whole file
     readonly property bool aiOn: aiPanel.on("code")
-    readonly property bool aiInline: aiOn && !!AI.state.inline && (demo || AI.state.onThisComputer)
+    readonly property bool aiInline: aiOn && !!(demo || AI.state.onThisComputer ? AI.state.inline : AI.state.inlineCloud)
+    property int aiConversation: 0
     property var crumbs: []                                                     // the scopes the cursor is in: Shop › add
     function aiCode(mode, asked) {
         var v = view()
@@ -159,7 +160,7 @@ GlassWindow {
         var task = { explain: "explain-code", fix: "fix-code", edit: "edit-code", write: "write-code" }[mode]
         var excerpt = mode === "write" ? asked : Backend.project.codeExcerpt(win.tab.path, text, orig)
         var job = { task: task, text: excerpt,
-                    extra: { lang: lang, problem: problem, ask: asked || "" }, mono: mode !== "explain",
+                    extra: { lang: lang, problem: problem, ask: asked || "", conversation: ++win.aiConversation }, mono: mode !== "explain",
                     heading: { explain: "What it does", fix: "Fixed", edit: "Changed", write: "Written" }[mode] }
         if (mode === "write" || (mode !== "explain" && excerpt === orig)) {
             job.accept = mode === "write" ? (all ? "Insert" : "Replace the Selection") : all ? "Replace the File" : "Replace"
@@ -358,9 +359,9 @@ GlassWindow {
         { name: "Go to Matching Bracket", key: "Ctrl+Shift+\\", run: function () { win.toBracket() } },
         { name: "AI: Write Code…", key: "", ai: true, run: function () { win.ask("aiask", { mode: "write" }) } },
         { name: "AI: Suggest as I Type (On or Off)", key: "", ai: true, run: function () {
+            if (!demo && !AI.state.onThisComputer) { win.showPanel("ai"); return }
             var on = !AI.state.inline; AI.setInline(on)
-            toast.say(on ? (AI.state.onThisComputer || demo ? "Sunna AI suggests code when you pause, in grey: Tab takes it, Escape drops it."
-                         : "Inline suggestions use models on this computer. Choose a local model in Settings › AI.")
+            toast.say(on ? "Sunna AI suggests code when you pause, in grey: Tab takes it, Escape drops it."
                          : "Sunna AI no longer suggests as you type.", false) } },
         { name: "Languages: Add Support…", key: "", run: function () { win.ask("langs", { mode: "manage" }) } },
         { name: "Languages: Change Folder Trust…", key: "", run: function () { Backend.changeLanguageTrust() } },
@@ -425,7 +426,7 @@ GlassWindow {
             Label { id: reviewHeading; x: 20; y: 16; width: parent.width - 40; elide: Text.ElideRight; font.bold: true
                 text: "Review what will be sent to " + (cloudReview.job >= 0 ? cloudReview.service : Backend.project.previewService) }
             Label { id: reviewNote; x: 20; y: 46; width: parent.width - 40; wrapMode: Text.WordWrap
-                text: "Forge hides possible secrets, but detection can miss some. Check the full request before sending." }
+                text: "Allow cloud AI for this conversation? Forge hides possible secrets, but detection can miss some. Later requests may include more files. Forge will list them here." }
             Flickable {
                 id: reviewScroll; x: 20; y: reviewNote.y + reviewNote.height + 12
                 width: parent.width - 40; height: parent.height - y - 58; contentHeight: reviewContent.height
@@ -1833,7 +1834,11 @@ GlassWindow {
                 Label { text: "Sunna AI"; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
                 Label { text: askPanel.pa.where; secondary: true; font.pixelSize: 11; elide: Text.ElideRight; width: Math.max(0, parent.width - x); anchors.verticalCenter: parent.verticalCenter } }
             Seg { anchors { right: parent.right; top: parent.top; verticalCenter: undefined } icon: "newfile"; tip: "A new conversation"; visible: askPanel.pa.entries.length > 0; onClicked: askPanel.pa.clear() }
-            ListView { id: talk; objectName: "askTalk"; y: 34; width: parent.width; height: parent.height - y - composer.height - 12; clip: true; spacing: 8
+            Row { id: cloudInline; y: 34; spacing: 8; visible: win.aiOn && !demo && !AI.state.onThisComputer
+                Toggle { name: "Send code as you type"; on: !!AI.state.inlineCloud; onToggled: function (v) { AI.setInlineCloud(v) } }
+                Label { anchors.verticalCenter: parent.verticalCenter; text: "Send code to cloud AI as you type"; font.pixelSize: 11 } }
+            ListView { id: talk; objectName: "askTalk"; y: cloudInline.visible ? cloudInline.y + cloudInline.height + 6 : 34
+                width: parent.width; height: parent.height - y - composer.height - 12; clip: true; spacing: 8
                 boundsBehavior: Flickable.StopAtBounds; model: askPanel.pa.entries
                 onCountChanged: Qt.callLater(function () { talk.positionViewAtEnd() })
                 Connections { target: askPanel.pa; function onChanged() { if (askPanel.pa.busy) talk.positionViewAtEnd() } }
@@ -1929,9 +1934,11 @@ GlassWindow {
                     if (/\S/.test(edit.getText(at, span[1]).replace(/[)\]}"';,]+$/, ""))) return   // (mid-line: only at its end)
                     var before = edit.getText(Math.max(0, at - 4000), at), after = edit.getText(at, Math.min(edit.length, at + 800))
                     if ((before + after).trim() === "") return
+                    var excerpt = before + "<CURSOR>" + after
+                    if (!demo && !AI.state.onThisComputer && Backend.project.codeExcerpt(v.path, v.allText(), excerpt) !== excerpt) return
                     dropGhost()
                     ghostAt = at; ghostRev = v.rev; ghostLine = edit.getText(span[0], at)
-                    ghostJob = AI.ask("complete-code", before + "<CURSOR>" + after, { lang: v.info.lang || "", limit: 160 })
+                    ghostJob = AI.ask("complete-code", excerpt, { lang: v.info.lang || "", limit: 160 })
                 }
                 function ghostReady() {
                     if (edit.cursorPosition !== ghostAt || v.rev !== ghostRev) { ghost = ""; return }
@@ -1940,7 +1947,13 @@ GlassWindow {
                     else if (typed !== "" && g.indexOf(typed) === 0) g = g.substring(typed.length)
                     ghost = g.replace(/^\n+/, typed.trim() === "" ? "" : "\n")
                 }
-                function acceptGhost() { var g = ghost, at = ghostAt; dropGhost(); edit.insert(at, g); edit.cursorPosition = at + g.length }
+                function acceptGhost() {
+                    var g = ghost, at = ghostAt
+                    dropGhost()
+                    var why = Backend.project.checkRedactionEdit("", g)
+                    if (why) { toast.say(why, true); return }
+                    edit.insert(at, g); edit.cursorPosition = at + g.length
+                }
                 Timer { id: ghostTick; interval: 750; onTriggered: v.askGhost() }
                 Connections { target: win.aiInline ? AI : null
                     function onChunk(id, piece) { if (id === v.ghostJob) v.ghostBuf += piece }

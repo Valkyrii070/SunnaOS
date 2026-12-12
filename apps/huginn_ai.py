@@ -311,6 +311,13 @@ def on_this_computer(cfg: dict) -> bool:
     return address.hostname in _LOOPBACK
 
 
+def cloud_target(cfg: dict) -> tuple:
+    provider = cfg.get("provider", "")
+    return (provider, cfg.get("custom", {}).get("url") if provider == "custom" else
+            cfg.get("azure", {}).get("endpoint") if provider == "azure" else "",
+            cfg.get("models", {}).get(provider, ""))
+
+
 def _endpoint(provider: str, cfg: dict) -> tuple:
     """(base URL, headers) for a provider."""
     p = PROVIDERS[provider]
@@ -897,6 +904,9 @@ def _qt():
             self._download = {}                                      # {id, done, total, error}
             self._busy = {}
             self._reviews = {}
+            self._approved_conversation = None
+            self._inline_cloud = None
+            self._target = cloud_target(self._cfg)
             self._keys = None                                        # read when first wanted
             self._suggest = None
             self._back.connect(self._take)
@@ -914,12 +924,23 @@ def _qt():
                 if cfg.get("kept") != self._cfg.get("kept"):
                     self._keys = None
                 self._cfg = cfg
+                self._check_target()
                 self.changed.emit()
+
+        def _check_target(self):
+            target = cloud_target(self._cfg)
+            if target != self._target:
+                self._target = target
+                self._approved_conversation = None
+                self._inline_cloud = None
+                for ident in list(self._reviews):
+                    self.review(ident, False)
 
         def _save(self):
             if not self._demo:
                 self._cfg["kept"] = load_config().get("kept", {})       # only set_key changes where keys are
                 save_config(self._cfg)
+            self._check_target()
             self.changed.emit()
 
         def _take(self, what: str, data):
@@ -972,6 +993,7 @@ def _qt():
             """Read the keys again (Passwords may have been unlocked) and the settings."""
             self._keys = None
             self._cfg = load_config()
+            self._check_target()
             self.changed.emit()
 
         def _state(self) -> dict:
@@ -984,7 +1006,7 @@ def _qt():
                     "label": PROVIDERS.get(prov, {}).get("label", ""), "model": self._model(),
                     "where": c.get("where", {}), "local": c.get("local", {}), "azure": c.get("azure", {}), "custom": c.get("custom", {}),
                     "engine": bool(have_llama()) or self._demo, "download": self._download, "inline": bool(c.get("inline")),
-                    "onThisComputer": on_this_computer(c)}
+                    "onThisComputer": on_this_computer(c), "inlineCloud": self._inline_cloud == cloud_target(c)}
         state = Property("QVariantMap", lambda self: self._state(), notify=changed)
 
         @Property("QVariantList", notify=changed)
@@ -1174,18 +1196,30 @@ def _qt():
             self.changed.emit()
 
         # ---- asking
+        @Slot(bool)
+        def setInlineCloud(self, enabled: bool):
+            if self._surface == "code":
+                self._inline_cloud = cloud_target(self._cfg) if enabled else None
+                self.changed.emit()
+
         @Slot(str, str, "QVariant", result=int)
         def ask(self, task: str, text: str, extra) -> int:
             """Start a job: chunk(id, piece) as the answer comes, then done(id, "" or why it failed)."""
+            self._check_target()
             extra = dict(extra or {}) if not hasattr(extra, "toVariant") else dict(extra.toVariant() or {})
             self._next += 1
             ident = self._next
             cfg = json.loads(json.dumps(self._cfg))
             prov = cfg.get("provider", "")
             history = list(extra.get("history") or [])
+            cloud = self._surface == "code" and not self._demo and not on_this_computer(cfg)
+            target = cloud_target(cfg)
+            conversation = (extra.get("conversation", ident), target)
+            if cloud:
+                from huginn_code_ai import cloud_messages, redact
+                text = redact(text)
             msgs = [{"role": "system", "content": SYSTEM}] + [m for m in history if m.get("role") in ("user", "assistant")]
             msgs.append({"role": "user", "content": prompt(task, text, extra)})
-            review = self._surface == "code" and not self._demo and not on_this_computer(cfg)
 
             def work():
                 try:
@@ -1210,28 +1244,34 @@ def _qt():
                          max_tokens=limit or 2048, limit=bool(limit))
                     self._back.emit("done", (ident, ""))
                 except Failed as err:
-                    self._back.emit("done", (ident, redact(str(err)) if review else str(err)))
+                    self._back.emit("done", (ident, redact(str(err)) if cloud else str(err)))
                 except Exception as err:                             # noqa: BLE001
-                    self._back.emit("done", (ident, "Something went wrong while asking Sunna AI." if review else f"Something went wrong ({err})."))
+                    self._back.emit("done", (ident, "Something went wrong while asking Sunna AI." if cloud else f"Something went wrong ({err})."))
             self._busy[ident] = task
-            if review:
-                from huginn_code_ai import cloud_messages, redact
-                msgs, preview = cloud_messages(msgs)
-                if task == "complete-code":
-                    QTimer.singleShot(0, lambda: self._take("done", (ident, "Inline suggestions use models on this computer.")))
-                else:
-                    self._reviews[ident] = work
+            if cloud:
+                if task == "complete-code" and self._inline_cloud != target:
+                    QTimer.singleShot(0, lambda: self._take("done", (ident, "Cloud inline suggestions are off in Forge.")))
+                    return ident
+                review = task != "complete-code" and self._approved_conversation != conversation
+                msgs, preview = cloud_messages(msgs, preview=review)
+                if review:
+                    self._approved_conversation = None
+                    self._reviews[ident] = (work, conversation)
                     label = PROVIDERS.get(prov, {}).get("label", prov)
                     QTimer.singleShot(0, lambda: self._take("review", (ident, label, preview)))
-            else:
-                threading.Thread(target=work, daemon=True).start()
+                    return ident
+            elif self._surface == "code" and task != "complete-code":
+                self._approved_conversation = None
+            threading.Thread(target=work, daemon=True).start()
             return ident
 
         @Slot(int, bool)
         def review(self, ident: int, yes: bool):
-            work = self._reviews.pop(ident, None)
-            if work:
+            job = self._reviews.pop(ident, None)
+            if job:
+                work, conversation = job
                 if yes and ident not in self._stop:
+                    self._approved_conversation = conversation
                     threading.Thread(target=work, daemon=True).start()
                 else:
                     self._take("done", (ident, "Request cancelled."))

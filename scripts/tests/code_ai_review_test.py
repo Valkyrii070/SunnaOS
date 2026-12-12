@@ -30,9 +30,10 @@ class Host(QObject):
         super().__init__()
         self._root, self._roots = root, [root]
         self._docs = [SimpleNamespace(path=str(root / "settings.py"), problems=[], text='api_key = "fake-file-value"')]
+        self.files = ["settings.py", "other.py"]
 
     def _all_files(self):
-        return ["settings.py", "other.py"]
+        return self.files
 
     def _abs(self, rel):
         return self._root / rel
@@ -78,20 +79,30 @@ with TemporaryDirectory() as temp:
         assert not calls, "Cloud chat started without approval"
         wait(lambda: getattr(panel, "preview", ""))
         assert "fake-file" not in panel.preview and "[redacted]" in panel.preview
-        panel.review(True)
-        wait(lambda: len(calls) == 1)
-        wait(lambda: panel.preview)
-        assert "searchable" in panel.preview and "fake-search-value" not in panel.preview
+        new = root / "later.py"
+        new.write_text('password = "fake-later-value" # searchable\n')
+        host.files.append(new.name)
         panel.review(True)
         wait(lambda: not panel.busy)
-        assert len(calls) == 2 and all("fake-" not in str(msgs) for msgs in calls)
+        assert not panel.preview and len(calls) == 2 and all("fake-" not in str(msgs) for msgs in calls)
+        assert any("Also sending" in row["text"] and "later.py" in row["text"] for row in panel.entries)
+        panel.ask('Keep going, password = "fake-followup"', {})
+        wait(lambda: not panel.busy)
+        assert not panel.preview and len(calls) == 3 and "fake-followup" not in str(calls[-1])
+        with patch.object(ai, "load_config", return_value={"provider": "anthropic"}):
+            panel.ask("Change providers", {})
+            wait(lambda: panel.preview)
+            assert len(calls) == 3
+            panel.review(False)
+            wait(lambda: not panel.busy)
+        panel.clear()
         panel.ask("Cancel this", {})
         wait(lambda: panel.preview)
         panel.review(False)
         wait(lambda: not panel.busy)
-        assert len(calls) == 2
+        assert len(calls) == 3
     local_configs = [{"provider": "local"}, {"provider": "custom", "custom": {"url": "http://127.0.0.1:8080/v1"}}]
-    for count, local_cfg in enumerate(local_configs, 3):
+    for count, local_cfg in enumerate(local_configs, 4):
         with patch.object(ai, "ready", return_value=True), patch.object(ai, "load_config", return_value=local_cfg):
             panel.ask("Ask locally", {"tab": 0})
             wait(lambda: not panel.busy)
@@ -101,11 +112,33 @@ with TemporaryDirectory() as temp:
     with patch.object(ai, "load_config", return_value=cfg), patch.object(ai, "CONFIG", root / "fake"), patch.object(ai, "chat") as chat:
         direct = ai.make(surface="code")
         reviews = []
+        done = []
         direct.reviewRequested.connect(lambda *args: reviews.append(args))
-        ident = direct.ask("explain-code", 'password = "fake-selection-value"', {})
+        direct.done.connect(lambda *args: done.append(args))
+        extras = {"conversation": 1}
+        ident = direct.ask("explain-code", 'password = "fake-selection-value"', extras)
         wait(lambda: reviews)
         assert not chat.called and "fake-selection-value" not in reviews[0][2]
         direct.review(ident, True)
         wait(lambda: chat.called)
         assert "fake-selection-value" not in str(chat.call_args)
+        direct.ask("explain-code", 'password = "fake-again"', extras)
+        wait(lambda: chat.call_count == 2)
+        assert len(reviews) == 1 and "fake-again" not in str(chat.call_args)
+        inline = direct.ask("complete-code", 'password = "fake-inline"', {})
+        wait(lambda: any(row[0] == inline for row in done))
+        assert chat.call_count == 2
+        direct.setInlineCloud(True)
+        direct.ask("complete-code", 'password = "fake-inline"', {})
+        wait(lambda: chat.call_count == 3)
+        assert "fake-inline" not in str(chat.call_args)
+        direct.setInlineCloud(False)
+        inline = direct.ask("complete-code", 'password = "fake-inline"', {})
+        wait(lambda: any(row[0] == inline for row in done))
+        assert chat.call_count == 3
+        direct._cfg = {**cfg, "models": {"openai": "changed-model"}}
+        next_job = direct.ask("explain-code", "Check this too", extras)
+        wait(lambda: len(reviews) == 2)
+        assert chat.call_count == 3
+        direct.review(next_job, False)
 print("Forge AI review and redaction pass.")

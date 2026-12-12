@@ -49,9 +49,9 @@ def redact(text: str) -> str:
     return URL_PASSWORD.sub("[redacted]", TOKEN.sub("[redacted]", text))
 
 
-def cloud_messages(messages: list) -> tuple:
+def cloud_messages(messages: list, *, preview=True) -> tuple:
     safe = [{**m, "content": redact(m["content"])} for m in messages]
-    return safe, "\n\n".join(f"{m['role'].title()}\n{m['content']}" for m in safe)
+    return safe, "\n\n".join(f"{m['role'].title()}\n{m['content']}" for m in safe) if preview else ""
 
 
 def secret(*names) -> bool:
@@ -228,6 +228,8 @@ class ProjectAI(QObject):
         self._turn = 0
         self._last_emit = 0.0
         self._review = None
+        self._approved_target = None
+        self._listed_sources = set()
         self._back.connect(self._heard)
 
     # ---------------------------------------------------------------- what the panel shows
@@ -310,7 +312,7 @@ class ProjectAI(QObject):
             return None
         return data.decode("utf-8", "replace")
 
-    def _look(self, verb: str, arg: str, budget: list, cloud=False) -> str:
+    def _look(self, verb: str, arg: str, budget: list, cloud=False, sources=None) -> str:
         """What one READ, FIND or LIST finds, within what's left of the budget (characters)."""
         if verb == "READ":
             m = re.match(r"^(.*?)(?:\s+(\d+)\s*-\s*(\d+))?$", arg)
@@ -333,6 +335,8 @@ class ProjectAI(QObject):
             budget[0] -= len(part)
             more = f" (lines {first}-{last} of {len(lines)}; READ {rel} {last + 1}-{min(len(lines), last + READ_LINES)} for more)" if last < len(lines) else ""
             self._looked.add(self._rel(p))
+            if sources is not None:
+                sources.add(self._rel(p))
             return f"=== {self._rel(p)}{more}\n{part}"
         if verb == "FIND":
             if not arg:
@@ -359,6 +363,8 @@ class ProjectAI(QObject):
                 for n, line in enumerate(text.split("\n"), 1):
                     if needle in line.lower():
                         hits.append(f"{rel}:{n}: {line.strip()[:160]}")
+                        if sources is not None:
+                            sources.add(rel)
                         if len(hits) >= FIND_HITS:
                             break
                 if len(hits) >= FIND_HITS:
@@ -371,13 +377,16 @@ class ProjectAI(QObject):
             pre = folder + "/" if folder and folder != "." else ""
             kids = sorted({f[len(pre):].split("/")[0] + ("/" if "/" in f[len(pre):] else "") for f in self._files() if f.startswith(pre)})
             out = "\n".join(kids[:300]) if kids else "(no such folder)"
+            if sources is not None and kids:
+                sources.add(pre or "./")
+                sources.update(pre + kid for kid in kids[:300])
             budget[0] -= len(out)
             return f"=== LIST {folder or '.'}\n{out}"
         return f"{verb}: not something Forge can do."
 
     def _context(self, ctx: dict, budget: list, cloud=False) -> tuple:
         """What's said with the question: the project's files by name, the open file (all of a short one, else what's
-        round the cursor, and what's selected), its problems. -> (text, [what was sent])."""
+        round the cursor, and what's selected), its problems, and the file and folder names it includes."""
         files = self._files()
         sent = []
         parts = [f"The project: {self.host._root.name if self.host._root else 'no folder open'}."]
@@ -412,7 +421,10 @@ class ProjectAI(QObject):
                 probs = [p for p in d.problems if p.get("severity", 1) <= 2][:10]
                 if probs:
                     parts.append("Problems Forge found in it:\n" + "\n".join(f"line {p['line'] + 1}: {p['message']}" for p in probs))
-        return "\n\n".join(parts), sent
+        sources = set(files[:400]) | self._looked
+        if self.host._root:
+            sources.add(self.host._root.name + "/")
+        return "\n\n".join(parts), sent, sources
 
     # ---------------------------------------------------------------- asking
     @Slot(str, "QVariantMap")
@@ -431,14 +443,20 @@ class ProjectAI(QObject):
         self._looked = set()
         cfg = hai.load_config()
         local = hai.on_this_computer(cfg)
+        target = hai.cloud_target(cfg)
+        if local or self._approved_target != target:
+            self._approved_target = None
+            self._listed_sources = set()
         budget = [20_000 if cfg.get("provider") == "local" else 160_000]
-        context, sent = self._context(ctx, budget, not local and not getattr(self.host, "_demo", False))
+        context, sent, sources = self._context(ctx, budget, not local and not getattr(self.host, "_demo", False))
+        listed = self._listed_sources
+        approved = self._approved_target == target
         self.changed.emit()
         turn = self._turn
 
         def work():
             try:
-                self._converse(question, context, sent, budget, cfg, turn)
+                self._converse(question, context, sent, budget, cfg, turn, target, approved, listed, sources)
             except hai.Failed as err:
                 self._back.emit("trouble", (turn, redact(str(err))))
             except Exception:                               # noqa: BLE001  (don't include request data in errors)
@@ -457,26 +475,34 @@ class ProjectAI(QObject):
         prov, model = hai.model_for(cfg)                      # (a model on this computer has a 16,000-token window for all of it)
         return hai.chat(prov, model, messages, on_text, lambda: self._stop, cfg, max_tokens=4096 if prov == "local" else 8192)
 
-    def _converse(self, question: str, context: str, sent: list, budget: list, cfg: dict, turn: int) -> None:
+    def _converse(self, question, context, sent, budget, cfg, turn, target, approved, listed, sources) -> None:
         system = hai.SYSTEM + "\n\n" + PROTOCOL
         first = f"{context}\n\nThe question: {question}"
         msgs = [{"role": "system", "content": system}] + self._history[-6:] + [{"role": "user", "content": first}]
         reply = ""
         provider = cfg.get("provider", "")
         cloud = not getattr(self.host, "_demo", False) and not hai.on_this_computer(cfg)
+        if cloud and not approved:
+            _, preview = cloud_messages(msgs)
+            answer = threading.Event()
+            allowed = []
+            label = hai.PROVIDERS.get(provider, {}).get("label", provider)
+            self._back.emit("preview", (turn, (preview, label, answer, allowed, target)))
+            while not answer.wait(0.1) and not self._stop and turn == self._turn:
+                pass
+            if not allowed or self._stop or turn != self._turn:
+                self._back.emit("trouble", (turn, "Request cancelled."))
+                return
+            listed.update(sources)
         for rnd in range(LOOKS + 2):
+            if self._stop or turn != self._turn:
+                return
             if cloud:
-                safe, preview = cloud_messages(msgs)
-                answer = threading.Event()
-                allowed = []
-                label = hai.PROVIDERS.get(provider, {}).get("label", provider)
-                self._back.emit("preview", (turn, (preview, label, answer, allowed)))
-                while not answer.wait(0.1) and not self._stop and turn == self._turn:
-                    pass
-                if not allowed or self._stop or turn != self._turn:
-                    self._back.emit("trouble", (turn, "Request cancelled."))
-                    return
-                msgs = safe
+                added = sources - listed
+                if added:
+                    self._back.emit("sources", (turn, "Also sending to the model: " + redact(", ".join(sorted(added)))))
+                    listed.update(added)
+                msgs, _ = cloud_messages(msgs, preview=False)
             self._back.emit("live", (turn, None))
             reply = self._chat(cfg, msgs, lambda piece: self._back.emit("live", (turn, piece)))
             if self._stop or turn != self._turn:
@@ -489,9 +515,10 @@ class ProjectAI(QObject):
                 msgs += [{"role": "assistant", "content": reply}, {"role": "user", "content": "That's all the looking there's room for: answer now, with what you've seen."}]
                 continue
             found = []
+            sources = set()
             for verb, arg in looks[:8]:
                 self._back.emit("look", (turn, f"{verb.title()} {arg}".strip()))
-                found.append(self._look(verb, arg, budget, cloud) if budget[0] > 0 else f"{verb} {arg}: no room left to look further; answer with what you have.")
+                found.append(self._look(verb, arg, budget, cloud, sources) if budget[0] > 0 else f"{verb} {arg}: no room left to look further; answer with what you have.")
             msgs += [{"role": "assistant", "content": reply}, {"role": "user", "content": "\n\n".join(found)}]
         said, edits = parse_answer(reply)
         self._history = (self._history + [{"role": "user", "content": f"(About {', '.join(sent[1:]) or 'the project'}) {question}"},
@@ -507,9 +534,10 @@ class ProjectAI(QObject):
     @Slot(bool)
     def review(self, yes: bool) -> None:
         if self._review:
-            _, _, answer, allowed = self._review
+            _, _, answer, allowed, target = self._review
             self._review = None
             if yes and not self._stop:
+                self._approved_target = target
                 allowed.append(True)
             answer.set()
             self.changed.emit()
@@ -533,6 +561,8 @@ class ProjectAI(QObject):
         """A new conversation (what's offered and not yet put in goes too)."""
         self.stop()
         self._turn += 1
+        self._approved_target = None
+        self._listed_sources = set()
         self._busy, self._live, self._entries, self._history, self._props = False, "", [], [], []
         self.changed.emit()
 
@@ -554,6 +584,8 @@ class ProjectAI(QObject):
             return
         if what == "look":
             self._entries = self._entries + [{"kind": "look", "text": payload}]
+        elif what == "sources":
+            self._entries = self._entries + [{"kind": "sent", "text": payload}]
         elif what == "trouble":
             self._busy, self._live = False, ""
             self._entries = self._entries + [{"kind": "trouble", "text": payload}]
