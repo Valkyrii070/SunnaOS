@@ -2,8 +2,8 @@
 """Huginn sync: your Notes, Reminders, Calendar, Contacts and Huginn OS's settings kept in step across your computers, beside what Huginn
 (the browser) already syncs with Bifröst: Favorites, the Reading List, passwords and open tabs.
 
-    one group   the browser's Bifröst group: the same 256-bit key (in the desktop's keyring, or a file only you can
-                read) and the same sync folder you choose (Syncthing, Nextcloud, a network share, a USB stick). Set it
+    one group   the browser's Bifröst group: the same 256-bit key (in the desktop's keyring, and
+                nowhere else) and the same sync folder you choose (Syncthing, Nextcloud, a network share, a USB stick). Set it
                 up here or in the browser and both sync; a pairing key (HB1-… or HB2-…) from any Huginn joins it.
     files       each computer writes only its own sealed file into the group's folder (the browser
                 <device>.huginnsync, the system <device>.huginnos), so a file-syncing service never sees a conflict.
@@ -17,7 +17,7 @@
 The Bifröst pieces here are the browser's own (safari_browser.py), kept the same so the two always understand each
 other; ci-smoke checks that against the browser's copy.
 
-    huginn-sync run | status | setup FOLDER | join KEY [FOLDER] | folder PATH | key | collections a,b | leave
+    huginn-sync run | status | setup FOLDER | join KEY|- [FOLDER] | folder PATH | key | collections a,b | leave
 """
 import base64
 import contextlib
@@ -322,8 +322,9 @@ STILL_LOCKED = "The keyring is still locked, so nothing was changed."
 
 
 class KeyKeeper:
-    """Where the group key lives: the browser's place for it, so both find the same key. The desktop's keyring
-    (secret-tool) when one is running, or a file only you can read.
+    """Where the group key lives: the browser's place for it, so both find the same key. The desktop's keyring,
+    or nowhere: it's never written to an ordinary file, which anyone with a copy of the home folder could read. (An older
+    version did that when the keyring didn't answer. Such a file is still read.)
 
     ask() tells the keyring's answers apart, which secret-tool alone can't (it fails the same way for all of them):
         key      here it is
@@ -409,21 +410,11 @@ class KeyKeeper:
             return None, True
         return key, key is None
 
-    def save(self, secret: bytes) -> None:
-        self.folder.mkdir(parents=True, exist_ok=True)
-        if shutil.which("secret-tool"):
-            try:
-                subprocess.run(["secret-tool", "store", "--label", self.SERVICE, *self.ATTRS],
-                               input=secret.hex().encode(), check=True, capture_output=True, timeout=20)
-                try:
-                    self._file().unlink()
-                except OSError:
-                    pass
-                return
-            except (OSError, subprocess.SubprocessError):
-                pass                                              # no keyring running: the file
-        import huginn_store
-        huginn_store.write_text(self._file(), secret.hex(), mode=0o600)
+    def save(self, secret: bytes, wait: float = PERSON) -> None:
+        """Into the keyring, and read back: what counts is that it's there, not that secret-tool said so."""
+        self._tool("store", "--label", self.SERVICE, *self.ATTRS, secret=secret.hex(), wait=wait)
+        if self.ask() != ("key", secret):
+            raise KeyTrouble("The keyring didn't keep the sync key, so syncing wasn't started. Restart the computer and try again.")
 
     def forget(self) -> None:
         """Takes the key out of the keyring, and looks that it's gone (a locked one is passed over without a word)."""
@@ -794,6 +785,12 @@ class Sync:
         if self.ring in ("locked", "shut", "empty"):
             raise KeyTrouble(STILL_LOCKED)
 
+    def _ready_to_save(self) -> None:
+        """Before a key is made or joined with: the keyring is open, and what's in it is known."""
+        self._open_keyring()
+        if self.ring == "silent":
+            raise KeyTrouble(KEY_WORDS["nokeyring"][1])
+
     def unlock(self) -> None:
         self._open_keyring()
         self.state = self._load_state()
@@ -869,10 +866,10 @@ class Sync:
         """A new group, syncing through this folder (the browser joins it too). Only when it's certain there's no key
         here yet: a new one would take its place."""
         with self._key_lock():
-            self._open_keyring()
+            self._ready_to_save()
             if self.secret:
                 raise KeyTrouble("This computer already syncs. To start a new group, choose Stop Syncing first.")
-            if self.key_state not in ("off", "nokeyring"):
+            if self.key_state != "off":
                 raise KeyTrouble(". ".join(KEY_WORDS[self.key_state]))
             self._become(secrets.token_bytes(32), folder, maker=True)
 
@@ -881,18 +878,29 @@ class Sync:
         if not parsed:
             raise ValueError("That isn't a pairing key. It starts with HB1- or HB2-; copy it from Huginn on the other device.")
         secret, password_key = parsed
+        with self._key_lock():
+            self._ready_to_save()
+            if self.secret and self.secret != secret:
+                raise KeyTrouble("This computer already syncs with another group. To join this one, choose Stop Syncing first.")
+            self._become(secret, folder or self.folder())
+            self.state["fresh"] = True
+            self._save_state()
         if password_key:
             self._keep_password_key(bifrost_keys(secret)["group"], password_key)
-        self._become(secret, folder or self.folder())
-        self.state["fresh"] = True
-        self._save_state()
 
     def _become(self, secret: bytes, folder: str, maker: bool = False) -> None:
         folder = os.path.abspath(os.path.expanduser(folder)) if folder else ""
-        if folder:
-            Path(folder).mkdir(parents=True, exist_ok=True)
-        self.keeper.save(secret)
-        self.secret = secret
+        new = [p for p in (Path(folder), *Path(folder).parents) if not p.exists()] if folder else []   # (deepest first)
+        try:
+            if folder:
+                Path(folder).mkdir(parents=True, exist_ok=True)
+            self.keeper.save(secret)                              # (before anything else: if it isn't kept, nothing has changed)
+        except (KeyTrouble, OSError):
+            for p in new:
+                with contextlib.suppress(OSError):
+                    p.rmdir()
+            raise
+        self.secret, self.key_state = secret, "ready"
         group = bifrost_keys(secret)["group"]
         browser = self.browser_config()
         browser.setdefault("device", secrets.token_hex(8))
@@ -1312,7 +1320,7 @@ def command(s: Sync, cmd: str, rest: list) -> int:
         s.setup(rest[0])
         out = s.run()
     elif cmd == "join" and rest:
-        s.join(rest[0], rest[1] if len(rest) > 1 else "")
+        s.join(sys.stdin.read() if rest[0] == "-" else rest[0], rest[1] if len(rest) > 1 else "")
         out = s.run()
     elif cmd == "folder" and rest:
         s.set_folder(rest[0])

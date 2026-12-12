@@ -303,6 +303,56 @@ def no_new_key():
     ok("a locked keyring that's opened when asked: it starts", pc.kept() and hs.Sync().key_state == "ready")
 
 
+def never_a_file():
+    """Setting up or joining keeps the key in the keyring, or changes nothing and says why."""
+    ways = (("set up", lambda s, pc: s.setup(str(pc.home / "a/new/place"))), ("join", lambda s, pc: s.join(hs.bifrost_key_text(C, B), str(pc.home / "a/new/place"))))
+    for way, do in ways:
+        for what, ring in (("no keyring", {"mode": "silent"}), ("a slow one", {"mode": "slow"}), ("one that stays locked", {"mode": "locked"}),
+                           ("one that isn't made, and isn't wanted", {"mode": "nodefault"}), ("one that makes no sense", {"mode": "nonsense"}),
+                           ("one that refuses", {"refuses": True}), ("one that says it saved, and didn't", {"lies": True}),
+                           ("a power cut before it's saved", {"dies": "before"})):
+            pc = Computer(**ring)
+            (pc.browser / "config.json").write_text('{"device": "b1", "folder": "/somewhere", "odd":   1}')
+            before = pc.everything()
+            said = refused(lambda do=do, pc=pc: do(hs.Sync(), pc))
+            ok(f"{way} with {what}: says why", len(said) > 20)
+            ok("  and every file is as it was, byte for byte", pc.everything() == before and pc.kept() is None)
+        pc = Computer()
+        do(hs.Sync(), pc)
+        ok(f"{way} with a working keyring", pc.kept() == hs.Sync().secret and pc.kept() and not pc.file.exists())
+        names = [name for name, data in pc.everything().items() if data and (pc.kept().hex().encode() in data or pc.kept() in data)]
+        ok("  and the key is in no file", not names, names)
+        pc = Computer(mode="nodefault", opens=True)
+        do(hs.Sync(), pc)
+        ok(f"{way} where a keyring is made when asked", pc.kept() and not pc.file.exists())
+    pc = Computer(stops=7)                                        # saved, and the power went before the settings were written
+    said = refused(lambda: hs.Sync().setup(str(pc.meet)))
+    pc.ring(stops=None, mode="open")
+    s = hs.Sync()
+    ok("a power cut just after it's saved: the key is found again, and sync asks for the folder",
+       said and s.key_state == "ready" and s.secret == pc.kept() and "folder" in s.run()["error"], said)
+
+
+def joining_again():
+    for what, pc in (("the key gone", Computer(synced=[(A, "own")])), ("a file that isn't a key", Computer(file="zzzz", synced=[(A, "own")]))):
+        pc.use()
+        hs.Sync().join(hs.bifrost_key_text(C), str(pc.meet))
+        s = hs.Sync()
+        ok(f"joining puts right {what}", s.secret == C and s.key_state == "ready" and not s.run()["error"])
+    for what, pc in (("the keyring", Computer(A, synced=[(A, "own")])), ("the old file", Computer(file=A, synced=[(A, "own")]))):
+        pc.use()
+        before, key = pc.everything(), pc.kept()
+        ok(f"joining another group doesn't replace a key in use from {what}", refused(lambda: hs.Sync().join(hs.bifrost_key_text(C), str(pc.meet)))
+           and pc.kept() == key and pc.everything() == before)
+    pc = Computer()
+    key, real = io.StringIO(hs.bifrost_key_text(C)), sys.stdin
+    sys.stdin = key
+    code = hs.main(["join", "-", str(pc.meet)])
+    sys.stdin = real
+    ok("the command takes a pairing key through its input, off the command line", code == 0 and pc.kept() == C)
+    ok("  and says what went wrong without a traceback", Computer(mode="silent") and hs.main(["setup", str(pc.meet)]) == 1)
+
+
 def unlocking():
     pc = Computer(A, mode="locked", opens=True, synced=[(A, "own")])
     s = hs.Sync()
@@ -340,7 +390,7 @@ def in_the_background():
         ok(f"asked again when {state}: {want}", s.look_again() == want)
 
 
-CHECKS = [answers, states, no_new_key, unlocking, leaving, in_the_background]
+CHECKS = [answers, states, no_new_key, never_a_file, joining_again, unlocking, leaving, in_the_background]
 
 # --------------------------------------------------------------------------------------------------- all of it
 try:
