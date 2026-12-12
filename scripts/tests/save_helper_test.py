@@ -3,6 +3,8 @@
     QT_QPA_PLATFORM=offscreen python3 scripts/tests/save_helper_test.py .
 """
 import ast
+import errno
+import hashlib
 import json
 import os
 import re
@@ -166,6 +168,151 @@ try:
           and stat.S_IMODE(os.stat(real_target).st_mode) == 0o640,
           (dest_link2.is_symlink(), real_target.read_text(), oct(os.stat(real_target).st_mode)))
 
+    # ======================================================================================== staged_write
+    sw_path = tmp_root / "streamed.bin"
+    with store.staged_write(sw_path, mode=None, suffix=".saving.bin") as tmp:
+        check("staged_write yields a unique temp file inside target folder",
+              tmp.parent == tmp_root and tmp.name.endswith(".saving.bin") and tmp != sw_path, tmp)
+        with open(tmp, "wb") as fh:
+            fh.write(b"chunk-1-")
+            fh.write(b"chunk-2")
+    check("staged_write replaces target and applies umask for mode=None",
+          sw_path.read_bytes() == b"chunk-1-chunk-2" and stat.S_IMODE(os.stat(sw_path).st_mode) == (0o666 & ~um))
+    check("staged_write leaves no temp files behind", not list(tmp_root.glob(".*streamed.bin*")))
+
+    os.chmod(sw_path, 0o400)
+    with store.staged_write(sw_path, mode=None, preserve_mode=True) as tmp:
+        tmp.write_bytes(b"still-readonly")
+    check("staged_write preserve_mode works on 0o400 and keeps 0o400",
+          sw_path.read_bytes() == b"still-readonly" and stat.S_IMODE(os.stat(sw_path).st_mode) == 0o400)
+    os.chmod(sw_path, 0o640)
+
+    # staged_write symlink behaviour matches write_bytes
+    sw_real = tmp_root / "sw_real.bin"
+    sw_real.write_bytes(b"real-v1")
+    os.chmod(sw_real, 0o640)
+    sw_link = tmp_root / "sw_link.bin"
+    os.symlink(sw_real, sw_link)
+    with store.staged_write(sw_link, mode=None, follow_symlink=False) as tmp:
+        tmp.write_bytes(b"replaced-link")
+    check("staged_write follow_symlink=False replaces symlink and keeps target untouched",
+          not sw_link.is_symlink() and sw_link.read_bytes() == b"replaced-link" and sw_real.read_bytes() == b"real-v1")
+
+    sw_link2 = tmp_root / "sw_link2.bin"
+    os.symlink(sw_real, sw_link2)
+    with store.staged_write(sw_link2, mode=None, preserve_mode=True, follow_symlink=True) as tmp:
+        tmp.write_bytes(b"through-staged-link")
+    check("staged_write follow_symlink=True updates target, keeps symlink and mode",
+          sw_link2.is_symlink() and sw_real.read_bytes() == b"through-staged-link"
+          and stat.S_IMODE(os.stat(sw_real).st_mode) == 0o640)
+
+    # staged_write fsyncs file and folder, and cleans up on failure at every step
+    fsync_fds.clear()
+    with patch("os.fsync", side_effect=lambda fd: (fsync_fds.append(fd), real_fsync(fd))[1]):
+        with store.staged_write(sw_path, mode=None, preserve_mode=True) as tmp:
+            tmp.write_bytes(b"synced-stage")
+    check("staged_write fsyncs both file and parent folder", len(fsync_fds) == 2 and sw_path.read_bytes() == b"synced-stage", fsync_fds)
+
+    try:
+        with store.staged_write(sw_path, mode=None, preserve_mode=True) as tmp:
+            tmp.write_bytes(b"half")
+            raise OSError(errno.ENOSPC, "No space left on device")
+        check("staged_write mid-write error raises", False)
+    except OSError:
+        check("staged_write mid-write error keeps old file and cleans up temp",
+              sw_path.read_bytes() == b"synced-stage" and not list(tmp_root.glob(".*streamed.bin*")))
+
+    for label, target_fn, exc in (
+        ("fsync", "os.fsync", OSError(errno.EIO, "I/O error")),
+        ("replace", "os.replace", OSError(errno.ENOSPC, "No space left on device")),
+        ("fchmod", "os.fchmod", OSError(errno.EPERM, "Operation not permitted")),
+    ):
+        with patch(target_fn, side_effect=exc):
+            try:
+                with store.staged_write(sw_path, mode=None) as tmp:
+                    tmp.write_bytes(b"broken")
+                failed_as_expected = False
+            except OSError:
+                failed_as_expected = True
+        leftovers = list(tmp_root.glob(".*streamed.bin*"))
+        check(f"staged_write cleans up when {label} fails",
+              failed_as_expected and sw_path.read_bytes() == b"synced-stage" and not leftovers, (failed_as_expected, leftovers))
+
+    # ======================================================================================== copy_file
+    cp_src = tmp_root / "src.bin"
+    cp_payload = os.urandom(150_000)
+    cp_src.write_bytes(cp_payload)
+    os.chmod(cp_src, 0o640)
+    old_ns = 1_700_000_000_123_456_000
+    os.utime(cp_src, ns=(old_ns, old_ns))
+    cp_dst = tmp_root / "dst.bin"
+    sz, digest = store.copy_file(cp_src, cp_dst, preserve_mode=True, preserve_times=True, chunk_size=32768)
+    check("copy_file streams in chunks, verifies SHA-256, preserves mode and mtime",
+          sz == len(cp_payload) and digest == hashlib.sha256(cp_payload).hexdigest()
+          and cp_dst.read_bytes() == cp_payload and stat.S_IMODE(os.stat(cp_dst).st_mode) == 0o640
+          and abs(os.stat(cp_dst).st_mtime_ns - old_ns) < 10_000_000)
+
+    # overwrite=False refuses existing file without altering it
+    cp_dst.write_bytes(b"existing-backup")
+    try:
+        store.copy_file(cp_src, cp_dst, overwrite=False)
+        check("copy_file overwrite=False raises FileExistsError on existing file", False)
+    except FileExistsError:
+        check("copy_file overwrite=False leaves existing file untouched",
+              cp_dst.read_bytes() == b"existing-backup" and not list(tmp_root.glob(".*dst.bin*")))
+
+    # overwrite=False on a filesystem without hard links uses exclusive create and never overwrites
+    cp_no_link = tmp_root / "no_link.bin"
+    with patch("os.link", side_effect=OSError(errno.EPERM, "Operation not permitted")):
+        sz2, dig2 = store.copy_file(cp_src, cp_no_link, overwrite=False, preserve_mode=True, chunk_size=32768)
+    check("copy_file overwrite=False fallback works when os.link is unsupported",
+          cp_no_link.read_bytes() == cp_payload and sz2 == len(cp_payload) and dig2 == digest
+          and not list(tmp_root.glob(".*no_link.bin*")))
+
+    # simulate a concurrent creator winning right before os.link fails with EPERM
+    cp_race = tmp_root / "race.bin"
+    def _link_eperm_and_create(_a, b):
+        Path(b).write_bytes(b"raced-winner")
+        raise OSError(errno.EPERM, "Operation not permitted")
+    with patch("os.link", side_effect=_link_eperm_and_create):
+        try:
+            store.copy_file(cp_src, cp_race, overwrite=False, chunk_size=32768)
+            check("copy_file overwrite=False fallback refuses concurrent creator", False)
+        except FileExistsError:
+            check("copy_file overwrite=False fallback never overwrites concurrent file",
+                  cp_race.read_bytes() == b"raced-winner" and not list(tmp_root.glob(".*race.bin*")))
+
+    # fails safely if source changes while copying
+    cp_mut = tmp_root / "mut_src.bin"
+    cp_mut.write_bytes(b"A" * 65536)
+    cp_mut_dst = tmp_root / "mut_dst.bin"
+    real_verify = store._verify_copy
+    def _mutate_during_verify(path, exp_sz, exp_h, cs):
+        cp_mut.write_bytes(b"B" * 65536)
+        return real_verify(path, exp_sz, exp_h, cs)
+    with patch.object(store, "_verify_copy", side_effect=_mutate_during_verify):
+        try:
+            store.copy_file(cp_mut, cp_mut_dst, chunk_size=16384)
+            check("copy_file fails when source changes during copy", False)
+        except OSError:
+            check("copy_file aborts cleanly when source changes during copy",
+                  not cp_mut_dst.exists() and not list(tmp_root.glob(".*mut_dst.bin*")))
+
+    # fails safely if copy is corrupted before verification
+    cp_corrupt_dst = tmp_root / "corrupt_dst.bin"
+    def _corrupt_before_verify(path, exp_sz, exp_h, cs):
+        with open(path, "r+b") as cf:
+            cf.seek(0)
+            cf.write(b"\x00" if cf.read(1) != b"\x00" else b"\xff")
+        return real_verify(path, exp_sz, exp_h, cs)
+    with patch.object(store, "_verify_copy", side_effect=_corrupt_before_verify):
+        try:
+            store.copy_file(cp_src, cp_corrupt_dst, chunk_size=32768)
+            check("copy_file detects corrupt temp copy during verification", False)
+        except OSError:
+            check("copy_file rejects corrupt temp copy and cleans up",
+                  not cp_corrupt_dst.exists() and not list(tmp_root.glob(".*corrupt_dst.bin*")))
+
     # ======================================================================================== shell importability
     sys.path.insert(0, str(ROOT / "shell"))
     import huginn_system as hsys  # noqa: E402
@@ -194,6 +341,8 @@ try:
     ALLOWED_REPLACE = {
         # Canonical helper + its damaged-file quarantine
         ("apps/huginn_store.py", "write_bytes"): "canonical safe-save helper",
+        ("apps/huginn_store.py", "staged_write"): "canonical streaming safe-save context manager",
+        ("apps/huginn_store.py", "copy_file"): "canonical verified safe file copy",
         ("apps/huginn_store.py", "read_json"): "quarantines unreadable JSON aside (move, not write)",
         # Streaming network / IPC downloads to .part
         ("apps/huginn_ai.py", "download_local"): "streaming multi-GB GGUF model download with resume and SHA-256",
