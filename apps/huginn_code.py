@@ -5594,7 +5594,13 @@ def advice(sky: Sky) -> str:
         if self._lsp_trust_wait:
             self._lsp_deferred = getattr(self, "_lsp_deferred", set()) | {self._lsp_trust_wait}
             self._lsp_trust_wait = None
+        key, _, root = getattr(self, "_trust_wait", None) or (None, None, None)
         self._trust_wait = None
+        self._defer_godot(key, root)
+
+    def _defer_godot(self, key, root) -> None:
+        if key and root and key == self._cmd_key(hb.godot_trust_text(root), root):
+            self._godot_no = getattr(self, "_godot_no", set()) | {str(root)}
 
     @Slot()
     def changeLanguageTrust(self) -> None:
@@ -5631,8 +5637,8 @@ def advice(sky: Sky) -> str:
             return
         key, retry, root = getattr(self, "_trust_wait", None) or (None, None, None)
         self._trust_wait = None
-        if not yes and key and root and key == self._cmd_key(hb.godot_trust_text(root), root):
-            self._godot_no = getattr(self, "_godot_no", set()) | {str(root)}     # (not asked again this session)
+        if not yes:
+            self._defer_godot(key, root)
         if yes and key:
             got = [k for k in self._state.get("allowed", []) if isinstance(k, str) and k != key] + [key]
             self._state["allowed"] = got[-1000:]
