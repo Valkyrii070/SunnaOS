@@ -218,7 +218,7 @@ class Photos(QObject):
     edit = Property("QVariantMap", lambda self: dict(self._session.edit) if self._session else {}, notify=editReady)
     canUndo = Property(bool, lambda self: bool(self._session and self._session.history), notify=editReady)
     canRedo = Property(bool, lambda self: bool(self._session and self._session.future), notify=editReady)
-    hasOriginal = Property(bool, lambda self: bool(self._session and self._pe.original_state(self._session.path) == "ours"), notify=editReady)
+    hasOriginal = Property(bool, lambda self: bool(self._session and self._session.has_original), notify=editReady)
     shapeAspect = Property(float, lambda self: (lambda w, h: w / h if h else 1.0)(*self._session.shape_size()) if self._session else 1.0, notify=editReady)
     filters = Property("QVariantList", lambda self: [{"id": k, "name": v} for k, v in (self._pe.FILTER_NAMES.items() if self._pe else [])], constant=True)
 

@@ -282,6 +282,26 @@ try:
         t1.join(timeout=10)
         t2.join(timeout=10)
 
+    # stopped just after the original was copied, before its mark: the two files are the same, so it can be trusted
+    p_gap, b_gap = make_photo("gap.png")
+    k_gap = pe.original_of(str(p_gap))
+    shutil.copy2(p_gap, k_gap)
+    check("an unmarked original that's identical to the photo is confirmed", pe.original_state(str(p_gap)) == "ours")
+    pe.save_edit(str(p_gap), {**pe.blank(), "turns": 1})
+    check("so the photo can still be edited and reverted", pe.revert(str(p_gap)) and p_gap.read_bytes() == b_gap)
+
+    # the original is read through once when editing starts, not at every move of a slider
+    pe.save_edit(str(p_gap), {**pe.blank(), "turns": 1})
+    from PySide6.QtCore import QCoreApplication
+    app = QCoreApplication.instance() or QCoreApplication([])
+    import huginn_app_photos
+    photos = huginn_app_photos.Photos.__new__(huginn_app_photos.Photos)
+    huginn_app_photos.QObject.__init__(photos)
+    photos._pe, photos._version, photos._session = pe, 0, pe.Session(str(p_gap))
+    with patch.object(pe, "_file_info", side_effect=AssertionError("read again")):
+        photos.dragEdit("exposure", 0.2)
+        check("moving a slider doesn't read the original again", photos.hasOriginal is True)
+
     check("two concurrent edits of one photo never overlap and neither fails",
           not errors and max_active[0] == 1 and pe.original_state(str(p_conc)) == "ours"
           and pe.original_of(str(p_conc)).read_bytes() == b_conc,

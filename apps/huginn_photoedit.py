@@ -294,8 +294,11 @@ def original_state(path: str) -> str:
     if not keep.exists():
         return "none"
     data = _read_note(_note_of(keep))
-    if data is None:
-        return "unconfirmed"
+    if data is None:                                         # (stopped between the copy and its mark: the two are still the same)
+        try:
+            return "ours" if os.path.getsize(keep) == os.path.getsize(path) and _file_info(keep) == _file_info(Path(path)) else "unconfirmed"
+        except OSError:
+            return "unconfirmed"
     if "orig_size" in data or "orig_sha256" in data:
         if type(data.get("orig_size")) is not int or not isinstance(data.get("orig_sha256"), str):
             return "unconfirmed"
@@ -459,7 +462,8 @@ class Session:
     def __init__(self, path: str, edit: dict = None):
         self.path = path
         keep = original_of(path)
-        source = keep if original_state(path) == "ours" else Path(path)
+        self.has_original = original_state(path) == "ours"          # (looked at once: it reads the whole original)
+        source = keep if self.has_original else Path(path)
         with Image.open(source) as img:
             img = ImageOps.exif_transpose(img)
             self.size = img.size

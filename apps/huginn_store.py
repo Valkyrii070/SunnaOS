@@ -88,7 +88,7 @@ def write_bytes(path, data: bytes, mode=0o600, *, preserve_mode: bool = False, f
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".saving")
     try:
         try:
-            os.fchmod(fd, target_mode)
+            _set_mode(fd, target_mode)
             with os.fdopen(fd, "wb") as f:
                 fd = -1
                 f.write(data)
@@ -126,6 +126,16 @@ def write_json(path, data, mode=0o600, indent=None, *, ensure_ascii: bool = Fals
     if trailing_newline:
         text += "\n"
     write_text(path, text, mode=mode, preserve_mode=preserve_mode, follow_symlink=follow_symlink)
+
+
+def _set_mode(fd: int, mode: int) -> None:
+    """fchmod, except where the place has no permissions to set (a network share): the save goes on without. The
+    temporary file starts out private (0600), so this never leaves a file more open than was asked for."""
+    try:
+        os.fchmod(fd, mode)
+    except OSError as err:
+        if err.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS):
+            raise
 
 
 def _fsync_dir(folder: Path) -> None:
@@ -172,7 +182,7 @@ def staged_write(path, mode=0o600, *, preserve_mode: bool = False, follow_symlin
         yield tmp
         sfd = os.open(tmp_str, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
         try:
-            os.fchmod(sfd, target_mode)
+            _set_mode(sfd, target_mode)
             os.fsync(sfd)
         finally:
             os.close(sfd)
@@ -271,9 +281,10 @@ def copy_file(src, dst, *, mode=None, preserve_mode: bool = False, preserve_time
                 _source_unchanged(src, sf.fileno(), st_before, copied)
             mfd = os.open(tmp_str, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
             try:
-                os.fchmod(mfd, target_mode)
+                _set_mode(mfd, target_mode)
                 if preserve_times:
-                    os.utime(tmp_str, ns=(st_before.st_atime_ns, st_before.st_mtime_ns))
+                    with contextlib.suppress(OSError):          # (the copy is what matters, not its date)
+                        os.utime(tmp_str, ns=(st_before.st_atime_ns, st_before.st_mtime_ns))
                 os.fsync(mfd)
             finally:
                 os.close(mfd)

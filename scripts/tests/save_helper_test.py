@@ -238,6 +238,19 @@ try:
         check(f"staged_write cleans up when {label} fails",
               failed_as_expected and sw_path.read_bytes() == b"synced-stage" and not leftovers, (failed_as_expected, leftovers))
 
+    # a network share (gvfs) has no permissions to set: the save goes on, where a real refusal still stops it
+    nochmod = tmp_root / "share.docx"
+    nochmod.write_bytes(b"old")
+    with patch("os.fchmod", side_effect=OSError(errno.ENOTSUP, "Operation not supported")):
+        with store.staged_write(nochmod, mode=None, preserve_mode=True) as tmp:
+            tmp.write_bytes(b"staged")
+        staged = nochmod.read_bytes()
+        store.write_bytes(nochmod, b"whole", mode=None)
+        store.copy_file(nochmod, tmp_root / "share-copy.docx", preserve_mode=True, overwrite=False)
+    check("a place that can't set permissions can still be saved to, and never more openly",
+          staged == b"staged" and nochmod.read_bytes() == b"whole" and (tmp_root / "share-copy.docx").read_bytes() == b"whole"
+          and stat.S_IMODE(os.stat(nochmod).st_mode) == 0o600)
+
     # ======================================================================================== copy_file
     cp_src = tmp_root / "src.bin"
     cp_payload = os.urandom(150_000)
