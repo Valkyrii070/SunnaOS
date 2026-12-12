@@ -379,8 +379,6 @@ try:
         ("apps/huginn_looks.py", "save_live"): "shutil.copyfile of wallpaper image/video",
         ("apps/huginn_looks.py", "set_app_icon"): "QImage.save custom app icon PNG",
         ("apps/huginn_osupdate.py", "_put"): "shutil.copyfile branch for installing system files from kit",
-        ("apps/huginn_photoedit.py", "save_edit"): "PIL Image.save photo export",
-        ("apps/huginn_photoedit.py", "revert"): "shutil.copy2 revert from original",
         ("apps/huginn_pptx.py", "write"): "streaming ZipFile .pptx writer",
         ("apps/huginn_recent.py", "note"): "GLib.BookmarkFile.to_file writer",
         ("apps/huginn_signind.py", "copy_as"): "forked privilege-dropped streaming file copy with chown",

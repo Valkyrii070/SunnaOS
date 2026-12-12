@@ -218,7 +218,7 @@ class Photos(QObject):
     edit = Property("QVariantMap", lambda self: dict(self._session.edit) if self._session else {}, notify=editReady)
     canUndo = Property(bool, lambda self: bool(self._session and self._session.history), notify=editReady)
     canRedo = Property(bool, lambda self: bool(self._session and self._session.future), notify=editReady)
-    hasOriginal = Property(bool, lambda self: bool(self._session and self._pe.original_of(self._session.path).exists()), notify=editReady)
+    hasOriginal = Property(bool, lambda self: bool(self._session and self._pe.original_state(self._session.path) == "ours"), notify=editReady)
     shapeAspect = Property(float, lambda self: (lambda w, h: w / h if h else 1.0)(*self._session.shape_size()) if self._session else 1.0, notify=editReady)
     filters = Property("QVariantList", lambda self: [{"id": k, "name": v} for k, v in (self._pe.FILTER_NAMES.items() if self._pe else [])], constant=True)
 
@@ -237,11 +237,15 @@ class Photos(QObject):
             if self._pe.too_large(path):
                 self._back_call(lambda: self.failed.emit(f"This picture is larger than {self._pe.MOST_PIXELS // 1_000_000} megapixels, more than Photos edits."))
                 return
-            if not self._pe.still_ours(path):                 # a different picture at this path now: its old edit goes
+            state = self._pe.original_state(path)
+            if state == "changed":                            # a different picture at this path now: its old edit goes
                 self._pe.forget_original(path)
                 self._back_call(lambda: self._edits.pop(path, None))
+            elif state == "unconfirmed":
+                self._back_call(lambda: self.failed.emit(
+                    "The kept original for this picture couldn't be confirmed, so it was left untouched. Use Save as Copy to keep edits."))
             try:
-                session = self._pe.Session(path, self._edits.get(path) if self._pe.still_ours(path) else None)
+                session = self._pe.Session(path, self._edits.get(path) if state == "ours" else None)
             except (OSError, ValueError) as err:
                 self._back_call(lambda why=str(err): self.failed.emit(f"Couldn't open the picture for editing: {why}"))
                 return
@@ -409,12 +413,12 @@ class Photos(QObject):
     @Slot()
     def revertOriginal(self) -> None:
         """Throw away every edit ever made to the picture being edited, back to the file as it first came."""
-        if not self._session:
+        if not self._session or self._saving:
             return
         path = self._session.path
         try:
             self._pe.revert(path)
-        except OSError as err:
+        except (OSError, ValueError) as err:
             self.failed.emit(f"Couldn't put the original back: {err}")
             return
         self._edits.pop(path, None)

@@ -8,16 +8,23 @@ numbers as they were, and "Revert to Original" puts the original back.
 The picture on screen while you edit is a smaller copy, worked out in a moment; Done applies the same numbers to the
 full-size original (numpy and Pillow do the work).
 """
+import contextlib
 import hashlib
 import json
 import math
 import os
-import shutil
 import threading
 from pathlib import Path
 
+try:
+    import fcntl
+except ImportError:                                        # pragma: no cover (non-POSIX)
+    fcntl = None
+
 import numpy as np
 from PIL import Image, ImageFilter, ImageOps
+
+import huginn_store
 
 DATA_HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn"
 ORIGINALS = DATA_HOME / "photos" / "originals"
@@ -208,6 +215,8 @@ def auto_enhance(img: Image.Image) -> dict:
 
 # ------------------------------------------------------------------------------------------- keeping originals and edits
 MOST_PIXELS = 120_000_000                 # a picture larger than this isn't edited (each step holds several full copies)
+_LOCKS_GUARD = threading.Lock()
+_PHOTO_LOCKS = {}
 
 
 def original_of(path: str) -> Path:
@@ -215,31 +224,121 @@ def original_of(path: str) -> Path:
     return ORIGINALS / (digest + Path(path).suffix.lower())
 
 
+def _note_of(keep: Path) -> Path:
+    return keep.with_name(keep.name + ".json")
+
+
+@contextlib.contextmanager
+def _photo_lock(path: str):
+    """Serialise edits, reverts and original clean-up for one photo across threads and processes."""
+    key = os.path.realpath(path)
+    with _LOCKS_GUARD:
+        tlock = _PHOTO_LOCKS.setdefault(key, threading.Lock())
+    with tlock:
+        if fcntl is None:
+            yield
+            return
+        keep = original_of(path)
+        keep.parent.mkdir(parents=True, exist_ok=True)
+        lock_path = keep.parent / f".{keep.stem}.lock"
+        fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+def _file_info(path: Path) -> tuple:
+    h = hashlib.sha256()
+    size = 0
+    with open(path, "rb") as fh:
+        while True:
+            chunk = fh.read(1024 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+            size += len(chunk)
+    return size, h.hexdigest()
+
+
 def _mark(path) -> dict:
     st = os.stat(path)
     return {"size": st.st_size, "mtime": st.st_mtime_ns}
 
 
-def still_ours(path: str) -> bool:
-    """Is the file at `path` still the one the last edit wrote? (Something else may have put a different picture
-    there since: a sync, Files, another editor. Then the original kept for it belongs to a picture that's gone.)"""
-    keep = original_of(path)
-    note = keep.with_name(keep.name + ".json")
-    if not keep.exists():
-        return True
+def _read_note(note: Path):
+    """Return the parsed mark dict if valid, or None if missing, unreadable or damaged."""
     try:
-        return json.loads(note.read_text()) == _mark(path)
+        data = json.loads(note.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return True                                              # (kept before this check existed: trusted, as it was)
+        return None
+    if not isinstance(data, dict):
+        return None
+    if type(data.get("size")) is not int or type(data.get("mtime")) is not int:
+        return None
+    return data
 
 
-def forget_original(path: str) -> None:
+def original_state(path: str) -> str:
+    """State of the kept original for `path`:
+      - 'none': no kept original exists yet;
+      - 'ours': kept original and its mark are intact and match `path` (including legacy marks and crash-pending edits);
+      - 'changed': mark is readable and valid, and `path` was replaced by a different file elsewhere;
+      - 'unconfirmed': kept original exists, but its mark is missing/unreadable or the kept copy fails verification.
+    """
     keep = original_of(path)
-    for f in (keep, keep.with_name(keep.name + ".json")):
+    if not keep.exists():
+        return "none"
+    data = _read_note(_note_of(keep))
+    if data is None:
+        return "unconfirmed"
+    if "orig_size" in data or "orig_sha256" in data:
+        if type(data.get("orig_size")) is not int or not isinstance(data.get("orig_sha256"), str):
+            return "unconfirmed"
+        try:
+            ksz, khash = _file_info(keep)
+        except OSError:
+            return "unconfirmed"
+        if ksz != data["orig_size"] or khash != data["orig_sha256"]:
+            return "unconfirmed"
+    try:
+        cur = _mark(path)
+    except OSError:
+        return "unconfirmed"
+    if data["size"] == cur["size"] and data["mtime"] == cur["mtime"]:
+        return "ours"
+    if type(data.get("pending_size")) is int and isinstance(data.get("pending_sha256"), str) and cur["size"] == data["pending_size"]:
+        try:
+            psz, phash = _file_info(Path(path))
+        except OSError:
+            return "unconfirmed"
+        if psz == data["pending_size"] and phash == data["pending_sha256"]:
+            return "ours"
+    return "changed"
+
+
+def still_ours(path: str) -> bool:
+    """Is the file at `path` still the one the last edit wrote (or unedited)? Never blindly trusts a kept original
+    whose mark is missing or unreadable."""
+    return original_state(path) in ("none", "ours")
+
+
+def _forget_original_unlocked(path: str) -> None:
+    keep = original_of(path)
+    for f in (keep, _note_of(keep)):
         try:
             f.unlink()
         except OSError:
             pass
+
+
+def forget_original(path: str) -> None:
+    with _photo_lock(path):
+        _forget_original_unlocked(path)
 
 
 def too_large(path: str) -> bool:
@@ -252,63 +351,106 @@ def too_large(path: str) -> bool:
 
 def save_edit(path: str, edit: dict, as_copy: str = "") -> str:
     """Apply the edit to the full-size original and write it. Returns the file written."""
-    if too_large(path):
-        raise ValueError(f"it's larger than {MOST_PIXELS // 1_000_000} megapixels, more than Photos edits")
-    keep = original_of(path)
-    if keep.exists() and not still_ours(path):
-        forget_original(path)                                       # a different picture now: it's the original
-    if not as_copy and not keep.exists():
-        keep.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(path, keep)                                    # the first edit: put the original aside
-    source = keep if keep.exists() else Path(path)
-    with Image.open(source) as img:
-        exif = img.info.get("exif")
-        icc = img.info.get("icc_profile")
-        out = render(img, edit)
-    target = Path(as_copy or path)
-    suffix = target.suffix.lower()
-    kw = {}
-    if suffix in (".jpg", ".jpeg"):
-        out = out.convert("RGB")
-        kw = {"quality": 94, "subsampling": 1, "optimize": True}
-    elif suffix == ".webp":
-        kw = {"quality": 94}
-    if exif and suffix in (".jpg", ".jpeg", ".webp", ".png"):
-        try:                                                        # turned upright already: say so in the EXIF
-            from PIL import Image as _I
-            ex = _I.Exif()
-            ex.load(exif)
-            ex[0x0112] = 1
-            kw["exif"] = ex.tobytes()
-        except Exception:                                           # noqa: BLE001
-            pass
-    if icc:
-        kw["icc_profile"] = icc
-    part = target.with_name(f".{target.name}.saving{suffix}")
-    try:
-        out.save(part, **kw)
-        os.replace(part, target)
-    except BaseException:
-        part.unlink(missing_ok=True)
-        raise
-    if not as_copy:
-        keep.with_name(keep.name + ".json").write_text(json.dumps(_mark(target)))
-    return str(target)
+    with _photo_lock(path):
+        if too_large(path):
+            raise ValueError(f"it's larger than {MOST_PIXELS // 1_000_000} megapixels, more than Photos edits")
+        keep = original_of(path)
+        note = _note_of(keep)
+        state = original_state(path)
+        if state == "changed":
+            _forget_original_unlocked(path)                          # a different picture now: it's the original
+            state = "none"
+        if state == "unconfirmed" and not as_copy:
+            raise ValueError("the kept original couldn't be confirmed (its record is missing or damaged), so the "
+                             "picture wasn't overwritten and the kept copy was left untouched")
+        created_keep = False
+        orig_size, orig_sha256 = None, None
+        prev_mark = None
+        try:
+            if not as_copy:
+                prev_mark = _mark(path)
+                if state == "none":
+                    orig_size, orig_sha256 = huginn_store.copy_file(
+                        path, keep, mode=0o600, preserve_mode=True, preserve_times=True, verify=True, overwrite=False,
+                    )
+                    created_keep = True
+                    huginn_store.write_json(note, {**prev_mark, "orig_size": orig_size, "orig_sha256": orig_sha256}, mode=0o600)
+                    state = "ours"
+                else:
+                    existing = _read_note(note) or {}
+                    if type(existing.get("orig_size")) is int and isinstance(existing.get("orig_sha256"), str):
+                        orig_size, orig_sha256 = existing["orig_size"], existing["orig_sha256"]
+                    else:
+                        orig_size, orig_sha256 = _file_info(keep)
+            source = keep if state == "ours" else Path(path)
+            with Image.open(source) as img:
+                exif = img.info.get("exif")
+                icc = img.info.get("icc_profile")
+                out = render(img, edit)
+            target = Path(as_copy or path)
+            suffix = target.suffix.lower()
+            kw = {}
+            if suffix in (".jpg", ".jpeg"):
+                out = out.convert("RGB")
+                kw = {"quality": 94, "subsampling": 1, "optimize": True}
+            elif suffix == ".webp":
+                kw = {"quality": 94}
+            if exif and suffix in (".jpg", ".jpeg", ".webp", ".png"):
+                try:                                                # turned upright already: say so in the EXIF
+                    from PIL import Image as _I
+                    ex = _I.Exif()
+                    ex.load(exif)
+                    ex[0x0112] = 1
+                    kw["exif"] = ex.tobytes()
+                except Exception:                                   # noqa: BLE001
+                    pass
+            if icc:
+                kw["icc_profile"] = icc
+            with huginn_store.staged_write(target, mode=None, preserve_mode=True, follow_symlink=False,
+                                           suffix=f".saving{suffix}") as tmp:
+                out.save(str(tmp), **kw)
+                if not as_copy:
+                    pending_size, pending_sha256 = _file_info(tmp)
+                    huginn_store.write_json(
+                        note,
+                        {**prev_mark, "orig_size": orig_size, "orig_sha256": orig_sha256,
+                         "pending_size": pending_size, "pending_sha256": pending_sha256},
+                        mode=0o600,
+                    )
+        except BaseException:
+            if created_keep and prev_mark is not None:
+                try:
+                    if _mark(path) == prev_mark:
+                        _forget_original_unlocked(path)
+                except OSError:
+                    pass
+            raise
+        if not as_copy:
+            huginn_store.write_json(note, {**_mark(target), "orig_size": orig_size, "orig_sha256": orig_sha256}, mode=0o600)
+        return str(target)
 
 
 def revert(path: str) -> bool:
-    keep = original_of(path)
-    if not keep.exists():
-        return False
-    if not still_ours(path):
-        # (the original of an earlier picture was put back over whatever is there now)
-        forget_original(path)
-        raise ValueError("the picture was changed elsewhere since it was edited, so its old original isn't put back over it")
-    part = Path(path).with_name(f".{Path(path).name}.reverting")
-    shutil.copy2(keep, part)
-    os.replace(part, path)
-    forget_original(path)
-    return True
+    with _photo_lock(path):
+        keep = original_of(path)
+        state = original_state(path)
+        if state == "none":
+            return False
+        if state == "unconfirmed":
+            raise ValueError("the kept original couldn't be confirmed (its record is missing or damaged), so the "
+                             "picture wasn't overwritten and the kept copy was left untouched")
+        if state == "changed":
+            # (the original of an earlier picture was put back over whatever is there now)
+            _forget_original_unlocked(path)
+            raise ValueError("the picture was changed elsewhere since it was edited, so its old original isn't put back over it")
+        try:
+            with Image.open(keep) as probe:
+                probe.verify()
+        except Exception as err:                                    # noqa: BLE001  (never overwrite a good photo with a damaged copy)
+            raise ValueError(f"the kept original appears damaged ({err}), so the picture wasn't overwritten and the kept copy was left untouched") from err
+        huginn_store.copy_file(keep, path, mode=None, preserve_mode=True, preserve_times=True, verify=True, overwrite=True)
+        _forget_original_unlocked(path)
+        return True
 
 
 class Session:
@@ -317,7 +459,8 @@ class Session:
     def __init__(self, path: str, edit: dict = None):
         self.path = path
         keep = original_of(path)
-        with Image.open(keep if keep.exists() else path) as img:
+        source = keep if original_state(path) == "ours" else Path(path)
+        with Image.open(source) as img:
             img = ImageOps.exif_transpose(img)
             self.size = img.size
             self.small = img.convert("RGBA" if img.mode in ("RGBA", "LA", "P") else "RGB")
