@@ -111,6 +111,8 @@ When running Clips tests in this WSL environment, the 2 missing-file checks in r
 ### Lint
 - Everything (ruff + shellcheck + clippy; each skipped if not installed): `scripts/lint.sh`
 - What CI enforces (job `lint`):
+  `ruff check --no-cache apps shell tokens scripts config/overlay` (the version pinned in `scripts/ci-lint-requirements.txt`),
+  then
   `flake8 --select=F --extend-ignore=F541 --exclude=__pycache__ apps shell tokens scripts`
   plus `bash -n` / `sh -n` on `config/hooks/*.sh scripts/*.sh config/overlay/usr/bin/* config/overlay/usr/libexec/* config/overlay/usr/libexec/*/*`.
 - Ruff alone (scripts/lint.sh): `ruff check --no-cache apps shell scripts config/overlay`
