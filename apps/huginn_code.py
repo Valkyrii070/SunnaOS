@@ -3,6 +3,7 @@ underneath, Git built in, search across the project, and language servers (the s
 completions, live problems and go-to-definition.
 
 Opening a file when Code is already running hands it to the open window (one Code at a time)."""
+import base64
 import fnmatch
 import hashlib
 import itertools
@@ -16,7 +17,9 @@ import tempfile
 import subprocess
 import threading
 import time
+import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from PySide6.QtCore import (Property, QFileSystemWatcher, QKeyCombination, QObject, QProcess, QSizeF, QStandardPaths, Qt, QTimer, QUrl, Signal, Slot)
 from PySide6.QtGui import QColor, QFont, QImage, QKeySequence, QPainter, QSyntaxHighlighter, QTextCharFormat, QTextCursor, QTextLayout
@@ -146,15 +149,28 @@ def built_program(doc_path: str) -> str:
 UNSAVED = STATE.with_name("code-unsaved")                 # work you hadn't saved, kept through a quit or a crash: one file per document
 STASH_LIMIT = 4 * 1024 * 1024
 TOOLS_HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn" / "code-tools"
-EXTRA_BIN = [str(TOOLS_HOME / "bin"), "/usr/lib/qt6/bin", "/usr/lib/go/bin"]
+NPM_REGISTRY = "https://registry.npmjs.org"
+TYPESCRIPT_TOOLS = {
+    "typescript": ("5.9.3", "sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==",
+                   {"tsc": "bin/tsc", "tsserver": "bin/tsserver"}),
+    "typescript-language-server": ("4.4.1", "sha512-vEvDw+cjY75afMN2rhx0z8sQtFDAUHoBniksBmB6NUZlDt0rEIwQq01VMiqyXFm9uZwcED2475cmDeXxoDHleg==",
+                                   {"typescript-language-server": "lib/cli.mjs"}),
+}
+CSHARP_LS_VERSION = "0.28.0"
+CSHARP_LS_SHA512 = "oTi5yPnendY0PpsNDI9NUWN7un44YGt8Kwix2R6O76OfEhIwV/ZiX0JYErQ2HlKEG9KFZwTsEn/1AUTOBRcKmQ=="
+CSHARP_LS_URL = f"https://api.nuget.org/v3-flatcontainer/csharp-ls/{CSHARP_LS_VERSION}/csharp-ls.{CSHARP_LS_VERSION}.nupkg"
+TYPESCRIPT_DIR = "typescript-5.9.3-lsp-4.4.1"
+CSHARP_DIR = f"csharp-ls-{CSHARP_LS_VERSION}"
+EXTRA_BIN = [str(TOOLS_HOME / TYPESCRIPT_DIR / "node_modules" / ".bin"), str(TOOLS_HOME / CSHARP_DIR),
+             str(TOOLS_HOME / "bin"), "/usr/lib/qt6/bin", "/usr/lib/go/bin"]
 LANG_PACKS = {
     "Python": {"apt": ["python3-pylsp", "python3-pyflakes", "python3-autopep8"], "tools": ["python3"]},
     "C": {"apt": ["clangd", "build-essential", "gdb"], "tools": ["cc"]},
     "C++": {"apt": ["clangd", "build-essential", "gdb"], "tools": ["c++"]},
     "Rust": {"apt": ["rustc", "cargo", "rust-src", "gdb"], "tools": ["cargo"]},
     "Go": {"apt": ["golang-go", "gopls"], "tools": ["go"]},
-    "JavaScript": {"apt": ["nodejs", "npm"], "npm": ["typescript", "typescript-language-server"], "tools": ["node"]},
-    "TypeScript": {"apt": ["nodejs", "npm"], "npm": ["typescript", "typescript-language-server", "tsx"], "tools": ["node"]},
+    "JavaScript": {"apt": ["nodejs", "npm"], "typescript": True, "tools": ["node"]},
+    "TypeScript": {"apt": ["nodejs", "npm"], "typescript": True, "npm": ["tsx"], "tools": ["node"]},
     "Java": {"apt": ["default-jdk"], "tools": ["javac"]},
     "Shell": {"apt": ["shellcheck", "nodejs", "npm"], "npm": ["bash-language-server"], "tools": ["bash"]},
     "HTML": {"apt": ["nodejs", "npm"], "npm": ["vscode-langservers-extracted"], "tools": []},
@@ -190,6 +206,87 @@ TEMPLATES = {
 }
 # the first-named file for languages whose files are known by name, not by an ending
 NEW_NAMES = {"Make": "Makefile", "CMake": "CMakeLists.txt", "Docker": "Dockerfile", "Java": "Main.java"}
+
+
+def _install_tool_snapshot(home: Path, name: str, populate, files: tuple) -> None:
+    dest = home / name
+    if dest.is_dir() and all((dest / path).is_file() for path in files):
+        return
+    home.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=home, prefix=".install-") as tmp:
+        stage = Path(tmp) / "tools"
+        stage.mkdir()
+        populate(stage)
+        if not all((stage / path).is_file() for path in files):
+            raise OSError("The installer didn't put all the expected tools in place.")
+        try:
+            stage.rename(dest)
+        except OSError:
+            if not all((dest / path).is_file() for path in files):
+                raise
+
+
+def _run_tool_install(argv, stage, run, *, env=None):
+    done = run(argv, cwd=stage, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800, env=env)
+    if done.returncode:
+        tail = (done.stderr or done.stdout).strip().splitlines()
+        raise OSError("The package manager couldn't install the helper" + (f" ({tail[-1][:120]})" if tail else "") + ".")
+
+
+def _install_typescript_tools(npm: str, home: Path, run=subprocess.run) -> None:
+    def populate(stage):
+        versions = {name: pin[0] for name, pin in TYPESCRIPT_TOOLS.items()}
+        package = {"name": "forge-language-tools", "version": "1.0.0", "private": True, "dependencies": versions}
+        packages = {"": package}
+        for name, (version, integrity, bins) in TYPESCRIPT_TOOLS.items():
+            packages["node_modules/" + name] = {
+                "version": version, "resolved": f"{NPM_REGISTRY}/{name}/-/{name}-{version}.tgz", "integrity": integrity, "bin": bins,
+            }
+        (stage / "package.json").write_text(json.dumps(package, indent=2), encoding="utf-8")
+        (stage / "package-lock.json").write_text(json.dumps({**package, "lockfileVersion": 3, "packages": packages}, indent=2), encoding="utf-8")
+        _run_tool_install([npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--registry", NPM_REGISTRY], stage, run)
+
+    files = tuple(f"node_modules/.bin/{exe}" for _, _, bins in TYPESCRIPT_TOOLS.values() for exe in bins)
+    _install_tool_snapshot(home, TYPESCRIPT_DIR, populate, ("package-lock.json", *files))
+
+
+class _NuGetRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urlsplit(newurl)
+        if target.scheme != "https" or target.hostname != "api.nuget.org" or target.port not in (None, 443) or target.username is not None:
+            raise OSError("The C# helper download left the NuGet registry.")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _fetch_csharp_ls() -> bytes:
+    limit = 24 * 1024 * 1024
+    with urllib.request.build_opener(_NuGetRedirect()).open(CSHARP_LS_URL, timeout=120) as response:
+        data = response.read(limit + 1)
+    if len(data) > limit:
+        raise OSError("The C# helper download is too large.")
+    return data
+
+
+def _install_csharp_ls(dotnet: str, home: Path, run=subprocess.run, fetch=_fetch_csharp_ls) -> None:
+    def populate(stage):
+        data = fetch()
+        if base64.b64encode(hashlib.sha512(data).digest()).decode("ascii") != CSHARP_LS_SHA512:
+            raise OSError("The C# helper download couldn't be verified.")
+        from xml.sax.saxutils import quoteattr
+        feed = stage.parent / "feed"
+        feed.mkdir()
+        (feed / f"csharp-ls.{CSHARP_LS_VERSION}.nupkg").write_bytes(data)
+        config = stage.parent / "NuGet.Config"
+        config.write_text(f"<configuration><packageSources><clear/><add key=\"verified\" value={quoteattr(str(feed))}/>"
+                          "</packageSources></configuration>", encoding="utf-8")
+        env = dict(os.environ, DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_NOLOGO="1",
+                   NUGET_PACKAGES=str(stage.parent / "packages"))
+        _run_tool_install([dotnet, "tool", "install", "csharp-ls", "--tool-path", str(stage), "--version", CSHARP_LS_VERSION,
+                           "--configfile", str(config), "--no-cache"], stage, run, env=env)
+        (stage / "installed.json").write_text(json.dumps({"csharp-ls": {"version": CSHARP_LS_VERSION, "url": CSHARP_LS_URL,
+                                                                        "sha512": CSHARP_LS_SHA512}}, indent=2), encoding="utf-8")
+
+    _install_tool_snapshot(home, CSHARP_DIR, populate, ("installed.json", "csharp-ls"))
 
 
 def which(program: str):
@@ -3189,6 +3286,15 @@ def advice(sky: Sky) -> str:
             import sys as _sys
             _sys.path.insert(0, str(Path(__file__).resolve().parent))
             why = hb.install_pack(pack, self._installed)
+            if not why and pack.get("typescript"):
+                npm = shutil.which("npm")
+                if not npm:
+                    why = "npm isn't there, so the helper couldn't be fetched."
+                else:
+                    try:
+                        _install_typescript_tools(npm, TOOLS_HOME)
+                    except (OSError, subprocess.TimeoutExpired) as e:
+                        why = str(e)
             if not why and pack.get("npm"):
                 npm = shutil.which("npm")
                 if not npm:
@@ -3206,14 +3312,9 @@ def advice(sky: Sky) -> str:
                 dotnet = shutil.which("dotnet")
                 if not dotnet:
                     why = ".NET isn't there, so the helper couldn't be fetched."
-                for tool in pack.get("dotnet", []) if dotnet else []:
+                else:
                     try:
-                        (TOOLS_HOME / "bin").mkdir(parents=True, exist_ok=True)
-                        done = subprocess.run([dotnet, "tool", "install", "--tool-path", str(TOOLS_HOME / "bin"), tool], capture_output=True, text=True,
-                                              encoding="utf-8", errors="replace", timeout=1800, env=dict(os.environ, DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_NOLOGO="1"))
-                        if done.returncode != 0 and "already installed" not in (done.stdout + done.stderr):
-                            tail = (done.stderr or done.stdout).strip().splitlines()
-                            why = "The helper wasn't fetched" + (f" ({tail[-1][:120]})" if tail else "") + "."
+                        _install_csharp_ls(dotnet, TOOLS_HOME)
                     except (OSError, subprocess.TimeoutExpired) as e:
                         why = f"The helper wasn't fetched ({e})."
             self._lang_done.emit(lang, why)
