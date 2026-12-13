@@ -6404,3 +6404,20 @@ for the first 0.7 s of that page. The wait is a timer and not the time of day, b
 Wi-Fi comes up: a clock put back two hours would have left Install doing nothing for two hours.
 
 Tested offscreen in WSL (`press_rows_test`). Not tested: a visible window, a real screen reader, a real installation.
+
+## Integration wave: dragging out, and pictures into Writer and Sheets (2026-12-13)
+
+Screenshot and Easel have a handle that drags the whole picture to a folder or another app, offered as a copy only; a click on
+it copies the picture. Writer and Sheets take pictures dropped on them, and one Undo takes a drop back. Sheets keeps pictures
+in `.hsheet` and `.xlsx` files and prints them in PDFs (`huginn_sheet_pictures`). What another app only lent for a drag is
+copied by Clips and Tempo, into a Media folder beside their projects, so a project doesn't lose it.
+
+What can come in is a file anyone made. Dropped files and the pictures in `.xlsx` files go through `huginn_dropin`: ordinary
+local files only, limits on bytes and pixels, at most 20 at once, and nothing is fetched from anywhere. Pictures in `.hsheet`
+files get a smaller check (a PNG or JPEG inside the file, whole base64, a length limit) and aren't drawn first: one damaged
+inside may not show, but the workbook still opens and can be exported. A damaged one that can't be read is left out, and said.
+
+A JPEG or PNG is kept in a document as it was, unless it's on its side or larger than 2400 pixels. So a photo keeps its hidden
+details, including where it was taken, and whoever gets the document gets those too.
+
+Tested offscreen in WSL. Not tested: a drag between two real windows, and opening the Excel file in Excel itself.

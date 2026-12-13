@@ -166,7 +166,7 @@ Plus, for any of the apps above: **new** files `scripts/tests/<app>_*_test.py` /
 
 **Office contract.** `huginn_office` is ARCHITECT (§2): Notes, Photos and Documents (`huginn_app_*.py`) use its
 `demo_folder` and `write_atomic`. Files' thumbnails (`FileThumb` in `huginn_app_thumbs.py`) import four Office modules, so an
-Office worker must keep these names and their behaviour stable: `huginn_sheets.read_hsheet` (returns `(sheets, front)`),
+Office worker must keep these names and their behaviour stable: `huginn_sheets.read_hsheet` (returns `(sheets, front)`; `names` and `left_out` are optional lists it fills),
 `huginn_xlsx.read` (returns `(sheets, dropped)`), `huginn_sheet_engine.Book` (`.sheets`, `.raw`, `.value`) with
 `col_name`, `scalar` and `text`, and `huginn_slides_model.upgrade`, `slide_w`, `SLIDE_H` and `paint_slide`. No test
 covers these thumbnails yet, so run `python3 scripts/ci-smoke.py files` too, and say in the final message that the
