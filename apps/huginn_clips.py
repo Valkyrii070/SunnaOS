@@ -2658,7 +2658,7 @@ class Clips(QObject):
         self._demo, self._provider = demo, provider
         self.drag_shelf = huginn_dragout.Shelf(self, demo)
         self._colours = huginn_colour_panel.Colours(self, demo)
-        self._handoff = huginn_clips_edits.make(self)       # (pictures being edited in Easel)
+        self._handoff = huginn_clips_edits.make(self)       # (pictures being edited in Easel, sounds in Tempo)
         self._file = STORE / "project.json"                 # (the open project's file: set when it's opened)
         self._lock_fd, self._opened_elsewhere, self._seen, self._unsaved_new = -1, False, None, False
         self._backed_at = 0.0
@@ -3398,7 +3398,7 @@ class Clips(QObject):
 
     @Slot(str)
     def editElsewhere(self, media_id: str) -> None:
-        """Open a picture of the library in Easel; what's saved there shows in the film."""
+        """Open a picture of the library in Easel, or a sound in Tempo; what's saved there is in the film."""
         huginn_clips_edits.begin(self, media_id)
 
     bins = Property("QStringList", lambda self: self._p["bins"], notify=changed)

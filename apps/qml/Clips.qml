@@ -99,10 +99,10 @@ GlassWindow {
     Shortcut { sequence: "J"; enabled: win.keysFree; onActivated: Backend.shuttle(-1) }      // backwards, the same way
     Shortcut { sequence: ","; enabled: win.keysFree; onActivated: win.editIn("insert") }
     Shortcut { sequence: "."; enabled: win.keysFree; onActivated: win.editIn("overwrite") }
-    // a picture of the library, or of the picked clip, edited in the app that is made for it
-    function editApp(media) { var m = Backend.media.find(function (x) { return x.id === media }); return m && !m.missing && m.kind === "image" ? "Easel" : "" }
+    // a picture or sound of the library, or of the picked clip, edited in the app that is made for it
+    function editApp(media) { var m = Backend.media.find(function (x) { return x.id === media }); return !m || m.missing ? "" : m.kind === "image" ? "Easel" : m.kind === "audio" ? "Tempo" : "" }
     function editElsewhere(media) {
-        if (editApp(media) !== "") Backend.editElsewhere(media); else toast.say("Pick a picture in the library or on the timeline first.", true) }
+        if (editApp(media) !== "") Backend.editElsewhere(media); else toast.say("Pick a picture or a sound in the library or on the timeline first.", true) }
     Shortcut { sequence: "Ctrl+Shift+E"; enabled: win.keysFree; onActivated: win.editElsewhere(win.libPick || (win.hasClip && win.clip.media) || "") }
     Shortcut { sequence: "Ctrl+Shift+S"; enabled: win.keysFree; onActivated: Backend.saveFrame() }
     Shortcut { sequence: "Left"; enabled: win.keysFree; onActivated: Backend.step(-1) }
@@ -662,7 +662,7 @@ GlassWindow {
             Seg { visible: !win.libPick && !Backend.missingCount; text: "Make Proxies"; tip: "Light copies of 4K footage, so editing stays smooth"; onClicked: Backend.makeProxies() }
             Seg { objectName: "insertBtn"; visible: !!win.libPick; text: "Insert"; tip: "( , ) Put it in at the playhead; everything after moves along, on every track"; onClicked: win.editIn("insert") }
             Seg { objectName: "overwriteBtn"; visible: !!win.libPick; text: "Overwrite"; tip: "( . ) Put it in at the playhead, over what's there. With In and Out marked, it fills just that stretch"; onClicked: win.editIn("overwrite") }
-            Seg { objectName: "editLibBtn"; visible: win.editApp(win.libPick) !== ""; icon: "edit"; tip: "Edit in " + win.editApp(win.libPick) + " (Ctrl+Shift+E). Each time you save, the film shows the new version"
+            Seg { objectName: "editLibBtn"; visible: win.editApp(win.libPick) !== ""; icon: "edit"; tip: "Edit in " + win.editApp(win.libPick) + " (Ctrl+Shift+E). Each time you save, the film has the new version"
                 onClicked: win.editElsewhere(win.libPick) }
             Seg { visible: !!win.libPick; icon: "x"; tip: "Done picking"; onClicked: win.libPick = "" }
             // (there with something picked too, shorter: it went whenever a tile was clicked)
@@ -1233,7 +1233,7 @@ GlassWindow {
             Seg { objectName: "shotsBtn"; visible: win.hasClip && win.clip.kind === "media" && win.clip.mediaKind === "video"; text: "Find Shots"
                 tip: "Cut the picked clip wherever its footage cuts to another shot"; onClicked: Backend.cutAtShots(win.clip.id) }
             Seg { objectName: "editInBtn"; visible: win.hasClip && win.editApp(win.clip.media) !== ""; text: "Edit in " + win.editApp(win.clip.media)
-                tip: "Ctrl+Shift+E: open the picked clip's picture there. Each time you save, the film shows the new version; the original stays as it is"; onClicked: win.editElsewhere(win.clip.media) }
+                tip: "Ctrl+Shift+E: open what the picked clip shows or plays there. Each time you save, the film has the new version; the original stays as it is"; onClicked: win.editElsewhere(win.clip.media) }
             Seg { objectName: "pausesBtn"; visible: win.hasClip && win.clip.kind === "media" && !!win.clip.hasAudio; text: "Cut Pauses"
                 tip: "Take the pauses out of the picked clip's speech, closing up its track"; onClicked: Backend.removePauses(win.clip.id) } }
         Island { objectName: "trackIsland"; color: win.glass; border.color: win.glassLine

@@ -1,4 +1,4 @@
-"""A picture of Clips' library edited in Easel ("Edit in Easel"), and its new version shown in the film.
+"""A picture of Clips' library edited in Easel, or a sound in Tempo, and its new version used in the film.
 
 huginn_handoff does the work between the two apps. Here is what it means for a project: a library item (m3) shows another file
 from now on, everywhere it's used, in one step of Undo. New versions are kept beside what other apps lent (lent_media_folder),
@@ -12,12 +12,13 @@ from pathlib import Path
 import huginn_clips as hc
 import huginn_handoff
 
-APP_FOR = {"image": "easel"}                                      # which app edits which kind of library item
+APP_FOR = {"image": "easel", "audio": "tempo"}                    # which app edits which kind of library item
 
 
 def make(clips) -> huginn_handoff.Handoff:
     me = weakref.ref(clips)                                       # (Clips must be freed where it's let go of: see its engine)
-    handoff = huginn_handoff.Handoff(clips, hc.STORE / "edits", lambda: me()._file.parent, hc.lent_media_folder(), look=hc.probe)
+    handoff = huginn_handoff.Handoff(clips, hc.STORE / "edits", lambda: me()._file.parent, hc.lent_media_folder(), look=hc.probe,
+                                     least=lambda item: _item(me(), item).get("duration", 0.0))      # (no clip may reach past a sound's end)
     handoff.came.connect(lambda item, path, info, family: _came(me(), item, path, info, family))
     handoff.said.connect(clips.said)
     handoff.changed.connect(clips.changed)
@@ -70,4 +71,4 @@ def _came(clips, media_id: str, path: str, info: dict, family: list) -> None:
     item.update(info, path=path, size=hc.file_size(path), was=family[:-1])
     clips._refresh_media()
     clips._keep()
-    clips.said.emit(f"“{item['name']}” now shows what you saved in {title}. Undo brings the last one back.", False)
+    clips.said.emit(f"“{item['name']}” is now as you saved it in {title}. Undo brings the last one back.", False)

@@ -1,7 +1,7 @@
-"""Clips' "Edit in Easel", in its window: a picture goes to Easel as a copy with its layers, each save there shows in the film
-in one step of Undo, and nothing is mixed up when the film is undone, another project opened, or Clips closed meanwhile.
-Easel's own code opens and saves the copy, but its window and process are a stand-in. (What goes wrong between the two:
-handoff_test.py.)
+"""Clips' "Edit in Easel" and "Edit in Tempo", in its window: a picture goes to Easel as a copy with its layers, a sound to
+Tempo as a WAV. Each save there is in the film in one step of Undo, and nothing is mixed up when the film is undone, another
+project opened, or Clips closed meanwhile. Easel's and Tempo's own code opens and saves the copy, but their window and process
+are a stand-in. (What goes wrong between the two: handoff_test.py.)
 
     QT_QPA_PLATFORM=offscreen python3 scripts/tests/clips_edit_in_ui.py .
 """
@@ -29,6 +29,7 @@ import huginn_clips as hc  # noqa: E402
 import huginn_easel as ez  # noqa: E402
 import huginn_easel_ui as eu  # noqa: E402
 import huginn_handoff as hh  # noqa: E402
+import huginn_tempo_edit as te  # noqa: E402
 
 failures, complaints, finished, started = [], [], [], []
 qInstallMessageHandler(lambda _kind, _where, said: complaints.append(said) if ".qml" in said and "propertyCache" not in said else None)
@@ -129,7 +130,7 @@ def checks(engine):
     check("Save in Easel doesn't ask where", paint(easel, "#00ff00"))
     until(lambda: shows(first) == "#00ff00")
     check("…and the film shows the new picture, in one step of Undo", shows(first) == "#00ff00" and len(b._undo) == steps + 1, shows(first))
-    check("…and says so", any("now shows what you saved in Easel" in s for s in said), said)
+    check("…and says so", any("is now as you saved it in Easel" in s for s in said), said)
     check("…with its small picture made again", until(lambda: b._thumbs.get(first) and b._thumbs[first] != thumb), b._thumbs.get(first))
     check("…and the original file is as it was", Path(red).read_bytes() == before)
     b.undo()
@@ -170,10 +171,34 @@ def checks(engine):
     check("…and is saved with the project", next(m["path"] for m in saved if m["id"] == first) == b._root["media"][0]["path"])
     check("the other picture was never touched", shows(second) == "#0000ff")
 
+    b.newProject("With sound", "")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=440:duration=2", str(home / "Song.mp3")], check=True)
+    before = (home / "Song.mp3").read_bytes()
+    b.importFiles([str(home / "Song.mp3")])
+    until(lambda: b._root["media"])
+    sound = b._root["media"][0]
+    b.place(sound["id"], "", -1)
+    run(f'libPick = ""; Backend.pick("{b._p["clips"][0]["id"]}", false)')
+    n, long, reach = len(started), sound["duration"], b._p["clips"][0]["out"]
+    check("a sound picked on the timeline: Edit in Tempo", button.property("visible") and button.property("text") == "Edit in Tempo", button.property("text"))
+    QMetaObject.invokeMethod(button, "clicked")
+    until(lambda: len(started) > n)
+    doc = te.Doc.open(started[-1].file)
+    said.clear()
+    te.write_clip(doc.path, doc.clip, doc.info["kind"], doc.info["rate"], doc.info["bits"], doc.channels, 0, doc.clip.length // 2)
+    until(lambda: said)
+    now = b._root["media"][0]
+    check("saved in Tempo, half as long: the film has the new sound", now["path"].endswith("Song (edited).wav") and now["kind"] == "audio", (now, said))
+    check("…made up with silence, so nothing on the timeline moves", abs(now["duration"] - long) < 0.02 and b._p["clips"][0]["out"] == reach, (now["duration"], long))
+    check("…and the original is as it was", (home / "Song.mp3").read_bytes() == before)
+    b.undo()
+    check("…and one Undo brings it back", b._root["media"][0]["path"] == str(home / "Song.mp3"))
+    b.openProject(was)
+
     run('libPick = ""; Backend.pick("", false)')
     n = len(started)
     run('editElsewhere("")')
-    check("with no picture picked nothing is opened", len(started) == n)
+    check("with nothing picked nothing is opened", len(started) == n)
     os.remove(b._root["media"][1]["path"])
     said.clear()
     b.editElsewhere(second)
