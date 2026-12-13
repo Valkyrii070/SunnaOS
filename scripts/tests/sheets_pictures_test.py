@@ -179,6 +179,19 @@ def checks(engine):
     odd, dropped = hx.read(str(home / "odd.xlsx"))
     check("an Excel file with bad pictures opens without them, and says so", len(odd[0]["pictures"]) == 1 and odd[0]["raw"][(0, 0)] == "1" and "pictures and shapes" in dropped, dropped)
 
+    with_accent = red[:60] + "é" + red[61:]
+    for what, src in (("too few letters", red[:-1]), ("a letter that isn't base64", with_accent)):
+        (home / "hurt.hsheet").write_text(json.dumps({"format": "huginn-sheet-3", "front": 0, "sheets": [
+            {"name": "One", "cells": {"A1": "1"}, "pictures": [{"src": src, **place}, {"src": red, **place}]}]}))
+        said.clear()
+        b.open(str(home / "hurt.hsheet"))
+        check(f"a picture with {what}: left out, the sound one is kept", [p["src"] for p in pictures()] == [red] and b.raw(0, 0) == "1", len(pictures()))
+        until(lambda: said)
+        check("…and it's said", len(said) == 1 and said[0].startswith("A picture in “hurt.hsheet” couldn't be read"), said)
+        said.clear()
+        made = [b.export("xlsx"), b.export("pdf")]
+        check("…and the workbook still goes to Excel and PDF", all(m and Path(m).stat().st_size > 500 for m in made) and not said, (made, said))
+
     b.open(str(home / "values.csv"))
     drop("red.png")
     until(pictures)

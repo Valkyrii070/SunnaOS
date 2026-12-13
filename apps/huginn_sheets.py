@@ -1766,7 +1766,7 @@ class Sheets(FileList):
         if not self._leave_ok():                                # (the one in front couldn't be saved: it stays)
             return
         source = Path(path)
-        dropped, names = [], []
+        dropped, names, left_out = [], [], []
         try:
             kind, target = source.suffix.lower(), source
             if kind in self.OWN:
@@ -1787,7 +1787,7 @@ class Sheets(FileList):
                             sh["raw"][(r, c)] = v.strip()
                 sheets = [sh]
             elif kind == ".hsheet":
-                sheets, self._front_hint = read_hsheet(source.read_text(encoding="utf-8"), names)
+                sheets, self._front_hint = read_hsheet(source.read_text(encoding="utf-8"), names, left_out)
             else:
                 raise ValueError("Sheets doesn't open this kind of file")
         except (OSError, ValueError, KeyError, TypeError, AttributeError, csv.Error, xlsx.ConvertError) as err:
@@ -1806,6 +1806,12 @@ class Sheets(FileList):
         self._front(front if 0 <= front < len(self.book.sheets) else 0)
         self._opened(source, target, dropped)
         self.changed.emit()
+        if left_out:
+            many = sum(left_out)
+            words = (f"{'A picture' if many == 1 else f'{many} pictures'} in “{source.name}” couldn't be read and "
+                     f"{'was' if many == 1 else 'were'} left out. The file still holds {'it' if many == 1 else 'them'} until you change something.")
+            # a moment later: a file given at the start is opened before the window is there to say anything
+            QTimer.singleShot(0, self, lambda: self.failed.emit(words))
 
     @Slot()
     def create(self) -> None:
@@ -2019,8 +2025,9 @@ def write_hsheet(sheets: list, front: int, names=()) -> str:
                       indent=1, ensure_ascii=False)
 
 
-def read_hsheet(text: str, names=None) -> list:
-    """(sheets, the one in front). `names`: a list the workbook's named ranges are put in (files from before them have none)."""
+def read_hsheet(text: str, names=None, left_out=None) -> list:
+    """(sheets, the one in front). `names`: a list the workbook's named ranges are put in (files from before them have none).
+    `left_out`: a list that gets, for each sheet with pictures that can't be kept, how many."""
     data = json.loads(text)
     for n in data.get("names") or [] if names is not None else []:
         if isinstance(n, dict) and isinstance(n.get("name"), str) and se.valid_name(n["name"]) and isinstance(n.get("ref"), str):
@@ -2047,7 +2054,10 @@ def read_hsheet(text: str, names=None) -> list:
         if isinstance(flt, dict) and isinstance(flt.get("range"), list):
             sh["filter"] = {"range": [int(x) for x in flt["range"]], "hide": {int(k): list(v) for k, v in (flt.get("hide") or {}).items()}}
         sh["charts"] = [c for c in entry.get("charts") or [] if isinstance(c, dict) and c.get("range")]
-        sh["pictures"] = pictures_.clean_all(entry.get("pictures"))
+        pictures = entry.get("pictures")
+        sh["pictures"] = pictures_.clean_all(pictures)
+        if left_out is not None and isinstance(pictures, list) and len(pictures) > len(sh["pictures"]):
+            left_out.append(len(pictures) - len(sh["pictures"]))
         sh["merges"] = entry.get("merges") or []
         sh["rules"] = [r for r in (rules_.clean_rule(x) for x in entry.get("rules") or []) if r]
         sh["pivot"] = entry.get("pivot") if isinstance(entry.get("pivot"), dict) else None
