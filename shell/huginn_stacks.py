@@ -118,6 +118,15 @@ def store():
     return huginn_store
 
 
+def read_saved(path: Path, default):
+    saving = store()
+    try:
+        return saving.read_json(path, default, kind=type(default))
+    except (saving.Damaged, OSError) as err:
+        print(f"Could not read {path.name}: {err}", file=sys.stderr)
+        return default
+
+
 def _check_name(target: Path) -> None:
     if any(entry.name.casefold() == target.name.casefold() for entry in target.parent.iterdir()):
         raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), target.name)
@@ -395,9 +404,12 @@ class Stacks(QObject):
     def _read_cfg(self) -> dict:
         """What's chosen: the file's, with this dock's own changes that aren't in it yet."""
         try:
-            saved = self._later.read() if self._later is not None else json.loads(CONFIG.read_text(encoding="utf-8"))
+            saved = self._later.read() if self._later is not None else read_saved(CONFIG, {})
             return {**self._cfg, **{k: v for k, v in saved.items() if k in self._cfg}}
-        except (OSError, ValueError, AttributeError):
+        except ValueError:
+            self._later.change(lambda data: None)     # keep the damaged file under the writer's lock
+            return self._cfg
+        except (OSError, AttributeError):
             return self._cfg
 
     def _reload_cfg(self) -> None:
@@ -410,12 +422,16 @@ class Stacks(QObject):
         """One change, into stacks.json as it is by then (Settings changes it too), without the dock waiting for it."""
         if self._later is None:
             try:
-                self._later = store().Later(CONFIG, mode=None, indent=1, damaged=lambda err: dict(self._cfg),
+                self._later = store().Later(CONFIG, mode=None, indent=1, damaged=self._recover_cfg,
                                              failed=lambda err: print(f"Could not save the dock's stacks: {err}", file=sys.stderr))
             except ImportError:
                 return
         self._later.change(change)
         self._cfg = self._read_cfg()
+
+    def _recover_cfg(self, err) -> dict:
+        print(f"Could not read the dock's stacks: {err}", file=sys.stderr)
+        return dict(self._cfg)
 
     def _clear_old(self) -> None:
         """Clear out: downloads older than 30 days go to the Bin (only if turned on)."""

@@ -171,12 +171,17 @@ class Today(QObject):
 
     def _read_cfg(self) -> dict:
         """What's chosen: the file's, with changes made here that aren't in it yet."""
+        from huginn_stacks import read_saved
         try:
-            saved = self._later.read() if self._later is not None else json.loads(CONFIG.read_text(encoding="utf-8"))
+            saved = self._later.read() if self._later is not None else read_saved(CONFIG, {})
             clocks = saved.get("clocks", self._cfg["clocks"])
             return {"islands": {**self._cfg["islands"], **saved.get("islands", {})},
                     "clocks": [c for c in clocks if c in ZONES][:4] if isinstance(clocks, list) else self._cfg["clocks"]}
-        except (OSError, ValueError, AttributeError, TypeError):
+        except ValueError:
+            if self._later is not None:
+                self._later.change(lambda data: None)             # keep the damaged file under the writer's lock
+            return self._cfg
+        except (OSError, AttributeError, TypeError):
             return self._cfg
 
     def _reload_cfg(self) -> None:
@@ -413,10 +418,14 @@ class Today(QObject):
         if self._later is None:
             from huginn_stacks import store
             try:
-                self._later = store().Later(CONFIG, mode=None, indent=1, damaged=lambda err: dict(self._cfg),
+                self._later = store().Later(CONFIG, mode=None, indent=1, damaged=self._recover_cfg,
                                              failed=lambda err: print(f"Could not save Today's choices: {err}", file=sys.stderr))
             except ImportError:
                 return
         self._later.change(change)
         self._cfg = self._read_cfg()
         self.changed.emit()
+
+    def _recover_cfg(self, err) -> dict:
+        print(f"Could not read Today's choices: {err}", file=sys.stderr)
+        return dict(self._cfg)

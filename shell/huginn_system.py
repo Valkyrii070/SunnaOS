@@ -800,11 +800,20 @@ for (var i = 0; i < all.length; i++) {{ var win = all[i]; if (String(win.interna
                                                            {"app": "Notes", "appId": "huginn-notes", "screen": "DP-1", "snap": "right-third"}]},
                 {"name": "Gaming", "saved": 0, "windows": [{"app": "Discord", "appId": "discord", "screen": "HDMI-A-1", "snap": "max"},
                                                           {"app": "Steam", "appId": "steam", "screen": "DP-2", "snap": "left"}, {"app": "Huginn", "appId": "huginn", "screen": "DP-2", "snap": "right"}]}]
+        from huginn_stacks import read_saved
         try:
-            data = json.loads(self._sets_file().read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            data = self._sets_save.read() if hasattr(self, "_sets_save") else read_saved(self._sets_file(), [])
+        except (OSError, ValueError) as err:
+            print(f"Could not read saved window layouts: {err}", file=sys.stderr)
             return []
-        return [d for d in data if isinstance(d, dict) and d.get("name") and isinstance(d.get("windows"), list)] if isinstance(data, list) else []
+        return [d for d in data if isinstance(d, dict) and isinstance(d.get("name"), str) and isinstance(d.get("windows"), list)]
+
+    def _change_sets(self, change) -> None:
+        if not hasattr(self, "_sets_save"):
+            store = apps_module("huginn_store")
+            self._sets_save = store.Later(self._sets_file(), kind=list, mode=None, indent=1,
+                                          failed=lambda err: print(f"Could not save window layouts: {err}", file=sys.stderr))
+        self._sets_save.change(change)
 
     windowSetsChanged = Signal()
 
@@ -852,28 +861,28 @@ for (var i = 0; i < all.length; i++) {{ var win = all[i]; if (String(win.interna
                 row.update({"fx": round(max(0.0, (w.get("x", 0) - g.x()) / g.width()), 4), "fy": round(max(0.0, (w.get("y", 0) - g.y()) / g.height()), 4),
                             "fw": round(min(1.0, w.get("w", 0) / g.width()), 4), "fh": round(min(1.0, w.get("h", 0) / g.height()), 4)})
             rows.append(row)
-        sets = [d for d in self._read_sets() if d["name"].lower() != name.lower()]
-        sets.insert(0, {"name": name, "saved": int(time.time()), "windows": rows})
+        entry = {"name": name, "saved": int(time.time()), "windows": rows}
+
+        def keep(sets):
+            others = [d for d in sets if not isinstance(d, dict) or str(d.get("name", "")).lower() != name.lower()]
+            return [entry, *others][:20]
+
         if self._demo:
-            self._demo_sets = sets
+            self._demo_sets = keep(self._read_sets())
         else:
-            try:
-                apps_module("huginn_store").write_json(self._sets_file(), sets[:20], mode=None, indent=1)
-            except (OSError, AttributeError, ImportError) as err:
-                return f"Couldn't keep it: {err.strerror or err}"
+            self._change_sets(keep)
         self.windowSetsChanged.emit()
         return ""
 
     @Slot(str)
     def removeWindowSet(self, name: str) -> None:
-        sets = [d for d in self._read_sets() if d["name"] != name]
+        def remove(sets):
+            return [d for d in sets if not isinstance(d, dict) or d.get("name") != name]
+
         if self._demo:
-            self._demo_sets = sets
+            self._demo_sets = remove(self._read_sets())
         else:
-            try:
-                self._sets_file().write_text(json.dumps(sets, indent=1), encoding="utf-8")
-            except OSError:
-                return
+            self._change_sets(remove)
         self.windowSetsChanged.emit()
 
     @Slot(str, result="QVariantList")

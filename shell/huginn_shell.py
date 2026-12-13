@@ -1287,46 +1287,46 @@ class Apps(QObject):
     @Slot(str)
     def used(self, name: str) -> None:
         """The start menu's Recent row: the last six apps opened from the shell, newest first."""
-        self._recent = [name] + [n for n in self._recent if n != name][:11]
+        def record(items):
+            return [name] + [n for n in items if isinstance(n, str) and n != name][:11]
+
+        self._recent = record(self._recent)
+        if not self._demo:
+            if not hasattr(self, "_recent_save"):
+                self._recent_save = _store().Later(RECENT, kind=list, mode=None,
+                                                   failed=lambda err: print(f"Could not save recent apps: {err}", file=sys.stderr))
+            self._recent_save.change(record)
         self.changed.emit()
-        if self._demo:
-            return
-        try:
-            RECENT.parent.mkdir(parents=True, exist_ok=True)
-            RECENT.write_text(json.dumps(self._recent), encoding="utf-8")
-        except OSError:
-            pass
 
     @staticmethod
     def _read_recent() -> list:
-        try:
-            got = json.loads(RECENT.read_text(encoding="utf-8"))
-            return [n for n in got if isinstance(n, str)][:12]
-        except (OSError, ValueError):
-            return []
+        from huginn_stacks import read_saved
+        return [n for n in read_saved(RECENT, []) if isinstance(n, str)][:12]
 
     # ------------------------------------------------------------------ the dock's apps, and each app's island
     def _read_pins(self) -> list:
         if self._demo:
             return list(DEFAULT_PINNED)
-        try:
-            data = json.loads(DOCK.read_text(encoding="utf-8"))
-            got = data.get("pinned")
-            if not isinstance(got, list):
-                return list(DEFAULT_PINNED)
-            pins = [n for n in got if isinstance(n, str)]
-            # The App Store joined the dock's first pins (2026-11-20): put in once for docks set up before, before
-            # Settings; taken out again, it stays out
-            if "App Store" not in pins and not data.get("storeOffered"):
-                at = pins.index("Settings") if "Settings" in pins else len(pins)
-                pins.insert(at, "App Store")
-                try:
-                    DOCK.write_text(json.dumps({"pinned": pins, "storeOffered": True}), encoding="utf-8")
-                except OSError:
-                    pass
-            return pins
-        except (OSError, ValueError, AttributeError):
-            return list(DEFAULT_PINNED)
+        from huginn_stacks import read_saved
+        data = read_saved(DOCK, {})
+
+        def offer(current):
+            got = current.get("pinned")
+            if isinstance(got, list) and "App Store" not in got and not current.get("storeOffered"):
+                pins = list(got)
+                pins.insert(pins.index("Settings") if "Settings" in pins else len(pins), "App Store")
+                current.update(pinned=pins, storeOffered=True)
+
+        if isinstance(data.get("pinned"), list) and "App Store" not in data["pinned"] and not data.get("storeOffered"):
+            offer(data)
+            self._save_pin_change(offer)
+        got = data.get("pinned")
+        return [n for n in got if isinstance(n, str)] if isinstance(got, list) else list(DEFAULT_PINNED)
+
+    def _save_pin_change(self, change) -> None:
+        if not hasattr(self, "_dock_save"):
+            self._dock_save = _store().Later(DOCK, mode=None, failed=lambda err: print(f"Could not save dock pins: {err}", file=sys.stderr))
+        self._dock_save.change(change)
 
     def _pins(self) -> list:
         if not hasattr(self, "_pinned"):
@@ -1336,15 +1336,19 @@ class Apps(QObject):
 
     @Slot(str, bool)
     def setPinned(self, name: str, on: bool) -> None:
-        pins = [n for n in self._pins() if n != name] + ([name] if on else [])
-        self._pinned = pins
-        self.changed.emit()
+        before = self._pins()
+
+        def changed(data):
+            got = data.get("pinned", before)
+            pins = [n for n in (got if isinstance(got, list) else before) if isinstance(n, str) and n != name]
+            data.update(pinned=pins + ([name] if on else []), storeOffered=True)
+
+        shown = {"pinned": before}
+        changed(shown)
+        self._pinned = shown["pinned"]
         if not self._demo:
-            try:
-                DOCK.parent.mkdir(parents=True, exist_ok=True)
-                DOCK.write_text(json.dumps({"pinned": pins, "storeOffered": True}), encoding="utf-8")
-            except OSError:
-                pass
+            self._save_pin_change(changed)
+        self.changed.emit()
 
     def _find(self, name: str):
         return next((a for a in self._apps if a["name"] == name), None)
