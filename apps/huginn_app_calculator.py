@@ -2,12 +2,12 @@
 
 It never imports huginn_app.
 """
-import json
 import os
 import re
+import sys
 from pathlib import Path
 
-from PySide6.QtCore import Property, QLocale, QObject, Signal, Slot
+from PySide6.QtCore import Property, QLocale, QObject, QTimer, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 
 
@@ -16,6 +16,8 @@ class Calculator(QObject):
     as ordinary floating-point numbers, roots, logarithms, trigonometry (degrees or radians), factorials, π and e.
     Finished sums are kept (the last 50) between openings."""
     changed = Signal()
+    failed = Signal(str)
+    _deliver_failed = Signal(str)
     FUNCS = ("sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "ln", "log", "abs", "fact")
 
     def __init__(self, demo: bool = False):
@@ -23,27 +25,85 @@ class Calculator(QObject):
         self._demo = demo
         self._file = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn" / "calculator.json"
         self._history, self._degrees = [], True
+        self._problem, self._load_blocked, self._loaded_ok = "", False, False
+        self._deliver_failed.connect(self._on_deliver_failed)
+        self._later = None
         if demo:
             self._history = [{"sum": "1,250 × 12", "result": "15,000"}, {"sum": "√(3^2 + 4^2)", "result": "5"}]
         else:
-            try:
-                kept = json.loads(self._file.read_text(encoding="utf-8"))
-                self._history = [h for h in kept.get("history", []) if isinstance(h, dict) and "sum" in h and "result" in h][:50]
-                self._degrees = bool(kept.get("degrees", True))
-            except (OSError, ValueError, AttributeError):
-                pass
+            self._load_state()
+            import huginn_store
+            self._later = huginn_store.Later(
+                self._file, mode=None, default=lambda: {"history": [], "degrees": True},
+                damaged=self._on_damaged, failed=self._on_save_error,
+            )
+
+    def _on_deliver_failed(self, msg: str) -> None:
+        self._problem = msg
+        self.failed.emit(msg)
+        self.changed.emit()
+
+    def _report(self, msg: str, *, defer: bool = False) -> None:
+        self._problem = msg
+        print(f"calculator: {msg}", file=sys.stderr)
+        if defer:
+            QTimer.singleShot(0, lambda m=msg: self.failed.emit(m))
+        else:
+            self._deliver_failed.emit(msg)
+
+    def _load_state(self) -> None:
+        import huginn_store
+        try:
+            kept = huginn_store.read_json(self._file, None, kind=dict)
+        except huginn_store.Damaged as err:
+            where = f"; it was kept as {Path(err.kept).name}." if err.kept else "."
+            self._report(f"Calculator history couldn't be read{where}", defer=True)
+            self._load_blocked = not bool(err.kept)
+            return
+        except OSError as err:
+            self._report(f"Calculator history couldn't be read: {err.strerror or err}.", defer=True)
+            self._load_blocked = True
+            return
+        if kept is None:
+            self._loaded_ok = True
+            return
+        raw_hist = kept.get("history", [])
+        if not isinstance(raw_hist, list):
+            kept_path = huginn_store.set_aside(self._file)
+            where = f"; it was kept as {Path(kept_path).name}." if kept_path else "."
+            self._report(f"Calculator history couldn't be read{where}", defer=True)
+            self._load_blocked = not bool(kept_path)
+            return
+        self._history = [h for h in raw_hist if isinstance(h, dict) and "sum" in h and "result" in h][:50]
+        self._degrees = bool(kept.get("degrees", True))
+        self._loaded_ok = True
+
+    def _on_damaged(self, err):
+        where = f"; it was kept as {Path(err.kept).name}." if getattr(err, "kept", "") else "."
+        self._report(f"Calculator history couldn't be read{where}")
+        if not getattr(err, "kept", "") or not self._loaded_ok:
+            raise err
+        return {"history": list(self._history), "degrees": self._degrees}
+
+    def _on_save_error(self, err) -> None:
+        self._report(f"Couldn't save calculator history: {err}")
 
     history = Property("QVariantList", lambda self: self._history, notify=changed)
     degrees = Property(bool, lambda self: self._degrees, notify=changed)
+    problem = Property(str, lambda self: self._problem, notify=changed)
 
-    def _keep(self) -> None:
-        if self._demo:
+    def _keep(self, edit=None) -> None:
+        if self._demo or self._later is None:
             return
-        try:
-            import huginn_store
-            huginn_store.write_json(self._file, {"history": self._history, "degrees": self._degrees}, mode=None)
-        except OSError:
-            pass
+        if self._load_blocked:
+            self._report(self._problem or "Couldn't save calculator history: the existing file couldn't be read.")
+            return
+        if edit is None:
+            snap_hist, snap_deg = list(self._history), self._degrees
+
+            def edit(d):
+                d.update({"history": snap_hist, "degrees": snap_deg})
+        self._later.change(edit)
 
     @staticmethod
     def _spell(text: str) -> str:
@@ -163,21 +223,41 @@ class Calculator(QObject):
             return "Can't divide by zero"
         except ValueError:
             return "Not a complete sum"
-        self._history = ([{"sum": text, "result": result}] + [h for h in self._history if h.get("sum") != text])[:50]
-        self._keep()
+        entry = {"sum": text, "result": result}
+        self._history = ([entry] + [h for h in self._history if h.get("sum") != text])[:50]
+        deg = self._degrees
+
+        def add(data: dict) -> None:
+            hist = [h for h in data.get("history", []) if isinstance(h, dict) and "sum" in h and "result" in h]
+            data["history"] = ([entry] + [h for h in hist if h.get("sum") != text])[:50]
+            data.setdefault("degrees", deg)
+
+        self._keep(add)
         self.changed.emit()
         return result
 
     @Slot(bool)
     def setDegrees(self, on: bool) -> None:
-        self._degrees = bool(on)
-        self._keep()
+        deg = bool(on)
+        self._degrees = deg
+
+        def change(data: dict) -> None:
+            data.setdefault("history", [])
+            data["degrees"] = deg
+
+        self._keep(change)
         self.changed.emit()
 
     @Slot()
     def clearHistory(self) -> None:
         self._history = []
-        self._keep()
+        deg = self._degrees
+
+        def change(data: dict) -> None:
+            data["history"] = []
+            data.setdefault("degrees", deg)
+
+        self._keep(change)
         self.changed.emit()
 
     @Slot(str)

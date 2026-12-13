@@ -5,8 +5,12 @@ KDE apps also write), so the start menu's app islands and Search everything can 
     for_app(names, mimes, n)     an app's recent files: from the list, then the newest files of its kinds nearby
     latest(n)                    the newest files of all, for Search everything
 """
+import errno
 import mimetypes
 import os
+import stat
+import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -17,17 +21,68 @@ except ImportError:                                        # (other systems: the
 
 XBEL = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "recently-used.xbel"
 NEARBY = ("Documents", "Desktop", "Downloads", "Pictures", "Music", "Videos")
+LOCK_WAIT = 5.0
+problem = ""
 
 
-def _load():
+def _quarantine(path: Path) -> str:
+    global problem
+    import huginn_store
+    kept = huginn_store.set_aside(path)
+    problem = "The recent-files list couldn't be read" + (f"; it was kept as {Path(kept).name}." if kept else ".")
+    print(f"recent: {problem}", file=sys.stderr)
+    return kept
+
+
+def _parse(raw: bytes):
+    book = GLib.BookmarkFile()
+    book.load_from_data(raw)
+    return book
+
+
+def _load(*, strict: bool = False):
+    """Read XBEL; move damaged XML aside instead of silently treating it as empty.
+    When strict=True (caller already holds huginn_store.locked(XBEL)), raises on unreadable files or if a damaged file
+    could not be moved aside."""
+    global problem
     if GLib is None:
         return None
-    book = GLib.BookmarkFile()
     try:
-        book.load_from_file(str(XBEL))
+        raw = XBEL.read_bytes()
+    except FileNotFoundError:
+        return GLib.BookmarkFile()
+    except OSError as err:
+        problem = f"The recent-files list couldn't be read: {err.strerror or err}."
+        print(f"recent: {problem}", file=sys.stderr)
+        if strict:
+            raise
+        return None
+    try:
+        return _parse(raw)
     except GLib.Error:
-        pass
-    return book
+        if strict:
+            kept = _quarantine(XBEL)
+            if not kept:
+                raise OSError(errno.EIO, "couldn't keep damaged recent-files list aside", str(XBEL)) from None
+            return GLib.BookmarkFile()
+        import huginn_store
+        try:
+            with huginn_store.locked(XBEL, wait=1.0):
+                try:
+                    raw2 = XBEL.read_bytes()
+                except FileNotFoundError:
+                    return GLib.BookmarkFile()
+                except OSError as err:
+                    problem = f"The recent-files list couldn't be read: {err.strerror or err}."
+                    print(f"recent: {problem}", file=sys.stderr)
+                    return None
+                try:
+                    return _parse(raw2)
+                except GLib.Error:
+                    _quarantine(XBEL)
+                    return None
+        except huginn_store.Busy:
+            return None
 
 
 def remembering() -> bool:
@@ -50,25 +105,52 @@ def remembering() -> bool:
 def note(path: str, app: str, command: str) -> None:
     """Add (or bring forward) a file in the shared list, opened by `app` (its desktop id, e.g. huginn-writer), unless
     Settings says not to remember."""
+    global problem
     if GLib is None or not path or not os.path.isfile(path) or not remembering():
         return
+    import huginn_store
     uri = Path(path).resolve().as_uri()
-    book = _load()
+    tmp = None
     try:
-        book.set_mime_type(uri, mimetypes.guess_type(path)[0] or "application/octet-stream")
-        book.add_application(uri, app, command)
-        book.set_visited_date_time(uri, GLib.DateTime.new_now_local())
-        XBEL.parent.mkdir(parents=True, exist_ok=True)
-        # whole or not at all (it was written in place, and every app on the desktop reads it): beside it, then
-        # swapped in
-        tmp = XBEL.with_name(f".{XBEL.name}.{os.getpid()}.new")
-        book.to_file(str(tmp))
-        os.replace(tmp, XBEL)
-    except (GLib.Error, OSError, TypeError):
-        try:
-            XBEL.with_name(f".{XBEL.name}.{os.getpid()}.new").unlink()
-        except OSError:
-            pass
+        with huginn_store.locked(XBEL, wait=LOCK_WAIT):
+            problem = ""
+            book = _load(strict=True)
+            if book is None:
+                return
+            book.set_mime_type(uri, mimetypes.guess_type(path)[0] or "application/octet-stream")
+            book.add_application(uri, app, command)
+            book.set_visited_date_time(uri, GLib.DateTime.new_now_local())
+            raw = book.to_data()
+            if isinstance(raw, tuple):
+                raw = raw[0]
+            payload = raw.encode("utf-8") if isinstance(raw, str) else bytes(raw)
+            XBEL.parent.mkdir(parents=True, exist_ok=True)
+            target_mode = 0o600
+            try:
+                st = os.lstat(XBEL)
+                if stat.S_ISREG(st.st_mode):
+                    target_mode = stat.S_IMODE(st.st_mode)
+            except OSError:
+                pass
+            fd, tmp = tempfile.mkstemp(dir=str(XBEL.parent), prefix=f".{XBEL.name}.", suffix=".saving")
+            try:
+                huginn_store._set_mode(fd, target_mode)
+                with os.fdopen(fd, "wb") as f:
+                    fd = -1
+                    f.write(payload)
+                    f.flush()
+                    os.fsync(f.fileno())
+            finally:
+                if fd >= 0:
+                    os.close(fd)
+            os.replace(tmp, XBEL)
+            tmp = None
+            huginn_store._fsync_dir(XBEL.parent)
+    except (GLib.Error, OSError, TypeError) as err:
+        if tmp:
+            Path(tmp).unlink(missing_ok=True)
+        problem = f"Couldn't save recent files: {err}"
+        print(f"recent: {problem}", file=sys.stderr)
 
 
 def ago(stamp: float) -> str:

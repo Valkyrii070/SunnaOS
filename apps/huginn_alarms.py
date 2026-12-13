@@ -4,9 +4,11 @@ the shell's live island (which rings an alarm whether or not Clock is open: hugi
 An alarm: {"id", "time": "07:30", "days": [0..6 for Monday..Sunday; none: once], "label", "on"}. One that rings once
 turns itself off when it has rung. Snoozing keeps "snooze": the moment (ISO) it rings again.
 """
+import copy
 import datetime as dt
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -16,40 +18,89 @@ RING_FOR = 10 * 60               # an alarm nobody stops gives up after this lon
 LATE = 10 * 60                   # one missed by more than this (the computer was asleep or off) isn't rung
 DEFAULT_CITIES = [["Reykjavík", "Atlantic/Reykjavik"], ["London", "Europe/London"], ["New York", "America/New_York"],
                   ["Los Angeles", "America/Los_Angeles"], ["Tokyo", "Asia/Tokyo"], ["Sydney", "Australia/Sydney"]]
+LOCK_WAIT = 5.0
+problem = ""
 
 
 def path() -> Path:
     return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "huginn" / "clock.json"
 
 
+def _damaged_msg(err) -> str:
+    kept = getattr(err, "kept", "")
+    return "The alarms file couldn't be read" + (f"; it was kept as {Path(kept).name}." if kept else ".")
+
+
+def _normalise(data: dict) -> dict:
+    raw_alarms = data.get("alarms") if isinstance(data.get("alarms"), list) else []
+    raw_cities = data.get("cities") if isinstance(data.get("cities"), list) else DEFAULT_CITIES
+    alarms = [a for a in raw_alarms if isinstance(a, dict) and valid_time(a.get("time", "")) and a.get("id")]
+    cities = [list(c) for c in raw_cities if isinstance(c, list) and len(c) == 2 and all(isinstance(x, str) for x in c)]
+    out = {k: v for k, v in data.items() if k not in ("alarms", "cities", "rang")}
+    out.update({"alarms": alarms, "cities": cities, "rang": dict(data["rang"]) if isinstance(data.get("rang"), dict) else {}})
+    return out
+
+
 def read() -> dict:
+    global problem
+    import huginn_store
+    p = path()
     try:
-        data = json.loads(path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        data = {}
-    data = data if isinstance(data, dict) else {}
-    alarms = [a for a in data.get("alarms", []) if isinstance(a, dict) and valid_time(a.get("time", "")) and a.get("id")]
-    cities = [c for c in data.get("cities", DEFAULT_CITIES) if isinstance(c, list) and len(c) == 2 and all(isinstance(x, str) for x in c)]
-    return {"alarms": alarms, "cities": cities, "rang": data.get("rang") if isinstance(data.get("rang"), dict) else {}}
+        data = huginn_store.read_json(p, None, kind=dict)
+    except huginn_store.Damaged as err:
+        problem = _damaged_msg(err)
+        print(f"alarms: {problem}", file=sys.stderr)
+        return _normalise({})
+    except OSError as err:
+        problem = f"The alarms file couldn't be read: {err.strerror or err}."
+        print(f"alarms: {problem}", file=sys.stderr)
+        return _normalise({})
+    problem = ""
+    return _normalise(data or {})
 
 
 def write(data: dict) -> None:
+    global problem
     import huginn_store
-    huginn_store.write_json(path(), data, mode=None, indent=1)
+    try:
+        huginn_store.write_json(path(), data, mode=None, indent=1)
+    except OSError as err:
+        problem = f"Couldn't save alarms: {err.strerror or err}."
+        print(f"alarms: {problem}", file=sys.stderr)
+        raise
+    problem = ""
 
 
 def change(edit) -> dict:
     """Read, change and write under a lock: Clock and the top bar's alarm island both change the file (one side's
     change could be lost: an alarm just turned off coming back, a snooze forgotten)."""
-    import fcntl
+    global problem
+    import huginn_store
     p = path()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    with open(p.with_name(".clock.lock"), "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        data = read()
-        edit(data)
-        write(data)
-    return data
+    try:
+        with huginn_store.locked(p, wait=LOCK_WAIT):
+            try:
+                raw = huginn_store.read_json(p, None, kind=dict)
+            except huginn_store.Damaged as err:
+                problem = _damaged_msg(err)
+                print(f"alarms: {problem}", file=sys.stderr)
+                raise
+            except OSError as err:
+                problem = f"The alarms file couldn't be read: {err.strerror or err}."
+                print(f"alarms: {problem}", file=sys.stderr)
+                raise
+            data = _normalise(raw or {})
+            before = copy.deepcopy(data)
+            edit(data)
+            if json.dumps(data, sort_keys=True) != json.dumps(before, sort_keys=True):
+                write(data)
+            else:
+                problem = ""
+            return data
+    except huginn_store.Busy as err:
+        problem = f"Couldn't save alarms: {err.strerror or err}."
+        print(f"alarms: {problem}", file=sys.stderr)
+        raise
 
 
 def valid_time(text: str) -> bool:
