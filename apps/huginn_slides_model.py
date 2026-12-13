@@ -854,30 +854,41 @@ def paint_item(p: QPainter, item: dict, layout: str, look: dict) -> None:
 def write_pdf(deck: dict, path: str, title: str = "") -> None:
     from PySide6.QtCore import QMarginsF, QSizeF
     from PySide6.QtGui import QPageSize, QPdfWriter
+    import huginn_store
     w = slide_w(deck.get("size", "16:9"))
-    writer = QPdfWriter(path)
-    writer.setPageSize(QPageSize(QSizeF(w / PT, SLIDE_H / PT), QPageSize.Point))
-    writer.setPageMargins(QMarginsF(0, 0, 0, 0))
-    writer.setResolution(144)
-    writer.setTitle(title)
-    painter = QPainter(writer)
-    painter.setRenderHint(QPainter.Antialiasing)
-    scale = painter.viewport().width() / w
-    first = True
-    for slide in deck["slides"]:
-        if slide.get("hidden"):
-            continue
-        if not first:
-            writer.newPage()
-        first = False
-        painter.save()
-        painter.setTransform(QTransform.fromScale(scale, scale))
-        paint_slide(painter, deck, slide)
-        painter.restore()
-    painter.end()
+    with huginn_store.staged_write(path, mode=None, preserve_mode=True, suffix=".saving.pdf") as tmp:
+        writer = QPdfWriter(str(tmp))
+        writer.setPageSize(QPageSize(QSizeF(w / PT, SLIDE_H / PT), QPageSize.Point))
+        writer.setPageMargins(QMarginsF(0, 0, 0, 0))
+        writer.setResolution(144)
+        writer.setTitle(title)
+        painter = QPainter(writer)
+        if not painter.isActive():
+            raise OSError("the PDF couldn't be written there")
+        painter.setRenderHint(QPainter.Antialiasing)
+        scale = painter.viewport().width() / w
+        first = True
+        try:
+            for slide in deck["slides"]:
+                if slide.get("hidden"):
+                    continue
+                if not first:
+                    writer.newPage()
+                first = False
+                painter.save()
+                try:
+                    painter.setTransform(QTransform.fromScale(scale, scale))
+                    paint_slide(painter, deck, slide)
+                finally:
+                    painter.restore()
+        finally:
+            ended = painter.end()
+        if not ended or not tmp.is_file() or tmp.stat().st_size == 0:
+            raise OSError("the PDF couldn't be written there")
 
 
 def render_png(deck: dict, slide: dict, path: str, width: int = 1280) -> None:
+    import huginn_store
     w = slide_w(deck.get("size", "16:9"))
     img = QImage(width, round(width * SLIDE_H / w), QImage.Format_ARGB32_Premultiplied)
     img.fill(Qt.white)
@@ -886,7 +897,9 @@ def render_png(deck: dict, slide: dict, path: str, width: int = 1280) -> None:
     painter.scale(width / w, width / w)
     paint_slide(painter, deck, slide)
     painter.end()
-    img.save(path)
+    with huginn_store.staged_write(path, mode=None, preserve_mode=True, suffix=".saving.png") as tmp:
+        if not img.save(str(tmp), "PNG") or not tmp.is_file() or tmp.stat().st_size == 0:
+            raise OSError("the picture couldn't be written")
 
 
 def clone(obj):

@@ -2175,59 +2175,68 @@ class Writer(FileList):
         copy = self._print_doc()
         w, h = paper_px(self._setup)
         top, right, bottom, left = (m * PX_PER_MM for m in self._setup["margins"])
-        pdf = QPdfWriter(str(out))
-        size = QPageSize(QPAGE[self._setup["paper"]])
-        pdf.setPageSize(size)
-        pdf.setPageOrientation(QPageLayout.Landscape if self._setup["landscape"] else QPageLayout.Portrait)
-        pdf.setPageMargins(QMarginsF(0, 0, 0, 0))
-        pdf.setResolution(96)
-        pdf.setTitle(self.title)
-        pdf.setCreator("Sunna Writer")
-        painter = QPainter(pdf)
-        n = max(1, copy.pageCount())
-        lay = copy.documentLayout()
-        refs = footnote_refs(copy) if self._foot["notes"] else []
-        small = QFont("Inter")
-        small.setPointSizeF(9)
-        for k in range(n):
-            if k:
-                pdf.newPage()
-            painter.save()
-            painter.translate(0, -k * h)
-            ctx = QAbstractTextDocumentLayout.PaintContext()
-            ctx.clip = QRectF(0, k * h, w, h)
-            painter.setClipRect(ctx.clip)
-            lay.draw(painter, ctx)
-            painter.restore()
-            notes = [(i, ident) for i, (pos, _, ident) in enumerate(refs, 1) if page_at(copy, pos, h) == k]
-            if notes:                                   # the page's footnotes, above its footer
-                y = h - bottom - self._room + 6
-                painter.setPen(QColor("#9AA1AA"))
-                painter.drawLine(QPointF(left, y), QPointF(left + 140, y))
-                y += 6
-                nf = QFont("Inter")
-                nf.setPointSizeF(NOTE_PT)
-                painter.setFont(nf)
-                painter.setPen(QColor("#15181C"))
-                for i, ident in notes:
-                    text = f"{i}  {self._foot['notes'].get(ident, '')}"
-                    ht = note_height(text, w - left - right)
-                    painter.drawText(QRectF(left, y, w - left - right - 18, ht), int(Qt.TextWordWrap), text)
-                    y += ht
-            painter.setFont(small)
-            painter.setPen(QColor("#5F6670"))
-            head, foot, num = self._band("header", k + 1, n), self._band("footer", k + 1, n), self.numberFor(k + 1)
-            band_top = QRectF(left, max(16.0, top / 2 - 10), w - left - right, 20)
-            band_bottom = QRectF(left, h - max(16.0, bottom / 2) - 10, w - left - right, 20)
-            if head:
-                painter.drawText(band_top, Qt.AlignLeft | Qt.AlignVCenter, head)
-            if foot:
-                painter.drawText(band_bottom, Qt.AlignLeft | Qt.AlignVCenter, foot)
-            if num:
-                where = self._setup["numbers"]
-                painter.drawText(band_top if where == "top-right" else band_bottom,
-                                 (Qt.AlignHCenter if where == "bottom-center" else Qt.AlignRight) | Qt.AlignVCenter, str(k + 1))
-        painter.end()
+        with huginn_store.staged_write(out, mode=None, preserve_mode=True, suffix=".saving.pdf") as tmp:
+            pdf = QPdfWriter(str(tmp))
+            size = QPageSize(QPAGE[self._setup["paper"]])
+            pdf.setPageSize(size)
+            pdf.setPageOrientation(QPageLayout.Landscape if self._setup["landscape"] else QPageLayout.Portrait)
+            pdf.setPageMargins(QMarginsF(0, 0, 0, 0))
+            pdf.setResolution(96)
+            pdf.setTitle(self.title)
+            pdf.setCreator("Sunna Writer")
+            painter = QPainter(pdf)
+            if not painter.isActive():
+                raise OSError("the PDF couldn't be written there")
+            n = max(1, copy.pageCount())
+            lay = copy.documentLayout()
+            refs = footnote_refs(copy) if self._foot["notes"] else []
+            small = QFont("Inter")
+            small.setPointSizeF(9)
+            try:
+                for k in range(n):
+                    if k:
+                        pdf.newPage()
+                    painter.save()
+                    try:
+                        painter.translate(0, -k * h)
+                        ctx = QAbstractTextDocumentLayout.PaintContext()
+                        ctx.clip = QRectF(0, k * h, w, h)
+                        painter.setClipRect(ctx.clip)
+                        lay.draw(painter, ctx)
+                    finally:
+                        painter.restore()
+                    notes = [(i, ident) for i, (pos, _, ident) in enumerate(refs, 1) if page_at(copy, pos, h) == k]
+                    if notes:                                   # the page's footnotes, above its footer
+                        y = h - bottom - self._room + 6
+                        painter.setPen(QColor("#9AA1AA"))
+                        painter.drawLine(QPointF(left, y), QPointF(left + 140, y))
+                        y += 6
+                        nf = QFont("Inter")
+                        nf.setPointSizeF(NOTE_PT)
+                        painter.setFont(nf)
+                        painter.setPen(QColor("#15181C"))
+                        for i, ident in notes:
+                            text = f"{i}  {self._foot['notes'].get(ident, '')}"
+                            ht = note_height(text, w - left - right)
+                            painter.drawText(QRectF(left, y, w - left - right - 18, ht), int(Qt.TextWordWrap), text)
+                            y += ht
+                    painter.setFont(small)
+                    painter.setPen(QColor("#5F6670"))
+                    head, foot, num = self._band("header", k + 1, n), self._band("footer", k + 1, n), self.numberFor(k + 1)
+                    band_top = QRectF(left, max(16.0, top / 2 - 10), w - left - right, 20)
+                    band_bottom = QRectF(left, h - max(16.0, bottom / 2) - 10, w - left - right, 20)
+                    if head:
+                        painter.drawText(band_top, Qt.AlignLeft | Qt.AlignVCenter, head)
+                    if foot:
+                        painter.drawText(band_bottom, Qt.AlignLeft | Qt.AlignVCenter, foot)
+                    if num:
+                        where = self._setup["numbers"]
+                        painter.drawText(band_top if where == "top-right" else band_bottom,
+                                         (Qt.AlignHCenter if where == "bottom-center" else Qt.AlignRight) | Qt.AlignVCenter, str(k + 1))
+            finally:
+                ended = painter.end()
+            if not ended or not tmp.is_file() or tmp.stat().st_size == 0:
+                raise OSError("the PDF couldn't be written there")
         return n
 
     @Slot(result="QVariantList")
@@ -2292,20 +2301,20 @@ class Writer(FileList):
             out = fresh_path(self._path.parent, self._path.stem, "." + kind)
             if kind == "pdf":
                 self.write_pdf(out)
-                if not out.is_file() or out.stat().st_size == 0:      # (a PDF that wasn't written was said to be)
-                    raise OSError("the PDF couldn't be written there")
             elif kind == "odt":
-                writer = QTextDocumentWriter(str(out), b"odf")
-                if not writer.write(self._print_doc()):
-                    raise OSError("the document couldn't be written")
+                with huginn_store.staged_write(out, mode=None, preserve_mode=True, suffix=".saving.odt") as tmp:
+                    writer = QTextDocumentWriter(str(tmp), b"odf")
+                    if not writer.write(self._print_doc()) or not tmp.is_file() or tmp.stat().st_size == 0:
+                        raise OSError("the document couldn't be written")
             elif kind in ("md", "txt"):
-                out.write_text(self._doc.toMarkdown() if kind == "md" else self._doc.toPlainText(), encoding="utf-8")
+                huginn_store.write_text(out, self._doc.toMarkdown() if kind == "md" else self._doc.toPlainText(),
+                                        mode=None, preserve_mode=True)
                 lost = self._cant_keep("." + kind)
                 if lost:                                          # (the copy leaves them out: said, the document keeps them)
                     self.failed.emit(f"Exported. The {'Markdown' if kind == 'md' else 'plain text'} copy leaves out {', '.join(lost)}; "
                                      "this document still has them.")
             elif kind == "html":
-                out.write_text(self._doc.toHtml(), encoding="utf-8")
+                huginn_store.write_text(out, self._doc.toHtml(), mode=None, preserve_mode=True)
             elif kind == "docx":
                 self._tidy_review()
                 lost = docx.document_to_docx(self._doc, self._setup, out, self.title, self._review, footnotes=self._foot["notes"])

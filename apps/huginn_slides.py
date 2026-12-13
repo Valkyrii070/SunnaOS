@@ -455,8 +455,10 @@ class Slides(FileList):
                     tmp = work / (self._path.stem + ".pptx")
                     huginn_pptx.write(self._deck, tmp, self._path.stem)
                     made = Bridge.convert(tmp, "odp", work)
+                    if not made.is_file() or made.stat().st_size == 0:
+                        raise OSError("the presentation couldn't be written")
                     out = fresh_path(self._path.parent, self._path.stem, ".odp")
-                    shutil.move(str(made), str(out))
+                    huginn_store.copy_file(made, out, mode=None, preserve_mode=True)
                 finally:
                     shutil.rmtree(work, ignore_errors=True)
             else:

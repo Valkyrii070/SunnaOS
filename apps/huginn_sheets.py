@@ -1840,7 +1840,7 @@ class Sheets(FileList):
         try:
             out = fresh_path(self._path.parent, self._path.stem, "." + kind)
             if kind == "csv":
-                out.write_text(self._csv(values=True), encoding="utf-8")
+                huginn_store.write_text(out, self._csv(values=True), mode=None, preserve_mode=True)
             elif kind == "xlsx":
                 xlsx.write(self.book, out, self.shown_in)
             elif kind == "pdf":
@@ -2037,59 +2037,66 @@ def sheet_pdf(owner: "Sheets", out: Path) -> None:
     if ur < 0:
         raise OSError("the sheet is empty")
     us = QLocale.system().territory() in (QLocale.UnitedStates, QLocale.Canada)
-    pdf = QPdfWriter(str(out))
-    pdf.setPageSize(QPageSize(QPageSize.Letter if us else QPageSize.A4))
-    widths = [owner.colWidth(c) for c in range(uc + 1)]
-    pdf.setPageOrientation(QPageLayout.Landscape if sum(widths) > 760 else QPageLayout.Portrait)
-    pdf.setPageMargins(QMarginsF(12, 12, 12, 12), QPageLayout.Millimeter)
-    pdf.setResolution(96)
-    pdf.setTitle(owner.title)
-    p = QPainter(pdf)
-    page = p.viewport()
-    W, H = page.width(), page.height()
-    # columns that fit across a page, then rows down it
-    col_pages, start, acc = [], 0, 0.0
-    for c, w in enumerate(widths):
-        if acc + w > W and c > start:
-            col_pages.append((start, c - 1))
-            start, acc = c, 0.0
-        acc += w
-    col_pages.append((start, uc))
-    font = QFont("Inter")
-    font.setPointSizeF(9)
-    first = True
-    for c0, c1 in col_pages:
-        r = 0
-        while r <= ur:
-            if not first:
-                pdf.newPage()
-            first = False
-            y = 0.0
-            while r <= ur and y + owner.rowHeight(r) <= H:
-                h = owner.rowHeight(r)
-                if h <= 0:
-                    r += 1
-                    continue
-                x = 0.0
-                for c in range(c0, c1 + 1):
-                    w = widths[c]
-                    cell = owner.cell(r, c)
-                    rect = QRectF(x, y, w, h)
-                    if cell.get("fill"):
-                        p.fillRect(rect, QColor(cell["fill"]))
-                    p.setPen(QPen(QColor("#D0D4DA"), 0.6))
-                    p.drawRect(rect)
-                    f = QFont(cell.get("font") or "Inter")
-                    f.setPointSizeF(float(cell.get("size") or 9))
-                    f.setBold(bool(cell.get("b")))
-                    f.setItalic(bool(cell.get("i")))
-                    f.setUnderline(bool(cell.get("u")))
-                    f.setStrikeOut(bool(cell.get("s")))
-                    p.setFont(f)
-                    p.setPen(QColor(cell.get("color") or ("#C92A2A" if cell.get("e") else "#15181C")))
-                    align = {"right": Qt.AlignRight, "center": Qt.AlignHCenter}.get(cell.get("align"), Qt.AlignLeft) | Qt.AlignVCenter
-                    p.drawText(rect.adjusted(4, 0, -4, 0), int(align) | (int(Qt.TextWordWrap) if cell.get("wrap") else 0), cell["t"])
-                    x += w
-                y += h
-                r += 1
-    p.end()
+    with huginn_store.staged_write(out, mode=None, preserve_mode=True, suffix=".saving.pdf") as tmp:
+        pdf = QPdfWriter(str(tmp))
+        pdf.setPageSize(QPageSize(QPageSize.Letter if us else QPageSize.A4))
+        widths = [owner.colWidth(c) for c in range(uc + 1)]
+        pdf.setPageOrientation(QPageLayout.Landscape if sum(widths) > 760 else QPageLayout.Portrait)
+        pdf.setPageMargins(QMarginsF(12, 12, 12, 12), QPageLayout.Millimeter)
+        pdf.setResolution(96)
+        pdf.setTitle(owner.title)
+        p = QPainter(pdf)
+        if not p.isActive():
+            raise OSError("the PDF couldn't be written there")
+        page = p.viewport()
+        W, H = page.width(), page.height()
+        # columns that fit across a page, then rows down it
+        col_pages, start, acc = [], 0, 0.0
+        for c, w in enumerate(widths):
+            if acc + w > W and c > start:
+                col_pages.append((start, c - 1))
+                start, acc = c, 0.0
+            acc += w
+        col_pages.append((start, uc))
+        font = QFont("Inter")
+        font.setPointSizeF(9)
+        first = True
+        try:
+            for c0, c1 in col_pages:
+                r = 0
+                while r <= ur:
+                    if not first:
+                        pdf.newPage()
+                    first = False
+                    y = 0.0
+                    while r <= ur and y + owner.rowHeight(r) <= H:
+                        h = owner.rowHeight(r)
+                        if h <= 0:
+                            r += 1
+                            continue
+                        x = 0.0
+                        for c in range(c0, c1 + 1):
+                            w = widths[c]
+                            cell = owner.cell(r, c)
+                            rect = QRectF(x, y, w, h)
+                            if cell.get("fill"):
+                                p.fillRect(rect, QColor(cell["fill"]))
+                            p.setPen(QPen(QColor("#D0D4DA"), 0.6))
+                            p.drawRect(rect)
+                            f = QFont(cell.get("font") or "Inter")
+                            f.setPointSizeF(float(cell.get("size") or 9))
+                            f.setBold(bool(cell.get("b")))
+                            f.setItalic(bool(cell.get("i")))
+                            f.setUnderline(bool(cell.get("u")))
+                            f.setStrikeOut(bool(cell.get("s")))
+                            p.setFont(f)
+                            p.setPen(QColor(cell.get("color") or ("#C92A2A" if cell.get("e") else "#15181C")))
+                            align = {"right": Qt.AlignRight, "center": Qt.AlignHCenter}.get(cell.get("align"), Qt.AlignLeft) | Qt.AlignVCenter
+                            p.drawText(rect.adjusted(4, 0, -4, 0), int(align) | (int(Qt.TextWordWrap) if cell.get("wrap") else 0), cell["t"])
+                            x += w
+                        y += h
+                        r += 1
+        finally:
+            ended = p.end()
+        if not ended or not tmp.is_file() or tmp.stat().st_size == 0:
+            raise OSError("the PDF couldn't be written there")
