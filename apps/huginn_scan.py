@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import threading
 import time
@@ -22,7 +23,7 @@ from pathlib import Path
 import numpy as np
 from PySide6.QtCore import (Property, QMarginsF, QObject, QPointF, QProcess, QRectF, QSizeF, QStandardPaths, QTimer, QUrl, Qt, Signal,
                             Slot)
-from PySide6.QtGui import QImage, QPageLayout, QPageSize, QPainter, QPdfWriter, QPolygonF, QTransform
+from PySide6.QtGui import QImage, QImageReader, QPageLayout, QPageSize, QPainter, QPdfWriter, QPolygonF, QTransform
 from PySide6.QtQuick import QQuickImageProvider
 
 from huginn_lazy import Lazy
@@ -35,6 +36,9 @@ FMT = QImage.Format.Format_RGB888
 MODES = [("document", "Document"), ("grey", "Grey"), ("colour", "Colour"), ("photo", "As it is")]
 PAPERS = {"a4": ("A4", QPageSize.PageSizeId.A4), "letter": ("Letter", QPageSize.PageSizeId.Letter), "page": ("Page's own size", None)}
 IMAGES = (".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".bmp", ".heic", ".pnm", ".pgm", ".ppm")
+MAX_PHOTO_BYTES = 80 * 1024 * 1024         # cap raw picture file size before decoding
+MAX_PHOTO_PIXELS = 100_000_000             # cap decoded pixel count against decompression bombs
+MAX_PHOTO_BATCH = 64                       # cap pages imported in one batch
 
 
 # ------------------------------------------------------------------------------------------- pictures and numbers
@@ -573,16 +577,38 @@ class Scan(QObject):
 
     @Slot("QVariantList")
     def addFiles(self, urls: list) -> None:
-        n = 0
+        if self._demo:
+            self.said.emit("Adding photos isn't available in the preview.", False)
+            return
+        n, too_big = 0, False
         for u in urls:
             path = QUrl(str(u)).toLocalFile() if str(u).startswith("file:") else str(u)
-            if Path(path).is_dir():
-                files = sorted(q for q in Path(path).iterdir() if q.suffix.lower() in IMAGES)
-            else:
-                files = [Path(path)]
+            if not path:
+                continue
+            p = Path(path).expanduser()
+            try:
+                files = sorted(q for q in p.iterdir() if q.suffix.lower() in IMAGES) if p.is_dir() else [p]
+            except OSError:
+                continue
             for f in files:
-                img = QImage(str(f))
-                if img.isNull():
+                if n >= MAX_PHOTO_BATCH:
+                    break
+                try:
+                    st = f.stat()
+                except OSError:
+                    continue
+                if not stat.S_ISREG(st.st_mode) or st.st_size == 0:
+                    continue
+                if st.st_size > MAX_PHOTO_BYTES:
+                    too_big = True
+                    continue
+                reader = QImageReader(str(f))
+                sz = reader.size()
+                if sz.isValid() and sz.width() * sz.height() > MAX_PHOTO_PIXELS:
+                    too_big = True
+                    continue
+                img = reader.read()
+                if img.isNull() or img.width() <= 0 or img.height() <= 0:
                     continue
                 if max(img.width(), img.height()) > 5000:
                     img = img.scaled(5000, 5000, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
@@ -590,17 +616,10 @@ class Scan(QObject):
                 n += 1
         if n:
             self.said.emit(f"{n} page{'s' if n != 1 else ''} added. The edges were found and straightened; drag the corners if they're off.", False)
+        elif too_big:
+            self.said.emit("That picture is too large for Scan to open.", True)
         else:
             self.said.emit("Those aren't pictures Scan can read.", True)
-
-    @Slot(result="QVariantList")
-    def photoChoices(self) -> list:
-        found = []
-        for base in (Path.home() / "Pictures", Path.home() / "Downloads", Path.home() / "Pictures" / "Camera", Path.home() / "Desktop"):
-            if base.is_dir():
-                found += [q for q in base.iterdir() if q.suffix.lower() in IMAGES]
-        found.sort(key=lambda q: -q.stat().st_mtime)
-        return [{"path": str(q), "name": q.name, "url": QUrl.fromLocalFile(str(q)).toString()} for q in found[:24]]
 
     # ---- editing pages
     @Slot(int)

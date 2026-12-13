@@ -30,7 +30,7 @@ os.environ.update(
 sys.path[:0] = [str(ROOT / "apps"), str(ROOT / "shell")]
 
 from PySide6.QtCore import QCoreApplication, QObject, QUrl, Slot  # noqa: E402
-from PySide6.QtGui import QGuiApplication  # noqa: E402
+from PySide6.QtGui import QColor, QGuiApplication, QImage  # noqa: E402
 from PySide6.QtQml import QJSValue, QQmlApplicationEngine  # noqa: E402
 
 app = QGuiApplication([])
@@ -78,12 +78,15 @@ class StubPicker(QObject):
 _KEEP = []  # keep context objects alive until engines finish tearing down
 
 
-def load_page(qml_name: str, backend, *, app_key: str = "", demo: bool = False):
+def load_page(qml_name: str, backend, *, app_key: str = "", demo: bool = False, providers=None):
     import huginn_live
     import huginn_shell as sh
     eng = QQmlApplicationEngine()
     warnings = []
     eng.warnings.connect(lambda ws: warnings.extend(str(w.toString()) for w in ws))
+    for pname, prov in (providers or {}).items():
+        eng.addImageProvider(pname, prov)
+        _KEEP.append(prov)
     picker = StubPicker(eng)
     key = app_key or qml_name.removesuffix(".qml").lower()
     _, settings, theme = sh.make_theme(True, False, None, persist=False, app=key)
@@ -360,6 +363,78 @@ try:
     win_mo.close()
     win_mod.close()
     del eng_mo, eng_mod
+    QCoreApplication.processEvents()
+
+    # ====================================================================================== 4. Scan
+    import huginn_scan as hsc
+    hsc.DATA = home / "d" / "huginn" / "scan"
+
+    check("scan: old photoChoices() backend helper is removed", not hasattr(hsc.Scan, "photoChoices"))
+    scan_qml = (ROOT / "apps" / "qml" / "Scan.qml").read_text(encoding="utf-8")
+    check("scan: QML uses Picker.openMany and has no photoChoices grid",
+          "Picker.openMany(" in scan_qml and "photoChoices" not in scan_qml)
+
+    scb = hsc.Scan(demo=False)
+    said_scan = []
+    scb.said.connect(lambda m, w: said_scan.append((m, w)))
+    eng_sc, win_sc, picker_sc, warns_sc = load_page("Scan.qml", scb, demo=False, providers={"scan": hsc.ScanImages(scb)})
+    check("scan: Scan.qml loads cleanly", win_sc is not None and not warns_sc, warns_sc)
+
+    # Cancel (empty paths) changes nothing
+    picker_sc.next_paths = []
+    win_sc.addPhotos()
+    QCoreApplication.processEvents()
+    check("scan: addPhotos opens Picker.openMany with picture filters and cancel changes nothing",
+          len(picker_sc.calls) == 1 and picker_sc.calls[0][0] == "openMany"
+          and any("*.png" in str(f) and "*.jpg" in str(f) for f in picker_sc.calls[0][2])
+          and len(scb._doc["pages"]) == 0,
+          (picker_sc.calls, len(scb._doc["pages"])))
+
+    # --demo works without portal
+    scb_demo = hsc.Scan(demo=True)
+    eng_scd, win_scd, picker_scd, warns_scd = load_page("Scan.qml", scb_demo, demo=True, providers={"scan": hsc.ScanImages(scb_demo)})
+    win_scd.addPhotos()
+    QCoreApplication.processEvents()
+    check("scan: --demo addPhotos works without calling Picker",
+          win_scd is not None and not warns_scd and len(picker_scd.calls) == 0,
+          (warns_scd, picker_scd.calls))
+
+    # Valid photo via Picker adds a page
+    good_pic = tmp / "page1.png"
+    im = QImage(160, 220, QImage.Format.Format_RGB888)
+    im.fill(QColor("#F4F2EE"))
+    im.save(str(good_pic), "PNG")
+    picker_sc.next_paths = [str(good_pic)]
+    win_sc.addPhotos()
+    QCoreApplication.processEvents()
+    check("scan: valid photo via Picker adds a page", len(scb._doc["pages"]) == 1, len(scb._doc["pages"]))
+
+    # Hostile files emit plain error and leave pages unchanged
+    empty_pic = tmp / "empty.png"
+    empty_pic.write_bytes(b"")
+    broken_pic = tmp / "broken.png"
+    broken_pic.write_bytes(b"NOT-A-VALID-PNG")
+    huge_pic = tmp / "huge.png"
+    with open(huge_pic, "wb") as fh:
+        os.truncate(fh.fileno(), hsc.MAX_PHOTO_BYTES + 4096)
+
+    before_pages = len(scb._doc["pages"])
+    for label, candidate in (
+        ("missing", str(tmp / "nope.png")),
+        ("empty", str(empty_pic)),
+        ("damaged PNG", str(broken_pic)),
+        ("huge file", str(huge_pic)),
+        ("text file", str(wrong_ext)),
+    ):
+        said_scan.clear()
+        scb.addFiles([candidate])
+        check(f"scan: rejects {label} with plain error and no state change",
+              bool(said_scan) and said_scan[-1][1] is True and len(scb._doc["pages"]) == before_pages,
+              (label, said_scan))
+
+    win_sc.close()
+    win_scd.close()
+    del eng_sc, eng_scd
     QCoreApplication.processEvents()
 finally:
     shutil.rmtree(tmp, ignore_errors=True)

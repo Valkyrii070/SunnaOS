@@ -6,7 +6,18 @@ import QtQuick
 GlassWindow {
     id: win
     title: "Scan"; heading: Backend.name; glow: "centre"; glowX: 0.47; glowY: 0.46; width: 1240; height: 820; minimumWidth: 940; minimumHeight: 600
-    property string sheet: ""                       // photos, rename
+    property string sheet: ""                       // rename
+    function addPhotos() {
+        if (demo) {
+            toast.say("Adding photos isn't available in the preview.", false)
+            return
+        }
+        Picker.openMany("Add photos of pages", [["Pictures", "*.png *.jpg *.jpeg *.webp *.tif *.tiff *.bmp *.heic *.pnm *.pgm *.ppm *.PNG *.JPG *.JPEG *.WEBP *.TIF *.TIFF *.BMP *.HEIC"]], function (paths) {
+            if (!paths.length)
+                return
+            Backend.addFiles(paths)
+        })
+    }
     property string side: "scan"                    // scan | text | save
     property bool edges: false                      // dragging the page's corners
     readonly property var pg: Backend.page
@@ -45,7 +56,7 @@ GlassWindow {
                     Pressable { visible: tile.index < Backend.pages.length - 1; width: 22; height: 22; radius: 6; color: "#CC111111"; onClicked: Backend.move(tile.index, tile.index + 1)
                         Glyph { anchors.centerIn: parent; name: "down"; size: 11; ink: "#FFFFFF" } } } } }
         Pressable { anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 12 } width: parent.width - 20; height: 38; radius: 12
-            color: hovered ? Theme.t.hover : (Theme.t.dark ? "#14FFFFFF" : "#0C141E28"); onClicked: { photoList.model = Backend.photoChoices(); win.sheet = "photos" }
+            color: hovered ? Theme.t.hover : (Theme.t.dark ? "#14FFFFFF" : "#0C141E28"); onClicked: win.addPhotos()
             Row { anchors.centerIn: parent; spacing: 6; Glyph { name: "image"; size: 14; anchors.verticalCenter: parent.verticalCenter } Label { text: "Add photos"; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter } } } }
 
     // ---------------------------------------------------------------- the light table
@@ -214,24 +225,13 @@ GlassWindow {
     Toast { id: toast; z: 50; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 80 } }
 
     // ---------------------------------------------------------------- sheets
-    Item { anchors.fill: parent; z: 40; visible: win.sheet !== ""
+    Item { anchors.fill: parent; z: 40; visible: win.sheet === "rename"
         Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; onClicked: win.sheet = "" } }
-        Rectangle { anchors.centerIn: parent; width: 600; height: win.sheet === "rename" ? 170 : Math.min(win.height - 100, 520); radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
+        Rectangle { anchors.centerIn: parent; width: 600; height: 170; radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
             MouseArea { anchors.fill: parent }
-            Label { x: 24; y: 20; font.pixelSize: 17; font.weight: Font.DemiBold; text: win.sheet === "rename" ? "Name this document" : "Add photos of pages" }
-            TextBox { id: nameBox; visible: win.sheet === "rename"; x: 24; y: 62; width: parent.width - 48; onAccepted: { Backend.rename(text); win.sheet = "" } }
-            Label { visible: win.sheet === "photos"; x: 24; y: 48; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
-                text: photoList.count ? "From Pictures and Downloads. Pick as many as you like; you can also drop pictures on the window." : "No pictures in Pictures or Downloads. Drop photos of pages on the window instead." }
-            GridView { id: photoList; visible: win.sheet === "photos"; x: 20; y: 80; width: parent.width - 40; height: parent.height - 80 - 64; clip: true; cellWidth: width / 4; cellHeight: 150
-                property var chosen: []
-                delegate: Item { required property var modelData; width: photoList.cellWidth; height: photoList.cellHeight
-                    readonly property bool on: photoList.chosen.indexOf(modelData.url) >= 0
-                    Rectangle { anchors { fill: parent; margins: 6 } radius: 10; color: Theme.t.dark ? "#22FFFFFF" : "#11000000"; border.width: parent.on ? 3 : 0; border.color: win.amber; clip: true
-                        Image { anchors { fill: parent; margins: 3 } source: modelData.url; sourceSize: Qt.size(220, 220); fillMode: Image.PreserveAspectCrop; asynchronous: true } }
-                    MouseArea { anchors.fill: parent; onClicked: { var c = photoList.chosen.slice(), k = c.indexOf(modelData.url); if (k >= 0) c.splice(k, 1); else c.push(modelData.url); photoList.chosen = c } } } }
+            Label { x: 24; y: 20; font.pixelSize: 17; font.weight: Font.DemiBold; text: "Name this document" }
+            TextBox { id: nameBox; x: 24; y: 62; width: parent.width - 48; onAccepted: { Backend.rename(text); win.sheet = "" } }
             Row { anchors { right: parent.right; rightMargin: 20; bottom: parent.bottom; bottomMargin: 16 } spacing: 8
                 Btn { text: "Cancel"; onClicked: win.sheet = "" }
-                Btn { primary: true; text: win.sheet === "rename" ? "Rename" : photoList.chosen.length ? "Add " + photoList.chosen.length : "Add"
-                    enabled: win.sheet === "rename" || photoList.chosen.length > 0
-                    onClicked: { if (win.sheet === "rename") Backend.rename(nameBox.text); else { Backend.addFiles(photoList.chosen); photoList.chosen = [] } win.sheet = "" } } } } }
+                Btn { primary: true; text: "Rename"; onClicked: { Backend.rename(nameBox.text); win.sheet = "" } } } } }
 }
