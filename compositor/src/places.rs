@@ -69,6 +69,13 @@ impl Places {
     }
 }
 
+/// Where a window of this size goes so that all of it is in `area`, as near to `at` as it can be. One that's bigger than
+/// the area has its top-left corner there: that's where its title and buttons are.
+pub fn kept_inside(at: Point<i32, Logical>, size: Size<i32, Logical>, area: Rectangle<i32, Logical>) -> Point<i32, Logical> {
+    let last = area.loc + Point::from(((area.size.w - size.w).max(0), (area.size.h - size.h).max(0)));
+    Point::from((at.x.clamp(area.loc.x, last.x), at.y.clamp(area.loc.y, last.y)))
+}
+
 /// The first rule for this app and title, if any.
 fn rule(app: &str, title: &str) -> Option<Value> {
     let rules = rules();
@@ -143,7 +150,19 @@ impl<B: Backend + 'static> HuginnState<B> {
         };
         self.configure_size(window, size, false);
         let at = if taken { was.loc + Point::from((32, 32)) } else { was.loc };
-        Some(self.on_a_screen(at))
+        Some(self.whole_on_its_screen(self.on_a_screen(at), size))
+    }
+
+    /// A remembered place, moved so that the whole window shows: it was kept on a bigger screen, or a second window's step
+    /// aside took it over the edge. One that reaches over two screens was put there by the person, and stays.
+    fn whole_on_its_screen(&self, at: Point<i32, Logical>, size: Size<i32, Logical>) -> Point<i32, Logical> {
+        let window = Rectangle::new(at, size);
+        let screens = self.space.outputs().filter(|o| crate::displays::mirror_of(o).is_none());
+        let on: Vec<_> = screens.filter(|o| self.space.output_geometry(o).is_some_and(|g| g.overlaps(window))).collect();
+        let [o] = on[..] else { return at };
+        let geo = self.space.output_geometry(o).unwrap_or_default();
+        let zone = smithay::desktop::layer_map_for_output(o).non_exclusive_zone();
+        kept_inside(at, size, Rectangle::new(geo.loc + zone.loc, zone.size))
     }
 
     /// A rule's screen, if it's here: its make, model and serial (displays::key), its name, or "main". Its work area.
@@ -246,6 +265,24 @@ impl<B: Backend + 'static> HuginnState<B> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_stepping_aside_stays_on_the_screen() {
+        // a 1280x800 screen under a 44 px bar, as in the virtual machine it was seen in
+        let area = Rectangle::new((0, 44).into(), (1280, 756).into());
+        let put = |x, y, w, h| kept_inside((x, y).into(), (w, h).into(), area);
+        // Easel as big as the screen, stepping aside from Clips: it was put at 32,76 with two edges off the screen
+        assert_eq!(put(32, 76, 1280, 756), Point::from((0, 44)));
+        // a smaller one steps aside as before, as far as there's room
+        assert_eq!(put(122, 94, 1100, 700), Point::from((122, 94)));
+        assert_eq!(put(202, 114, 1100, 700), Point::from((180, 100)));
+        // bigger than the screen: its title and buttons still show
+        assert_eq!(put(32, 76, 1400, 880), Point::from((0, 44)));
+        assert_eq!(put(-500, -20, 600, 400), Point::from((0, 44)));
+        // a screen to the right of another keeps it on itself
+        let second = Rectangle::new((1280, 0).into(), (1366, 768).into());
+        assert_eq!(kept_inside((2000, 300).into(), (1366, 768).into(), second), Point::from((1280, 0)));
+    }
 
     #[test]
     fn places_stay_dirty_until_theyre_on_the_disk() {

@@ -964,7 +964,8 @@ impl<B: Backend + 'static> HuginnState<B> {
             .collect();
         let mut tries = 0;
         while taken.contains(&loc) && tries < 12 {
-            loc += Point::from((32, 32));
+            // (a window that fills the screen has no room to step aside: it goes on top of the other, all of it in view)
+            loc = crate::places::kept_inside(loc + Point::from((32, 32)), size, area);
             tries += 1;
         }
         // its own top-left corner, not its shadow's
