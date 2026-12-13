@@ -125,6 +125,7 @@ pinentry_test
 pk_test
 pointers_test
 portal_more_test
+preview_workfiles_safe_test
 promote_workflow_test
 save_helper_test
 scenes_test
