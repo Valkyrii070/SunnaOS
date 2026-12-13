@@ -103,7 +103,7 @@ Rectangle {
     }
 
     // --------------------------------------------------------------------------------------------------- the layout
-    Text { id: name; x: 22 * k; y: 20 * k; width: parent.width - 44 * k; elide: Text.ElideRight; text: tile.label; color: tile.soft
+    Text { textFormat: Text.PlainText; id: name; x: 22 * k; y: 20 * k; width: parent.width - 44 * k; elide: Text.ElideRight; text: tile.label; color: tile.soft
         font { family: "Inter"; pixelSize: Math.round(12 * k); weight: Font.DemiBold; letterSpacing: 2 } }
 
     // a list (Today, when it has room): when and what, a line each
@@ -112,9 +112,9 @@ Rectangle {
         x: 22 * k; y: name.y + name.height + 14 * k; width: parent.width - 44 * k; spacing: 6 * k
         Repeater { model: tile.events.slice(0, tile.tall ? (tile.wide ? 8 : 6) : 3)
             Row { required property var modelData; spacing: 14 * k; width: parent.width
-                Text { width: 86 * k; text: tile.eventWhen(modelData); color: tile.soft; elide: Text.ElideRight
+                Text { textFormat: Text.PlainText; width: 86 * k; text: tile.eventWhen(modelData); color: tile.soft; elide: Text.ElideRight
                     font { family: "Inter"; pixelSize: Math.round(15 * k) } }
-                Text { width: parent.width - 100 * k; text: modelData.title; color: tile.ink; elide: Text.ElideRight
+                Text { textFormat: Text.PlainText; width: parent.width - 100 * k; text: modelData.title; color: tile.ink; elide: Text.ElideRight
                     font { family: "Inter"; pixelSize: Math.round(15 * k); weight: Font.Medium } } } }
     }
     // an app's list: up to four lines of its own, a little like Today's
@@ -123,9 +123,9 @@ Rectangle {
         x: 22 * k; y: name.y + name.height + 14 * k; width: parent.width - 44 * k; spacing: 6 * k
         Repeater { model: tile.appList ? (d.rows || []).slice(0, tile.tall ? 4 : (tile.wide ? 3 : 2)) : []
             Row { required property var modelData; spacing: 14 * k; width: parent.width
-                Text { visible: modelData[0] !== ""; width: visible ? 86 * k : 0; text: modelData[0]; color: tile.soft; elide: Text.ElideRight
+                Text { textFormat: Text.PlainText; visible: modelData[0] !== ""; width: visible ? 86 * k : 0; text: modelData[0]; color: tile.soft; elide: Text.ElideRight
                     font { family: "Inter"; pixelSize: Math.round(15 * k) } }
-                Text { width: parent.width - (modelData[0] !== "" ? 100 * k : 0); text: modelData[1]; color: tile.ink; elide: Text.ElideRight
+                Text { textFormat: Text.PlainText; width: parent.width - (modelData[0] !== "" ? 100 * k : 0); text: modelData[1]; color: tile.ink; elide: Text.ElideRight
                     font { family: "Inter"; pixelSize: Math.round(15 * k); weight: Font.Medium } } } }
     }
     // its colour: a short line under the name, and how it went (passed, failed) as a dot beside it
@@ -139,13 +139,13 @@ Rectangle {
         visible: widget.private || (!tile.appList && !(widget.kind === "today" && (tile.wide || tile.tall) && tile.events.length > 0))
         x: 22 * k; width: parent.width - 44 * k; spacing: 4 * k
         anchors { bottom: parent.bottom; bottomMargin: 20 * k }
-        Text { visible: tile.big !== ""; width: parent.width; text: tile.big; color: tile.ink; elide: Text.ElideRight; maximumLineCount: tile.tall ? 3 : 1; wrapMode: Text.Wrap
+        Text { textFormat: Text.PlainText; visible: tile.big !== ""; width: parent.width; text: tile.big; color: tile.ink; elide: Text.ElideRight; maximumLineCount: tile.tall ? 3 : 1; wrapMode: Text.Wrap
             font { family: "Inter"; pixelSize: Math.round(26 * k); weight: Font.Medium; letterSpacing: -0.3 } }
         Row { spacing: 8 * k; width: parent.width
             Canvas { id: lock; visible: tile.widget.private === true; width: 16 * k; height: 16 * k; anchors.verticalCenter: parent.verticalCenter
                 onPaint: { var c = getContext("2d"), s = width / 24; c.reset(); c.scale(s, s); c.strokeStyle = tile.soft; c.lineWidth = 2; c.lineJoin = "round"
                     c.beginPath(); c.roundedRect(5, 11, 14, 10, 2, 2); c.moveTo(8, 11); c.lineTo(8, 8); c.arc(12, 8, 4, Math.PI, 0); c.lineTo(16, 11); c.stroke() } }
-            Text { width: parent.width - (lock.visible ? lock.width + 8 * k : 0); text: tile.small; color: tile.soft; elide: Text.ElideRight
+            Text { textFormat: Text.PlainText; width: parent.width - (lock.visible ? lock.width + 8 * k : 0); text: tile.small; color: tile.soft; elide: Text.ElideRight
                 font { family: "Inter"; pixelSize: Math.round(13 * k) } } }
     }
 }

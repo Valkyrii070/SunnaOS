@@ -1187,7 +1187,7 @@ GlassWindow {
             border.width: 1; border.color: libDrop.containsDrag ? win.hot : Theme.t.islandLine
             Glyph { x: 12; anchors.verticalCenter: parent.verticalCenter; name: "wand"; size: 16 }
             Label { x: 38; width: parent.width - 48; anchors.verticalCenter: parent.verticalCenter; wrapMode: Text.WordWrap; font.pixelSize: 11
-                text: "<b>Sampler</b>: drop any sound here and play it across the keys, in tune." }
+                textFormat: Text.StyledText; text: "<b>Sampler</b>: drop any sound here and play it across the keys, in tune." }
             DropArea { id: libDrop; anchors.fill: parent; keys: ["text/uri-list"]; onDropped: function (d) { if (d.hasUrls) { Backend.makeSampler(win.selTrack ? win.selTrack.id : "", d.urls[0]); d.accept() } } } }
         ListView { id: instList; visible: win.drawer === "library"; x: 10; y: 124; width: parent.width - 20; height: parent.height - 134; clip: true; spacing: 2
             model: Backend.instruments.concat(Backend.pluginInstruments); section.property: "family"

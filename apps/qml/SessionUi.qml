@@ -63,21 +63,21 @@ QtObject {
             Rectangle { width: 38; height: 38; radius: 10; color: Theme.t.hover; clip: true
                 Image { id: icon; anchors.fill: parent; anchors.margins: icon.status === Image.Ready ? 0 : 8; source: card.n.icon || ""; sourceSize: Qt.size(80, 80)
                     fillMode: Image.PreserveAspectCrop; smooth: true; visible: status === Image.Ready }
-                Text { anchors.centerIn: parent; visible: icon.status !== Image.Ready; text: (card.n.app || "?")[0].toUpperCase(); color: card.tone; font.pixelSize: 17; font.weight: Font.DemiBold } }
+                Text { textFormat: Text.PlainText; anchors.centerIn: parent; visible: icon.status !== Image.Ready; text: (card.n.app || "?")[0].toUpperCase(); color: card.tone; font.pixelSize: 17; font.weight: Font.DemiBold } }
             Column {
                 id: col
                 width: parent.width - 50; spacing: 3
                 Row { width: parent.width
-                    Text { width: parent.width - when.width; text: card.n.app || ""; color: Theme.t.text_secondary; font.pixelSize: 11; font.weight: Font.DemiBold; elide: Text.ElideRight
+                    Text { textFormat: Text.PlainText; width: parent.width - when.width; text: card.n.app || ""; color: Theme.t.text_secondary; font.pixelSize: 11; font.weight: Font.DemiBold; elide: Text.ElideRight
                         font.capitalization: Font.AllUppercase; font.letterSpacing: 0.6 }
-                    Text { id: when; text: card.n.time || ""; color: Theme.t.text_secondary; font.pixelSize: 11 } }
-                Text { width: parent.width; text: card.n.summary || ""; color: Theme.t.text; font.pixelSize: 14; font.weight: Font.DemiBold; wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight }
-                Text { width: parent.width; visible: text !== ""; text: card.n.body || ""; color: Theme.t.text_secondary; font.pixelSize: 13; wrapMode: Text.WordWrap; maximumLineCount: 4; elide: Text.ElideRight }
+                    Text { textFormat: Text.PlainText; id: when; text: card.n.time || ""; color: Theme.t.text_secondary; font.pixelSize: 11 } }
+                Text { textFormat: Text.PlainText; width: parent.width; text: card.n.summary || ""; color: Theme.t.text; font.pixelSize: 14; font.weight: Font.DemiBold; wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight }
+                Text { textFormat: Text.PlainText; width: parent.width; visible: text !== ""; text: card.n.body || ""; color: Theme.t.text_secondary; font.pixelSize: 13; wrapMode: Text.WordWrap; maximumLineCount: 4; elide: Text.ElideRight }
                 Row { visible: !card.ghost && (card.n.actions || []).length > 0; spacing: 6; topPadding: 6
                     Repeater { model: card.n.actions || []
                         Rectangle { required property var modelData; required property int index; objectName: "action-" + modelData.key
                             width: al.width + 22; height: 28; radius: 9; color: index === 0 ? card.tone : (ah.containsMouse ? Theme.t.hover : Qt.rgba(1, 1, 1, Theme.t.dark ? 0.09 : 0.6))
-                            Text { id: al; anchors.centerIn: parent; text: parent.modelData.label; font.pixelSize: 12; font.weight: Font.DemiBold; color: parent.index === 0 ? "white" : Theme.t.text }
+                            Text { textFormat: Text.PlainText; id: al; anchors.centerIn: parent; text: parent.modelData.label; font.pixelSize: 12; font.weight: Font.DemiBold; color: parent.index === 0 ? "white" : Theme.t.text }
                             MouseArea { id: ah; anchors.fill: parent; hoverEnabled: true; onClicked: Notifier.invoke(card.n.id, parent.modelData.key) } } } }
                 Rectangle {   // reply where it is: typing holds it open until you send
                     visible: !card.ghost && card.n.reply === true
@@ -89,13 +89,13 @@ QtObject {
                         color: Theme.t.text; font.pixelSize: 13; clip: true
                         onTextChanged: Notifier.hold(card.n.id, text !== "")
                         onAccepted: Notifier.reply(card.n.id, text)
-                        Text { visible: !field.text; anchors.verticalCenter: parent.verticalCenter; text: card.n.replyHint || "Reply…"; color: Theme.t.text_secondary; font.pixelSize: 13 }
+                        Text { textFormat: Text.PlainText; visible: !field.text; anchors.verticalCenter: parent.verticalCenter; text: card.n.replyHint || "Reply…"; color: Theme.t.text_secondary; font.pixelSize: 13 }
                     }
                     Rectangle { id: send; anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter } width: 26; height: 26; radius: 13; color: card.tone; opacity: field.text ? 1 : 0.4
-                        Text { anchors.centerIn: parent; text: "↑"; color: "white"; font.pixelSize: 14; font.weight: Font.Bold }
+                        Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: "↑"; color: "white"; font.pixelSize: 14; font.weight: Font.Bold }
                         MouseArea { anchors.fill: parent; onClicked: Notifier.reply(card.n.id, field.text) } }
                 }
-                Text { visible: card.more > 0; topPadding: 4; text: card.more + " more from " + (card.n.app || "this app") + " · click to see them"; color: Theme.t.text_secondary; font.pixelSize: 12 }
+                Text { textFormat: Text.PlainText; visible: card.more > 0; topPadding: 4; text: card.more + " more from " + (card.n.app || "this app") + " · click to see them"; color: Theme.t.text_secondary; font.pixelSize: 12 }
             }
         }
     }
@@ -149,7 +149,7 @@ QtObject {
                         }
                         Rectangle { x: -6; y: -6; width: 22; height: 22; radius: 11; visible: closeHit.containsMouse || cardHover.hovered; z: 6
                             color: Theme.t.dark ? "#3A3F47" : "#E5E7EB"; border.width: 1; border.color: Theme.t.islandLine
-                            Text { anchors.centerIn: parent; text: "✕"; font.pixelSize: 11; color: Theme.t.text }
+                            Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: "✕"; font.pixelSize: 11; color: Theme.t.text }
                             MouseArea { id: closeHit; anchors.fill: parent; hoverEnabled: true; onClicked: Notifier.dismissApp(pile.modelData.app) } }
                         HoverHandler { id: cardHover }
                     }
@@ -159,7 +159,7 @@ QtObject {
                         Repeater { model: pile.spread ? pile.modelData.items : []
                             Card { required property var modelData; n: modelData
                                 MouseArea { anchors.fill: parent; z: -1; onClicked: { if (modelData.hasDefault) Notifier.invoke(modelData.id, "default"); else Notifier.dismiss(modelData.id) } } } }
-                        Text { text: "Show fewer"; color: Theme.t.accent; font.pixelSize: 12; font.weight: Font.DemiBold
+                        Text { textFormat: Text.PlainText; text: "Show fewer"; color: Theme.t.accent; font.pixelSize: 12; font.weight: Font.DemiBold
                             MouseArea { anchors.fill: parent; anchors.margins: -4; onClicked: bb.open = "" } }
                     }
                 }
@@ -201,14 +201,14 @@ QtObject {
             onOpacityChanged: if (opacity === 0 && !ob.s.kind && ui.osdWin) ui.osdWin.visible = false
             Row {
                 anchors.centerIn: parent; spacing: 14
-                Text { width: 26; horizontalAlignment: Text.AlignHCenter; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 19; color: Theme.t.text
+                Text { textFormat: Text.PlainText; width: 26; horizontalAlignment: Text.AlignHCenter; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 19; color: Theme.t.text
                     text: ({ volume: ob.s.muted ? "🔇" : "🔊", mic: ob.s.muted ? "🎙" : "🎙", brightness: "☀", keyboard: "⌨" })[ob.s.kind] || "" }
                 Item { width: 196; height: 26; anchors.verticalCenter: parent.verticalCenter
                     Rectangle { visible: !ob.s.text; anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 6; radius: 3; color: Theme.t.hover
                         Rectangle { objectName: "osdLevel"; width: parent.width * (ob.s.muted ? 0 : ob.s.level); height: parent.height; radius: 3
                             Behavior on width { NumberAnimation { duration: 120 } }
                             gradient: Gradient { orientation: Gradient.Horizontal; GradientStop { position: 0; color: Theme.t.glowA } GradientStop { position: 1; color: Theme.t.glowB } } } }
-                    Text { visible: !!ob.s.text; anchors.verticalCenter: parent.verticalCenter; text: ob.s.text || ""; color: Theme.t.text; font.pixelSize: 14; font.weight: Font.DemiBold } }
+                    Text { textFormat: Text.PlainText; visible: !!ob.s.text; anchors.verticalCenter: parent.verticalCenter; text: ob.s.text || ""; color: Theme.t.text; font.pixelSize: 14; font.weight: Font.DemiBold } }
             }
         }
     }
@@ -236,14 +236,14 @@ QtObject {
             Column {
                 id: col
                 x: 22; y: 22; width: parent.width - 44; spacing: 12
-                Text { objectName: "promptTitle"; width: parent.width; text: pb.p.title || ""; color: Theme.t.text; font.pixelSize: 18; font.weight: Font.DemiBold; wrapMode: Text.WordWrap }
-                Text { width: parent.width; text: (pb.p.detail || "") + (pb.p.countdown ? "  (" + pb.remaining + " s)" : ""); color: Theme.t.text_secondary; font.pixelSize: 13; wrapMode: Text.WordWrap }
-                Text { visible: !!pb.p.code; objectName: "promptCode"; anchors.horizontalCenter: parent.horizontalCenter; text: (pb.p.code || "").split("").join(" "); color: Theme.t.text
+                Text { textFormat: Text.PlainText; objectName: "promptTitle"; width: parent.width; text: pb.p.title || ""; color: Theme.t.text; font.pixelSize: 18; font.weight: Font.DemiBold; wrapMode: Text.WordWrap }
+                Text { textFormat: Text.PlainText; width: parent.width; text: (pb.p.detail || "") + (pb.p.countdown ? "  (" + pb.remaining + " s)" : ""); color: Theme.t.text_secondary; font.pixelSize: 13; wrapMode: Text.WordWrap }
+                Text { textFormat: Text.PlainText; visible: !!pb.p.code; objectName: "promptCode"; anchors.horizontalCenter: parent.horizontalCenter; text: (pb.p.code || "").split("").join(" "); color: Theme.t.text
                     font.pixelSize: 34; font.weight: Font.Light; font.family: Theme.t.fontMono }
                 Rectangle { visible: !!pb.p.identity; width: parent.width; height: 42; radius: 21; color: Theme.t.hover; border.width: 1; border.color: ident.activeFocus ? Theme.t.accent : Theme.t.islandLine
                     TextInput { id: ident; objectName: "promptIdentity"; anchors.fill: parent; anchors.leftMargin: 16; anchors.rightMargin: 16; verticalAlignment: TextInput.AlignVCenter
                         color: Theme.t.text; font.pixelSize: 14; clip: true; KeyNavigation.tab: field
-                        Text { visible: !parent.text; text: "User name"; color: Theme.t.text_secondary; font.pixelSize: 14; anchors.verticalCenter: parent.verticalCenter } } }
+                        Text { textFormat: Text.PlainText; visible: !parent.text; text: "User name"; color: Theme.t.text_secondary; font.pixelSize: 14; anchors.verticalCenter: parent.verticalCenter } } }
                 Rectangle { visible: !!pb.p.field; width: parent.width; height: 42; radius: 21; color: Theme.t.hover; border.width: 1; border.color: field.activeFocus ? Theme.t.accent : Theme.t.islandLine
                     TextInput { id: field; objectName: "promptField"; anchors.fill: parent; anchors.leftMargin: 16; anchors.rightMargin: pb.p.field === "password" ? 44 : 16; verticalAlignment: TextInput.AlignVCenter
                         color: Theme.t.text; font.pixelSize: 14; clip: true
@@ -253,7 +253,7 @@ QtObject {
                         inputMethodHints: pb.p.field === "number" ? Qt.ImhDigitsOnly : Qt.ImhNone
                         onAccepted: pb.go((pb.p.buttons || []).filter(function (b) { return b.primary }).map(function (b) { return b.key })[0] || "cancel")
                         Keys.onEscapePressed: pb.go("cancel")
-                        Text { visible: !parent.text; text: pb.p.field === "password" ? "Password" : "Code"; color: Theme.t.text_secondary; font.pixelSize: 14; anchors.verticalCenter: parent.verticalCenter } }
+                        Text { textFormat: Text.PlainText; visible: !parent.text; text: pb.p.field === "password" ? "Password" : "Code"; color: Theme.t.text_secondary; font.pixelSize: 14; anchors.verticalCenter: parent.verticalCenter } }
                     Item { visible: pb.p.field === "password"; objectName: "promptEye"; anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } width: 30; height: 30
                         Accessible.role: Accessible.Button; Accessible.name: field.shown ? "Hide the password" : "Show the password"
                         Rectangle { anchors.fill: parent; radius: 15; color: peye.containsMouse ? Theme.t.hover : "transparent" }
@@ -267,7 +267,7 @@ QtObject {
                             width: bl.width + 30; height: 36; radius: 18
                             color: modelData.primary ? (bh.containsMouse ? Qt.lighter(Theme.t.accent, 1.1) : Theme.t.accent) : (bh.containsMouse ? Theme.t.hover : "transparent")
                             border.width: modelData.primary ? 0 : 1; border.color: Theme.t.islandLine
-                            Text { id: bl; anchors.centerIn: parent; text: parent.modelData.label; font.pixelSize: 13; font.weight: Font.DemiBold
+                            Text { textFormat: Text.PlainText; id: bl; anchors.centerIn: parent; text: parent.modelData.label; font.pixelSize: 13; font.weight: Font.DemiBold
                                 color: parent.modelData.primary ? Theme.t.onAccent : Theme.t.text }
                             MouseArea { id: bh; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: pb.go(parent.modelData.key) } } }
                 }
