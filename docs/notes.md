@@ -6344,3 +6344,12 @@ accounts, two real computers syncing, real Steam, a real drive, a full disk, vis
 Checked here (Ubuntu 24.04 in WSL, offscreen): each area's suites, the smoke test of every app, processes killed part-way,
 and moves and backups to a Windows drive. Not checked: a real power cut, a full disk, real USB or network drives, a real
 KDE session, real sound or a microphone, visible windows, real hardware.
+
+## The image keeps each file's own group (2026-12-13)
+
+`scripts/build.sh` packed the image with every file in the group root. The lock screen's password check (`unix_chkpwd`)
+needs the group shadow, so the right password was refused (backlog 152). Files now keep their own owner and group, only
+what came from the builder's own account (1000 and up) is given to root, and the build stops if the packed password check
+has the wrong group. Checked in a live virtual machine with the build's own lines on its real files, and by
+`image_owners_test` (it needs squashfs-tools). Not checked: a whole image built this way, or an installed computer.
+Computers installed from an older image keep the fault: Software Update doesn't repair it.
