@@ -125,7 +125,16 @@ al.write({"alarms": [{"id": "a1", "time": when.strftime("%H:%M"), "on": True, "l
 got = al.missed(now)
 check("an alarm missed while asleep is said, once (CK-2)", got == [(when.strftime("%H:%M"), "Wake up")] and al.missed(now) == [], got)
 check("…and a one-off turns off", not al.read()["alarms"][0]["on"])
-check("alarm changes are locked against each other (CK-1)", "fcntl.flock(lock, fcntl.LOCK_EX)" in (KIT / "apps/huginn_alarms.py").read_text())
+import huginn_store  # noqa: E402
+before, al.LOCK_WAIT = al.path().read_bytes(), 0.2
+with huginn_store.locked(al.path()):                               # (another program is changing the alarms)
+    try:
+        al.change(lambda d: d["alarms"].clear())
+        held = False
+    except huginn_store.Busy:
+        held = al.path().read_bytes() == before
+al.change(lambda d: d["alarms"].clear())
+check("alarm changes are locked against each other (CK-1)", held and al.read()["alarms"] == [])
 import huginn_more as hm
 cards = hm.read_vcards("BEGIN:VCARD\nVERSION:3.0\nFN:Astrid Berg\nADR;TYPE=home:;;Storgata 1;Tromsø;;9008;Norway\nADR;TYPE=work:;;Kaia 2;Tromsø;;9008;Norway\n"
                        "URL:https://one.example\nURL:https://two.example\nEND:VCARD\n")
