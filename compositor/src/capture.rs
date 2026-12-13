@@ -4,9 +4,15 @@
 //!
 //! A request waits on its output until the output is next drawn; the backend then hands the same elements it drew
 //! to `serve`, which draws them again into a buffer of their own and copies that out. The cursor is drawn only when
-//! asked for (sharing usually wants it, a screenshot doesn't).
+//! asked for (sharing usually wants it, a screenshot doesn't). Huginn's own go to files, written off the drawing thread
+//! (pictures.rs).
 
-use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::mpsc, time::Duration};
+use std::{
+    cell::RefCell,
+    path::PathBuf,
+    sync::{Arc, Mutex, mpsc},
+    time::{Duration, Instant},
+};
 
 use smithay::{
     backend::{
@@ -27,6 +33,8 @@ use smithay::{
 };
 use tracing::warn;
 
+use crate::pictures::Picture;
+
 /// One output's picture: Argb8888 rows (B, G, R, A in memory), `stride` bytes apart.
 pub struct Shot {
     pub w: i32,
@@ -35,19 +43,65 @@ pub struct Shot {
     pub bytes: Vec<u8>,
 }
 
+/// How long whoever asked for a `Capture` waits for it (dbus.rs): a slow computer (or a virtual one) can take a while
+/// to draw the screen again.
+pub const CAPTURE_WAIT: Duration = Duration::from_secs(15);
+
 /// Everything a bus `Capture` is waiting for: one picture per output, then the answer.
-pub struct Collect {
-    pub left: usize,
-    pub parts: Vec<String>,
-    pub tx: mpsc::Sender<String>,
+pub struct Collect(Mutex<Collecting>);
+
+struct Collecting {
+    left: usize,
+    parts: Vec<String>,
+    tx: mpsc::Sender<String>,
+    asked: Instant,
     /// the files written, taken away again if no one is waiting any more
-    pub files: Vec<PathBuf>,
+    files: Vec<PathBuf>,
+}
+
+impl Collect {
+    /// The answer goes to `tx` once `screens` pictures are there (or have failed).
+    pub fn new(screens: usize, tx: mpsc::Sender<String>) -> Arc<Self> {
+        Arc::new(Collect(Mutex::new(Collecting { left: screens, parts: Vec::new(), tx, asked: Instant::now(), files: Vec::new() })))
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Collecting> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Whoever asked has stopped waiting.
+    fn late(&self) -> bool {
+        self.lock().asked.elapsed() >= CAPTURE_WAIT
+    }
+
+    /// One screen's picture, complete, with what's said about it; or None: it couldn't be made. (From the writing
+    /// thread, or the drawing one.)
+    fn add(&self, picture: Option<(PathBuf, String)>) {
+        let mut c = self.lock();
+        if let Some((path, about)) = picture {
+            c.files.push(path);
+            c.parts.push(about);
+        }
+        c.left = c.left.saturating_sub(1);
+        if c.left == 0 && c.tx.send(format!("[{}]", c.parts.join(","))).is_ok() {
+            c.files.clear(); // (theirs now, to read and take away)
+        }
+    }
+}
+
+impl Drop for Collecting {
+    /// Never answered (a screen unplugged before it was drawn), or no one there to hear it.
+    fn drop(&mut self) {
+        for f in &self.files {
+            let _ = std::fs::remove_file(f);
+        }
+    }
 }
 
 #[derive(Default)]
 struct Pending {
     frames: Vec<(Frame, bool)>,
-    shots: Vec<(Rc<RefCell<Collect>>, String)>,
+    shots: Vec<(Arc<Collect>, String)>,
 }
 
 fn pending(output: &Output) -> &RefCell<Pending> {
@@ -73,8 +127,15 @@ pub fn ask_frame(output: &Output, frame: Frame, cursor: bool) {
 }
 
 /// Huginn's own picture of `output`, described as JSON by `name` (its place on the desktop) once taken.
-pub fn ask_shot(output: &Output, collect: Rc<RefCell<Collect>>, name: String) {
-    pending(output).borrow_mut().shots.push((collect, name));
+pub fn ask_shot(output: &Output, collect: Arc<Collect>, name: String) {
+    let mut p = pending(output).borrow_mut();
+    // (a screen that's off isn't drawn: those who stopped waiting for it make way)
+    p.shots.retain(|(c, _)| !c.late());
+    if p.shots.len() >= MOST_WAITING {
+        collect.add(None);
+        return;
+    }
+    p.shots.push((collect, name));
 }
 
 pub fn wanted(output: &Output) -> bool {
@@ -122,28 +183,34 @@ where
             _ => frame.fail(CaptureFailureReason::Unknown),
         }
     }
+    // the files: one picture for all who asked, written elsewhere, each told when theirs is complete
+    let shots: Vec<_> = shots.into_iter().filter(|(c, _)| !c.late()).collect();
+    if shots.is_empty() {
+        return;
+    }
+    let picture = size_of(output)
+        .and_then(|size| crate::pictures::room(size.w, size.h))
+        .and_then(|room| Some(Picture::new(without.or_else(|| take(renderer, false))?, room)));
     for (collect, name) in shots {
-        if without.is_none() {
-            without = take(renderer, false);
-        }
-        let part = without.as_ref().and_then(|shot| save(shot).map(|path| (path, shot)));
-        let mut c = collect.borrow_mut();
-        if let Some((path, shot)) = part {
-            c.files.push(path.clone());
-            c.parts.push(format!(
-                "{{\"path\":{:?},\"w\":{},\"h\":{},{}}}",
-                path.to_string_lossy(),
-                shot.w,
-                shot.h,
-                name
-            ));
-        }
-        c.left = c.left.saturating_sub(1);
-        if c.left == 0 && c.tx.send(format!("[{}]", c.parts.join(","))).is_err() {
-            for f in &c.files {
-                let _ = std::fs::remove_file(f);
-            }
-        }
+        let Some(picture) = &picture else {
+            collect.add(None);
+            continue;
+        };
+        let (w, h) = (picture.shot.w, picture.shot.h);
+        crate::pictures::write(picture.clone(), move |path| collect.add(path.map(|path| {
+            let about = format!("{{\"path\":{:?},\"w\":{w},\"h\":{h},{name}}}", path.to_string_lossy());
+            (path, about)
+        })));
+    }
+}
+
+/// The answer about one window's picture, and the file taken away if no one is waiting for it any more.
+fn answer_card(tx: &mpsc::Sender<String>, path: Option<PathBuf>, w: i32, h: i32) {
+    let answer = path.as_ref().map_or(String::new(), |p| format!("{{\"path\":{:?},\"w\":{w},\"h\":{h}}}", p.to_string_lossy()));
+    if tx.send(answer).is_err()
+        && let Some(path) = path
+    {
+        let _ = std::fs::remove_file(path);
     }
 }
 
@@ -322,6 +389,17 @@ where
             session.update_constraints(c);
             size = Size::from(((bbox.size.w as f64 * scale).floor().max(1.0) as i32, (bbox.size.h as f64 * scale).floor().max(1.0) as i32));
         }
+        // (a card goes to a file: no use drawing it while too many wait to be written)
+        let room = match &ask {
+            WindowAsk::Card(tx) => match crate::pictures::room(size.w, size.h) {
+                None => {
+                    let _ = tx.send(String::new());
+                    continue;
+                }
+                room => room,
+            },
+            _ => None,
+        };
         let at = smithay::utils::Point::<i32, smithay::utils::Physical>::from((
             (-(bbox.loc.x as f64) * scale).round() as i32,
             (-(bbox.loc.y as f64) * scale).round() as i32,
@@ -340,10 +418,10 @@ where
         };
         match ask {
             WindowAsk::Card(tx) => {
-                let answer = save(&shot).map_or(String::new(), |p| {
-                    format!("{{\"path\":{:?},\"w\":{},\"h\":{}}}", p.to_string_lossy(), shot.w, shot.h)
-                });
-                let _ = tx.send(answer);
+                if let Some(room) = room {
+                    let (w, h) = (shot.w, shot.h);
+                    crate::pictures::write(Picture::new(shot, room), move |path| answer_card(&tx, path, w, h));
+                }
             }
             WindowAsk::Frame(frame, _, _) => {
                 if fill(&frame, &shot) {
@@ -402,40 +480,75 @@ fn fill(frame: &Frame, shot: &Shot) -> bool {
     .unwrap_or(false)
 }
 
-/// A picture as a file the shell reads (the same raw form huginn-grab writes): "HUGINNRAW w h stride 4\n" and the
-/// rows (4: QImage's RGB32).
-fn save(shot: &Shot) -> Option<PathBuf> {
-    use std::{io::Write, os::unix::fs::OpenOptionsExt};
-    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)?;
-    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let path = dir.join(format!("huginn-shot-{}-{n}.raw", std::process::id()));
-    // (pictures are read within moments by whoever asked; one nobody took, or asked for again and again, is in
-    // memory: the runtime folder is RAM. The oldest go past 32 of them, and any older than two minutes.)
-    thread_local! {
-        static MADE: RefCell<std::collections::VecDeque<(PathBuf, std::time::Instant)>> = const { RefCell::new(std::collections::VecDeque::new()) };
-    }
-    MADE.with(|m| {
-        let mut m = m.borrow_mut();
-        while m.front().is_some_and(|(_, at)| at.elapsed() > Duration::from_secs(120)) || m.len() >= 32 {
-            if let Some((old, _)) = m.pop_front() {
-                let _ = std::fs::remove_file(old);
-            }
-        }
-        m.push_back((path.clone(), std::time::Instant::now()));
-    });
-    let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path).ok()?;
-    file.write_all(format!("HUGINNRAW {} {} {} 4\n", shot.w, shot.h, shot.stride).as_bytes()).ok()?;
-    file.write_all(&shot.bytes).ok()?;
-    Some(path)
-}
-
 fn presented_now() -> Duration {
     smithay::utils::Clock::<smithay::utils::Monotonic>::new().now().into()
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    fn file(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("huginn-capture-test-{}-{name}", crate::keep::random_name().unwrap()));
+        std::fs::write(&path, "x").unwrap();
+        path
+    }
+
+    #[test]
+    fn the_answer_comes_after_the_last_screen() {
+        let (tx, rx) = mpsc::channel();
+        let (a, c) = (file("a"), Collect::new(3, tx));
+        c.add(Some((a.clone(), "{1}".into())));
+        c.add(None); // (one that couldn't be written)
+        assert!(rx.try_recv().is_err());
+        c.add(Some((a.clone(), "{2}".into())));
+        assert_eq!(rx.try_recv().unwrap(), "[{1},{2}]");
+        drop(c);
+        assert!(a.exists()); // (theirs to take away)
+        std::fs::remove_file(a).unwrap();
+    }
+
+    #[test]
+    fn pictures_no_one_waits_for_are_taken_away() {
+        // no one there to hear the answer
+        let (tx, rx) = mpsc::channel();
+        drop(rx);
+        let (a, c) = (file("a"), Collect::new(1, tx.clone()));
+        c.add(Some((a.clone(), "{}".into())));
+        drop(c);
+        assert!(!a.exists());
+        // a screen that went before it was drawn
+        let (b, c) = (file("b"), Collect::new(2, tx.clone()));
+        c.add(Some((b.clone(), "{}".into())));
+        drop(c);
+        assert!(!b.exists());
+        // a window's
+        let w = file("w");
+        answer_card(&tx, Some(w.clone()), 1, 1);
+        assert!(!w.exists());
+    }
+
+    #[test]
+    fn a_screen_thats_off_holds_only_so_many() {
+        use smithay::output::{PhysicalProperties, Subpixel};
+        let physical =
+            PhysicalProperties { size: (0, 0).into(), subpixel: Subpixel::Unknown, make: "".into(), model: "".into(), serial_number: "".into() };
+        let output = Output::new("DP-1".into(), physical);
+        let (tx, rx) = mpsc::channel();
+        for _ in 0..MOST_WAITING {
+            ask_shot(&output, Collect::new(1, tx.clone()), String::new());
+        }
+        assert!(rx.try_recv().is_err());
+        ask_shot(&output, Collect::new(1, tx.clone()), String::new());
+        assert_eq!(rx.try_recv().unwrap(), "[]"); // refused at once
+        // those asked too long ago make way
+        for (c, _) in &pending(&output).borrow().shots {
+            c.lock().asked = Instant::now().checked_sub(CAPTURE_WAIT).unwrap();
+        }
+        ask_shot(&output, Collect::new(1, tx), String::new());
+        assert_eq!(pending(&output).borrow().shots.len(), 1);
+    }
+
     #[test]
     fn locked_no_window_pictures() {
         let (tx, _rx) = std::sync::mpsc::channel();

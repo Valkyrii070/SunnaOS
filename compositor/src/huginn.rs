@@ -209,6 +209,7 @@ impl<B: Backend + 'static> HuginnState<B> {
             .expect("can't listen to the bus thread");
         self.huginn.out = Some(dbus::start(to_loop, self.huginn.shared.clone()));
         crate::displays::load_colour_settings();
+        crate::pictures::start();
         self.wm_start();
         self.reload_access();
         self.huginn.shared.touched();
@@ -348,12 +349,7 @@ impl<B: Backend + 'static> HuginnState<B> {
                 if outputs.is_empty() {
                     let _ = tx.send(String::new());
                 }
-                let collect = std::rc::Rc::new(std::cell::RefCell::new(crate::capture::Collect {
-                    left: outputs.len(),
-                    parts: Vec::new(),
-                    tx,
-                    files: Vec::new(),
-                }));
+                let collect = crate::capture::Collect::new(outputs.len(), tx);
                 for output in outputs {
                     let geo = self.space.output_geometry(&output).unwrap_or_default();
                     let name = format!(

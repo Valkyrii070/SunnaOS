@@ -427,7 +427,7 @@ impl Compositor {
     }
 
     /// Pictures of the screens, for Print, the Screenshot app and the desktop portal: JSON, one entry per screen,
-    /// [{"path": a raw picture in $XDG_RUNTIME_DIR (huginn_capture.py reads it), "w", "h" in pixels, "x", "y", "lw",
+    /// [{"path": a raw picture in $XDG_RUNTIME_DIR/huginn-pictures (huginn_capture.py reads it and takes it away), "w", "h" in pixels, "x", "y", "lw",
     /// "lh": where the screen is on the desktop}], or "" when it can't be done.
     async fn capture(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection) -> String {
         if allowed(conn, &hdr, "Capture").await.is_err() {
@@ -437,8 +437,7 @@ impl Compositor {
         if self.to_loop.send(Request::Capture(tx)).is_err() {
             return String::new();
         }
-        // a slow computer (or a virtual one) can take a while to draw the screen again
-        rx.recv_timeout(Duration::from_secs(15)).unwrap_or_default()
+        rx.recv_timeout(crate::capture::CAPTURE_WAIT).unwrap_or_default()
     }
 
     /// Frame times on each screen over the last second (frames.rs), for the frame-time display.
@@ -548,7 +547,7 @@ impl Compositor {
     }
 
     /// A small picture of one window (by the id the window list gives it), for the dock's window cards: JSON
-    /// {"path": a raw picture in $XDG_RUNTIME_DIR, "w", "h"}, or "" (no such window, or it couldn't be drawn).
+    /// {"path": a raw picture in $XDG_RUNTIME_DIR/huginn-pictures, "w", "h"}, or "" (no such window, or it couldn't be drawn).
     async fn window_picture(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection, id: &str) -> String {
         if allowed(conn, &hdr, "WindowPicture").await.is_err() {
             return String::new();

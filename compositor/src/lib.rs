@@ -16,6 +16,7 @@ pub mod cursor;
 pub mod dbus;
 pub mod displays;
 pub mod input;
+pub mod pictures;
 pub mod places;
 pub mod afar;
 #[cfg(feature = "rdp")]
