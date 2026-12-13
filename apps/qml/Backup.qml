@@ -8,6 +8,9 @@ GlassWindow {
     property var sheet: null                   // { kind: "drive", why }
     function backUpNow() { if (!Backend.busy && Backend.dest !== "" && Backend.connected) Backend.backUpNow() }
     function chooseDrive() { sheet = { kind: "drive", why: "" } }
+    // A place that can't be used changes nothing, and the sheet says why
+    function backUpTo(path) { var why = Backend.choose(path); sheet = why === "" ? null : { kind: "drive", why: why } }
+    function chooseFolder() { Picker.openFolder("Where should backups go?", function (paths) { if (paths.length) win.backUpTo(paths[0]) }) }
     readonly property var st: Backend.status
     readonly property bool browsing: Backend.snapshot !== ""
     Connections { target: Backend
@@ -35,20 +38,19 @@ GlassWindow {
         Toast { id: toast; anchors { horizontalCenter: parent.horizontalCenter; bottom: line.top; bottomMargin: 8 } },
         Item { anchors.fill: parent; z: 20; visible: win.sheet !== null
             Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons } }
-            Rectangle { anchors.centerIn: parent; width: 460; height: 232 + Math.max(1, Backend.drives.length) * 40; radius: 16; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
+            Rectangle { anchors.centerIn: parent; width: 460; height: 206 + Math.max(1, Backend.drives.length) * 40; radius: 16; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 Label { x: 22; y: 20; font.pixelSize: 16; font.weight: Font.DemiBold; text: "Where should backups go?" }
                 Column { x: 16; y: 54; width: parent.width - 32
                     Label { visible: Backend.drives.length === 0; x: 6; height: 40; width: parent.width - 12; wrapMode: Text.WordWrap; verticalAlignment: Text.AlignVCenter; secondary: true; font.pixelSize: 12
                         text: "No drive is plugged in. Plug one in, or connect to a server in Files, and it will show here." }
                     Repeater { model: Backend.drives
                         Pressable { required property var modelData; width: parent.width; height: 40; radius: 10; color: modelData.chosen ? Qt.rgba(win.tintColor.r, win.tintColor.g, win.tintColor.b, 0.2) : (hovered ? Theme.t.hover : "transparent")
-                            onClicked: { var why = Backend.choose(modelData.path); if (why === "") win.sheet = null; else win.sheet = { kind: "drive", why: why } }
+                            onClicked: win.backUpTo(modelData.path)
                             Glyph { x: 10; anchors.verticalCenter: parent.verticalCenter; name: "disc"; size: 16; ink: modelData.chosen ? Theme.t.accent : Theme.t.icon }
                             Label { x: 38; anchors.verticalCenter: parent.verticalCenter; text: modelData.name; font.weight: Font.Medium }
                             Label { anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } text: modelData.free; secondary: true; font.pixelSize: 12 } } } }
                 Column { x: 22; anchors { bottom: parent.bottom; bottomMargin: 62 } spacing: 6; width: parent.width - 44
-                    Label { secondary: true; font.pixelSize: 12; text: "Or a folder's path:" }
-                    TextBox { id: pathBox; width: parent.width; placeholder: "/media/you/Drive/Backups"; onAccepted: { var why = Backend.choose(text); if (why === "") { win.sheet = null; text = "" } else win.sheet = { kind: "drive", why: why } } }
+                    Btn { objectName: "chooseFolder"; text: "Choose a Folder…"; onClicked: win.chooseFolder() }
                     Label { width: parent.width; elide: Text.ElideRight; font.pixelSize: 12; color: win.sheet && win.sheet.why ? Theme.t.danger : Theme.t.text_secondary
                         text: win.sheet && win.sheet.why ? win.sheet.why : "Keeps the newest " + Backend.keep + " backups; older ones make room." } }
                 Btn { anchors { right: parent.right; rightMargin: 22; bottom: parent.bottom; bottomMargin: 18 } text: "Done"; onClicked: win.sheet = null } } }

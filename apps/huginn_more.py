@@ -1611,9 +1611,12 @@ def backup_config() -> dict:
             "keep": max(2, min(365, int(cfg.get("keep", 30) or 30)))}
 
 
+BACKUPS_FOLDER = "Huginn Backups"            # in the place chosen: every computer's backups, each in a folder of its name
+
+
 def backup_root(dest: str) -> Path:
     import socket
-    return Path(dest) / "Huginn Backups" / (socket.gethostname() or "computer")
+    return Path(dest) / BACKUPS_FOLDER / (socket.gethostname() or "computer")
 
 
 def backup_list(dest: str) -> list:
@@ -2173,8 +2176,8 @@ class Backup(QObject):
 
     @Slot(str, result=str)
     def choose(self, path: str) -> str:
-        """Pick where backups go: a drive from the list, or any folder's path. Returns "" or why not."""
-        path = QUrl(path).toLocalFile() if path.startswith("file:") else os.path.expanduser(path.strip())
+        """Pick where backups go: a drive from the list, or any folder. Returns "" or why not, and then nothing has changed."""
+        path = QUrl(path).toLocalFile() if path.startswith("file:") else path
         if not path or not Path(path).is_dir():
             return "There is no folder there."
         if not os.access(path, os.W_OK):
@@ -2183,6 +2186,9 @@ class Backup(QObject):
         if real == src:
             return "A backup can't be kept in the folder it is backing up."
         if path != self._cfg["dest"]:
+            # A backup place inside the backups would start again from nothing, and the ones made so far wouldn't be listed
+            if BACKUPS_FOLDER in Path(real).parts:
+                return f"That folder is part of the backups themselves. Choose the drive or folder that holds “{BACKUPS_FOLDER}”."
             self._cfg["dest"] = path
             if not self._demo:
                 self._encrypted_word = ""
