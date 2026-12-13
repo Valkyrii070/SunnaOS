@@ -96,7 +96,7 @@ python3 apps/huginn_app.py music --demo         # with sample content
   `python3 scripts/ci-smoke.py [app …]`
 - One suite, as CI runs it (.github/workflows/huginn-os.yml, job `tests`; `$t` = suite name, `.` = repo root):
   `QT_QPA_PLATFORM=offscreen python3 scripts/tests/$t.py .`
-  CI runs exactly these suites: `a11y_test office_round1_test sheets_grid_test sheets_formula_ui slides_motion_test leftovers_round1_test leftovers_round2_test capstone_round1_test compositor_hw_colour_test included_test code_intellisense_test code_speed_test code_grammars_test osupdate_test compositor_round3_test tempo_plugin_host_test`
+  CI runs exactly these suites: `a11y_test office_round1_test sheets_grid_test sheets_formula_ui slides_motion_test leftovers_round1_test leftovers_round2_test capstone_round1_test compositor_hw_colour_test included_test code_intellisense_test code_speed_test code_grammars_test osupdate_test compositor_round3_test tempo_plugin_host_test ship_test save_helper_test books_background_test writer_md_txt_keep_test office_inplace_test clips_projects_test`
 - Tests in `scripts/tests/` must **not** run as root (README.md "Tests"; e.g. `a11y_test.py` exits if euid 0).
 
 ### Running the smoke test on this Windows machine
@@ -362,7 +362,7 @@ Say exactly where something was run. Never write "tested" for a case below unles
 - **The compositor is never built or tested in CI**, and agents cannot build it outside `scripts/build.sh` (§3).
 - **CI smoke test = drawing only.** `ci-smoke.py` opens each app in `--demo`, renders one picture and checks the logs.
   Nothing is clicked, typed or played (docs/notes.md:99-101).
-- **Only 16 of ~135 suites run in CI.** `*_real_check.py`, `*_fuzz.py`, `*_ui.py` and most `*_test.py` scripts run
+- **Only 22 of ~135 suites run in CI.** `*_real_check.py`, `*_fuzz.py`, `*_ui.py` and most `*_test.py` scripts run
   only by hand, many only inside a built system.
 - **Package lists** are checked against Ubuntu 26.04 only when someone starts the `packages` job by hand.
 - **Updates in practice**: the update path was tested end-to-end in a VM (2026-11-29), not on hardware. A stale
