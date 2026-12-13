@@ -11,7 +11,7 @@ GlassWindow {
     readonly property color pick: Qt.rgba(tintColor.r, tintColor.g, tintColor.b, 0.18)
     readonly property var cur: Backend.picked !== "" ? Backend.current : Backend.featured
     readonly property bool has: Backend.summary.games > 0
-    property string sheet: ""            // "", "accounts", "add", "ge"
+    property string sheet: ""            // "", "accounts", "ge"
     property string confirmGe: ""         // a GE-Proton about to be removed
     property bool demoGameMode: false     // (pictures) the Game Mode button without gamescope
     property bool profile: false
@@ -27,8 +27,12 @@ GlassWindow {
     readonly property real curHue: hue(cur.name || "games")
     function hue(name) { var h = 0; for (var i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) % 360; return h / 360 }
     function initials(name) { var w = name.split(/\s+/).filter(function (x) { return /[A-Za-z0-9]/.test(x) }); return (w.length > 1 ? w[0][0] + w[1][0] : name.slice(0, 2)).toUpperCase() }
-    function added(path) { Backend.addGame(path); profile = true; sheet = "" }
-    function openAdd() { sheet = "add"; Backend.browse(Backend.folder) }
+    // A Linux game's program often has no ending at all, so "Every file" is there too: Backend.addGame looks at what was chosen
+    function openAdd() {
+        Picker.open("Add a game: choose its program", [["Games", "*.exe *.EXE *.AppImage *.appimage *.x86_64 *.sh"], ["Every file", "*"]], function (paths) {
+            if (paths.length && Backend.addGame(paths[0])) profile = true
+        })
+    }
     function playGame() { if (cur.id && !cur.running) Backend.play(cur.id) }
     function refresh() { Backend.refresh() }
     function lineUp() {
@@ -220,24 +224,7 @@ GlassWindow {
                 Row { anchors { right: parent.right; rightMargin: 18; bottom: parent.bottom; bottomMargin: 16 } spacing: 8
                     Btn { text: "Cancel"; onClicked: win.confirmGe = "" }
                     Btn { primary: true; text: "Remove"; onClicked: { Backend.geRemove(win.confirmGe); win.confirmGe = "" } } } }
-        },
-
-        // ---------------- add a game of your own
-        Item { anchors.fill: parent; z: 20; visible: win.sheet === "add"
-            Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.sheet = "" } }
-            Rectangle { anchors.centerIn: parent; width: 560; height: Math.min(parent.height - 80, 560); radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
-                MouseArea { anchors.fill: parent }
-                Label { x: 24; y: 20; font.pixelSize: 17; font.weight: Font.DemiBold; text: "Add a game" }
-                Label { x: 24; y: 46; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12; text: "Pick the game's program: a Windows .exe, or a Linux game. You can also drop one onto this window from Files. Games from Steam, Epic, GOG and Amazon appear by themselves." }
-                Rectangle { x: 16; y: 90; width: parent.width - 32; height: 36; radius: 10; color: Theme.t.group
-                    Pressable { x: 4; y: 4; width: 28; height: 28; radius: 8; onClicked: Backend.browseUp(); Glyph { anchors.centerIn: parent; name: "up"; size: 14 } }
-                    Label { x: 40; width: parent.width - 50; height: parent.height; verticalAlignment: Text.AlignVCenter; elide: Text.ElideLeft; text: Backend.folder; font.pixelSize: 12 } }
-                ListView { id: files; x: 16; y: 134; width: parent.width - 32; height: parent.height - 192; clip: true; model: win.sheet === "add" ? Backend.listing : []; boundsBehavior: Flickable.StopAtBounds
-                    delegate: Pressable { required property var modelData; width: files.width; height: 34; radius: 9; onClicked: { if (modelData.dir) Backend.browse(modelData.path); else win.added(modelData.path) }
-                        Glyph { x: 10; anchors.verticalCenter: parent.verticalCenter; name: modelData.dir ? "folder" : "gamepad"; size: 15; ink: modelData.dir ? Theme.t.text_secondary : Theme.t.accent }
-                        Label { x: 36; width: parent.width - 46; height: parent.height; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight; text: modelData.name; font.weight: modelData.dir ? Font.Normal : Font.DemiBold } } }
-                Label { visible: Backend.listing.length === 0; anchors.centerIn: files; secondary: true; text: "No folders or games in here" }
-                Btn { anchors { right: parent.right; rightMargin: 22; bottom: parent.bottom; bottomMargin: 18 } text: "Cancel"; onClicked: win.sheet = "" } } }
+        }
     ]
 
     // ---------------- nothing yet

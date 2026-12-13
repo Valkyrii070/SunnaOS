@@ -27,6 +27,7 @@ HERE = Path(__file__).resolve().parent
 DATA_HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn"
 ID_BASE = 76561197960265728                       # a SteamID64 minus this is the folder name under userdata/
 WINDOWS = (".exe", ".msi", ".bat", ".cmd")
+LINUX_GAMES = (".appimage", ".x86_64", ".sh")           # taken even when a download lost its "may be run" mark
 # Things Steam installs like games that aren't games.
 NOT_GAMES = re.compile(r"^(Proton\b|Steam Linux Runtime|Steamworks Common|SteamVR$|Steam Controller Configs)", re.I)
 SYNC = {"": "Automatic", "fsync": "Fsync", "esync": "Esync", "none": "Off"}
@@ -984,6 +985,11 @@ def game_name(path: str) -> str:
     return " ".join(words)[:80] or "Game"
 
 
+def can_be_game(path: str) -> bool:
+    """Whether a file could be a game's program: by its ending, or because it's marked as one that may be run."""
+    return path.lower().endswith(WINDOWS + LINUX_GAMES) or os.access(path, os.X_OK)
+
+
 # ============================================================================================== the app
 class Games(QObject):
     changed = Signal()
@@ -998,7 +1004,7 @@ class Games(QObject):
         self._demo, self._file = demo, DATA_HOME / "games.json"
         self._own, self._profiles, self._steam, self._accounts, self._protons, self._heroic, self._hhomes = [], {}, [], [], [], [], []
         self._roots, self._have, self._picked, self._filter, self._query, self._busy = [], {}, "", "all", "", ""
-        self._running, self._listing, self._folder = {}, [], str(Path.home())
+        self._running = {}
         self._opts, self._compat = {}, {}                    # Steam's: each game's Launch Options, and its Proton
         self._steam_apply_requested = False
         self._steam_wait_announced = False
@@ -1466,8 +1472,6 @@ class Games(QObject):
     steamTools = Property("QVariantList", lambda self: self._get_steamTools(), notify=changed)
     steamOpen = Property(bool, lambda self: not self._demo and steam_running(), notify=changed)
     langs = Property("QVariantList", lambda self: [{"id": k, "name": v} for k, v in LANGS], constant=True)
-    listing = Property("QVariantList", lambda self: self._listing, notify=changed)
-    folder = Property(str, lambda self: self._folder, notify=changed)
 
     @Slot(str)
     def choose(self, ident: str) -> None:
@@ -1485,50 +1489,24 @@ class Games(QObject):
         self.changed.emit()
 
     # ---- your own games
-    @Slot(str)
-    def browse(self, path: str) -> None:
-        """Folders, and files that could be a game, in `path` (for the Add a Game sheet)."""
-        folder = Path(path or Path.home()).expanduser()
-        if not folder.is_dir():
-            folder = Path.home()
-        rows = []
-        try:
-            entries = sorted(folder.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
-        except OSError:
-            entries = []
-        for entry in entries:
-            if entry.name.startswith("."):
-                continue
-            try:
-                if entry.is_dir():
-                    rows.append({"name": entry.name, "path": str(entry), "dir": True})
-                elif entry.suffix.lower() in WINDOWS[:1] or entry.suffix.lower() in (".appimage", ".x86_64", ".sh") or (entry.suffix == "" and os.access(entry, os.X_OK)):
-                    rows.append({"name": entry.name, "path": str(entry), "dir": False})
-            except OSError:
-                continue
-            if len(rows) >= 400:
-                break
-        self._folder, self._listing = str(folder), rows
-        self.changed.emit()
-
-    @Slot()
-    def browseUp(self) -> None:
-        self.browse(str(Path(self._folder).parent))
-
-    @Slot(str)
-    def addGame(self, path: str) -> None:
+    @Slot(str, result=bool)
+    def addGame(self, path: str) -> bool:
+        """Puts a game's program on the shelf. True when it's there (it may have been already), and then it's the one picked."""
         path = QUrl(path).toLocalFile() if path.startswith("file:") else path
         if self._demo:
-            return
+            return False
         if not os.path.isfile(path):
             self.said.emit("That isn't a file.", True)
-            return
+            return False
+        if not can_be_game(path):
+            self.said.emit(f"“{os.path.basename(path)}” isn't a program, so it can't be added as a game.", True)
+            return False
         path = os.path.abspath(path)
         if any(g["exe"] == path for g in self._own):
             self._picked = next(g["id"] for g in self._own if g["exe"] == path)
             self.said.emit("That game is already here.", False)
             self.changed.emit()
-            return
+            return True
         game = dict(DEFAULTS, id=uuid.uuid4().hex[:12], name=game_name(path), exe=path, played=0, last=0, added=int(time.time()), dlls={})
         self._own.append(game)
         self._picked = game["id"]
@@ -1536,6 +1514,7 @@ class Games(QObject):
         self.changed.emit()
         runner = pick_runner(game, self._protons, self._have)
         self.said.emit(f"Added {game['name']}." if runner["kind"] != "none" else f"Added {game['name']}. It's a Windows game: it needs Steam (for Proton) or Wine to run.", runner["kind"] == "none")
+        return True
 
     @Slot(str)
     def removeGame(self, ident: str) -> None:
