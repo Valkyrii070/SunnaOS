@@ -19,6 +19,8 @@ GlassWindow {
     }
     readonly property var letters: { var s = {}; Backend.people.forEach(function (p) { s[p.letter] = true }); return s }
     function open(id) { at = id; one = id === "" ? ({}) : Backend.person(id); editing = false }
+    // the first letter anyone is under: where Tab stops, and the arrows go on from there
+    readonly property string firstLetter: "ABCDEFGHIJKLMNOPQRSTUVWXYZ#".split("").find(function (l) { return !!win.letters[l] }) || ""
     function jump(letter) { for (var i = 0; i < flat.length; i++) if (flat[i].head === letter) { list.positionViewAtIndex(i); return } }
     function startEdit(fresh) {
         if (fresh) { at = ""; one = ({ phones: [], emails: [] }) }
@@ -51,10 +53,10 @@ GlassWindow {
             visible: Backend.count > 0; x: 14; y: 62; width: 34; height: parent.height - 76; radius: 16; color: Theme.t.island; border.width: 1; border.color: Theme.t.islandLine
             Column { anchors.centerIn: parent
                 Repeater { model: "ABCDEFGHIJKLMNOPQRSTUVWXYZ#".split("")
-                    Item { required property string modelData; width: 34; height: Math.min(20, (win.height - 100) / 27)
+                    PressRow { required property string modelData; width: 34; height: Math.min(20, (win.height - 100) / 27); radius: 6; color: "transparent"; name: "Go to " + modelData
+                        enabled: !!win.letters[modelData]; activeFocusOnTab: modelData === win.firstLetter; onClicked: win.jump(modelData)
                         Label { anchors.centerIn: parent; text: modelData; font.pixelSize: 10; font.weight: win.letters[modelData] ? Font.Bold : Font.Normal
-                            color: win.letters[modelData] ? Theme.t.accent : Theme.t.text_tertiary }
-                        MouseArea { anchors.fill: parent; enabled: !!win.letters[modelData]; onClicked: win.jump(modelData) } } } } },
+                            color: win.letters[modelData] ? Theme.t.accent : Theme.t.text_tertiary } } } } },
         Toast { id: toast; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 18 } },
         Item { anchors.fill: parent; z: 20; visible: win.sheet !== null
             Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons } }

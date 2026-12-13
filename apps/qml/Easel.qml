@@ -486,13 +486,15 @@ GlassWindow {
                         text: (Backend.activeLayer.sfilters || []).length ? "SMART FILTERS · from the original, in order" : "Smart object: transform it as often as you like, it's drawn from the original. Filters on it stay changeable." }
                     Repeater { model: Backend.activeLayer.sfilters || []
                         Row { required property var modelData; required property int index; width: parent.width; spacing: 6
-                            Glyph { name: "eye"; size: 14; ink: modelData.on ? Theme.t.icon : Theme.t.text_tertiary; opacity: modelData.on ? 1 : 0.4; anchors.verticalCenter: parent.verticalCenter
-                                MouseArea { anchors.fill: parent; anchors.margins: -4; onClicked: Backend.toggleSmartFilter(index) } }
+                            Pressable { width: 14; height: 22; radius: 6; color: "transparent"; anchors.verticalCenter: parent.verticalCenter; name: (modelData.on ? "Hide " : "Show ") + modelData.name
+                                onClicked: Backend.toggleSmartFilter(index); onDoubleClicked: clicked()
+                                Glyph { anchors.centerIn: parent; name: "eye"; size: 14; ink: modelData.on ? Theme.t.icon : Theme.t.text_tertiary; opacity: modelData.on ? 1 : 0.4 } }
                             Label { text: modelData.name; font.pixelSize: 11; width: 76; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter }
                             SetSlider { width: parent.width - 126; anchors.verticalCenter: parent.verticalCenter; value: modelData.amount
                                 onMoved: function (v) { smartTick.k = index; smartTick.v = v; smartTick.restart() } }
-                            Glyph { name: "x"; size: 12; ink: Theme.t.text_secondary; anchors.verticalCenter: parent.verticalCenter
-                                MouseArea { anchors.fill: parent; anchors.margins: -4; onClicked: Backend.removeSmartFilter(index) } } } }
+                            Pressable { width: 12; height: 22; radius: 6; color: "transparent"; anchors.verticalCenter: parent.verticalCenter; name: "Remove " + modelData.name
+                                onClicked: Backend.removeSmartFilter(index)
+                                Glyph { anchors.centerIn: parent; name: "x"; size: 12; ink: Theme.t.text_secondary } } } }
                     Timer { id: smartTick; interval: 120; property int k: -1; property real v: 0; onTriggered: Backend.setSmartFilter(k, v) } }
                 Column { visible: Backend.activeLayer.kind === "adjust"; width: parent.width; spacing: 4
                     // the picture's tones as this adjustment leaves them: where the shadows and highlights have gone, as you drag

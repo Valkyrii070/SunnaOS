@@ -13,6 +13,25 @@ GlassWindow {
     // the top bar's menu (and Ctrl+N)
     function newEvent() { what.focusIn() }
     function importFile() { Picker.open("Import events", [["Calendar files", "*.ics *.ical *.ifb *.vcs"]], function (paths) { if (paths.length) Backend.importFile(paths[0]) }) }
+    // the arrow keys, from a day: the day `by` days on is chosen, and the keyboard goes with it (the days are made again)
+    function goDay(iso, by, key) {
+        var day = noonOf(iso)
+        day.setDate(day.getDate() + by)
+        var to = Qt.formatDate(day, "yyyy-MM-dd")
+        win.keptRow = key.split(":")[0] + ":" + to           // "week:" or "day:", whichever view it is
+        Backend.select(to)
+    }
+    // at noon, so a clock going forward or back at night can't make it the day before
+    function noonOf(iso) {
+        var p = iso.split("-")
+        return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]), 12)
+    }
+    function dayWords(day, count) {          // "Sunday, December 13, today, 2 events"
+        var words = Qt.formatDate(noonOf(day.date), "dddd, MMMM d")
+        if (day.today) words += ", today"
+        if (count) words += ", " + count + (count === 1 ? " event" : " events")
+        return words
+    }
     function setView(v) { view = v === "week" ? "week" : "month" }
     property string repeat: ""
     property int alertMinutes: 10
@@ -52,9 +71,11 @@ GlassWindow {
                     Repeater { model: modelData.allDay.slice(0, 1)
                         Rectangle { required property var modelData; width: parent.width; height: 20; radius: 6; color: win.wash; border.width: 1; border.color: Theme.t.accent
                             Label { x: 6; width: parent.width - 10; anchors.verticalCenter: parent.verticalCenter; text: modelData.title; elide: Text.ElideRight; font.pixelSize: 11 } } } }
-                Rectangle { id: lane; x: 3; y: weekView.laneTop; width: parent.width - 6; height: parent.height - weekView.laneTop - 3; radius: 10; clip: true
+                PressRow { id: lane; arrows: false; rowKey: "week:" + modelData.date; activeFocusOnTab: modelData.selected; scale: 1; name: win.dayWords(modelData, modelData.allDay.length + modelData.timed.length)
+                    onClicked: Backend.select(modelData.date)
+                    Keys.onLeftPressed: win.goDay(modelData.date, -1, rowKey); Keys.onRightPressed: win.goDay(modelData.date, 1, rowKey)
+                    x: 3; y: weekView.laneTop; width: parent.width - 6; height: parent.height - weekView.laneTop - 3; radius: 10
                     color: modelData.selected ? win.wash : Theme.t.group; border.width: 1; border.color: modelData.selected ? Theme.t.accent : Theme.t.islandLine
-                    MouseArea { anchors.fill: parent; onClicked: Backend.select(modelData.date) }
                     Repeater { model: Backend.weekHours.length - 1; Rectangle { required property int index; x: 1; width: parent.width - 2; height: 1; y: (index + 1) * lane.height / Backend.weekHours.length; color: Theme.t.separator; opacity: 0.6 } }
                     Repeater { model: modelData.timed
                         Rectangle { required property var modelData
@@ -62,8 +83,7 @@ GlassWindow {
                             y: modelData.at * lane.height + 1; height: Math.max(22, modelData.length * lane.height - 2); radius: 7
                             color: Qt.rgba(win.tintColor.r, win.tintColor.g, win.tintColor.b, 0.34); border.width: 1; border.color: Theme.t.accent
                             Label { x: 6; y: 3; width: parent.width - 10; text: modelData.title; elide: Text.ElideRight; font.pixelSize: 11; font.weight: Font.DemiBold }
-                            Label { visible: parent.height > 34; x: 6; y: 18; text: modelData.time; secondary: true; font.pixelSize: 10 }
-                            MouseArea { anchors.fill: parent; onClicked: Backend.select(modelData.date) } } } }
+                            Label { visible: parent.height > 34; x: 6; y: 18; text: modelData.time; secondary: true; font.pixelSize: 10 } } } }
             } }
         Repeater { model: Backend.weekHours   // the hours down the side
             Label { required property string modelData; required property int index; x: 0; width: weekView.gutter - 8; horizontalAlignment: Text.AlignRight
@@ -76,8 +96,12 @@ GlassWindow {
         id: month; visible: win.view === "month"; x: 14; y: 28; columns: 7; width: parent.width - win.side - 28; height: parent.height - 28
         readonly property int rows: Math.ceil(Backend.days.length / 7)
         Repeater { model: Backend.days
-            Item {
+            PressRow {
                 required property var modelData
+                arrows: false; rowKey: "day:" + modelData.date; activeFocusOnTab: modelData.selected; color: "transparent"; name: win.dayWords(modelData, modelData.events.length)
+                onClicked: Backend.select(modelData.date)
+                Keys.onLeftPressed: win.goDay(modelData.date, -1, rowKey); Keys.onRightPressed: win.goDay(modelData.date, 1, rowKey)
+                Keys.onUpPressed: win.goDay(modelData.date, -7, rowKey); Keys.onDownPressed: win.goDay(modelData.date, 7, rowKey)
                 width: month.width / 7; height: month.height / month.rows
                 Rectangle { anchors { fill: parent; margins: 3 } radius: 10; color: modelData.selected ? win.wash : Theme.t.group; opacity: modelData.inMonth ? 1 : 0.45
                     border.width: 1; border.color: modelData.selected ? Theme.t.accent : Theme.t.islandLine }
@@ -89,7 +113,6 @@ GlassWindow {
                         Rectangle { required property var modelData; width: parent.width; height: 18; radius: 6; color: win.wash
                             Label { x: 6; width: parent.width - 10; anchors.verticalCenter: parent.verticalCenter; text: modelData.title; elide: Text.ElideRight; font.pixelSize: 11 } } }
                     Label { visible: modelData.events.length > 2; leftPadding: 6; text: "+" + (modelData.events.length - 2) + " more"; secondary: true; font.pixelSize: 10 } }
-                MouseArea { anchors.fill: parent; onClicked: Backend.select(modelData.date) }
             } }
     }
     Rectangle {   // the selected day

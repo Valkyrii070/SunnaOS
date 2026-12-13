@@ -43,14 +43,16 @@ GlassWindow {
         Flow { id: shelf; width: parent.width; spacing: 22
             Repeater { model: Backend.books
                 Item { required property var modelData; required property int index; width: 150; height: 268
-                    Rectangle { id: cover; width: 150; height: 212; radius: 8; clip: true; color: Qt.hsla((index * 0.17 + 0.05) % 1, 0.32, 0.34, 1); border.width: 1; border.color: Theme.t.islandLine; scale: tap.pressed ? 0.97 : 1
-                        Image { anchors.fill: parent; source: modelData.cover; fillMode: Image.PreserveAspectCrop; asynchronous: true; sourceSize.width: 300; visible: modelData.cover !== "" }
+                    PressRow { id: cover; across: true; rowKey: "book:" + modelData.path; activeFocusOnTab: index === 0
+                        name: modelData.title + (modelData.author ? ", " + modelData.author : "") + (modelData.progress >= 1 ? ", finished" : modelData.progress > 0 ? ", " + Math.round(modelData.progress * 100) + "% read" : "")
+                        onClicked: Backend.open(modelData.path)
+                        width: 150; height: 212; radius: 8; color: Qt.hsla((index * 0.17 + 0.05) % 1, 0.32, 0.34, 1); border.width: 1; border.color: Theme.t.islandLine
+                        Image { anchors.fill: parent; clip: true; source: modelData.cover; fillMode: Image.PreserveAspectCrop; asynchronous: true; sourceSize.width: 300; visible: modelData.cover !== "" }
                         Column { visible: modelData.cover === ""; x: 14; y: 20; width: parent.width - 28; spacing: 8
                             Label { width: parent.width; wrapMode: Text.WordWrap; text: modelData.title; color: "white"; font.pixelSize: 15; font.weight: Font.Bold; maximumLineCount: 5; elide: Text.ElideRight }
                             Label { width: parent.width; wrapMode: Text.WordWrap; text: modelData.author; color: "#D0FFFFFF"; font.pixelSize: 11 } }
                         Rectangle { visible: modelData.progress > 0; anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: 4; color: "#55000000"
-                            Rectangle { width: parent.width * modelData.progress; height: 4; color: Theme.t.accent } }
-                        MouseArea { id: tap; anchors.fill: parent; onClicked: Backend.open(modelData.path) } }
+                            Rectangle { width: parent.width * modelData.progress; height: 4; color: Theme.t.accent } } }
                     Label { y: 220; width: 150; elide: Text.ElideRight; text: modelData.title; font.pixelSize: 12; font.weight: Font.Medium }
                     Label { y: 238; width: 150; elide: Text.ElideRight; secondary: true; font.pixelSize: 11
                         text: modelData.progress >= 1 ? "Finished" : modelData.progress > 0 ? Math.round(modelData.progress * 100) + "% read" : modelData.author } } } } }

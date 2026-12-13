@@ -74,14 +74,14 @@ GlassWindow {
 
                 // what was found, and what you kept
                 Repeater { model: Backend.results
-                    Rectangle { required property var modelData; width: parent.width; height: 74; radius: 10; color: Theme.t.island; border.width: 1; border.color: Theme.t.islandLine
-                        MouseArea { anchors.fill: parent; onClicked: Backend.show(modelData) }
+                    PressRow { id: place; required property var modelData; width: parent.width; height: 74; radius: 10; color: Theme.t.island; border.width: 1; border.color: Theme.t.islandLine
+                        onClicked: Backend.show(modelData)
                         Label { x: 12; y: 8; width: parent.width - 24; elide: Text.ElideRight; text: modelData.name; font.weight: Font.DemiBold }
                         Label { x: 12; y: 27; width: parent.width - 24; elide: Text.ElideRight; text: modelData.detail; secondary: true; font.pixelSize: 11 }
                         Row { x: 10; y: 46; spacing: 5
                             Repeater { model: [["From Here", "from"], ["To Here", "to"], ["Keep", "keep"]]
                                 Pressable { required property var modelData; width: bl.width + 14; height: 22; radius: 7; border.width: 1; border.color: Theme.t.capsule_border; color: hovered ? Theme.t.hover : "transparent"
-                                    onClicked: modelData[1] === "keep" ? Backend.keep(parent.parent.parent.modelData) : Backend.setEnd(modelData[1], parent.parent.parent.modelData)
+                                    onClicked: modelData[1] === "keep" ? Backend.keep(place.modelData) : Backend.setEnd(modelData[1], place.modelData)
                                     Label { id: bl; anchors.centerIn: parent; text: modelData[0]; font.pixelSize: 11 } } } } } }
                 Label { visible: Backend.saved.length > 0; text: "KEPT PLACES"; secondary: true; font.pixelSize: 10; font.weight: Font.DemiBold; topPadding: 4 }
                 Repeater { model: Backend.saved

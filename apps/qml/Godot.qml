@@ -48,10 +48,11 @@ GlassWindow {
                         Btn { text: "Add a Project…"
                             onClicked: Picker.openFolder("A Godot project's folder", function (paths) { if (paths.length) Backend.addProject(paths[0]) }) } } } }
             Repeater { model: Backend.projects
-                Rectangle { id: card; required property var modelData; objectName: "project-" + modelData.name
-                    width: projCol.width; height: 72; radius: 16; color: hit.containsMouse ? Theme.t.hover : Theme.t.group; border.width: 1; border.color: Theme.t.islandLine
-                    MouseArea { id: hit; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.LeftButton | Qt.RightButton
-                        onClicked: function (m) { if (m.button === Qt.RightButton) win.menuFor = card.modelData; else Backend.openProject(card.modelData.path) } }
+                PressRow { id: card; required property var modelData; objectName: "project-" + modelData.name; name: modelData.name + ", Godot " + modelData.godotVersion
+                    width: projCol.width; height: 72; radius: 16; color: hovered ? Theme.t.hover : Theme.t.group; border.width: 1; border.color: Theme.t.islandLine
+                    rightClick: true
+                    onClicked: Backend.openProject(card.modelData.path)
+                    onMenuAsked: { openWith.from = activeFocus ? card : null; win.menuFor = card.modelData }
                     Rectangle { x: 14; anchors.verticalCenter: parent.verticalCenter; width: 44; height: 44; radius: 12; color: Theme.t.island; clip: true
                         Image { anchors.fill: parent; anchors.margins: 4; visible: card.modelData.icon !== ""; source: card.modelData.icon; sourceSize: Qt.size(80, 80); fillMode: Image.PreserveAspectFit; asynchronous: true }
                         Glyph { anchors.centerIn: parent; visible: card.modelData.icon === ""; name: "gamepad"; ink: Theme.t.accent } }
@@ -128,16 +129,20 @@ GlassWindow {
 
     // ---------------------------------------------------------------- a project's Open With…
     MouseArea { anchors.fill: parent; z: 40; visible: win.menuFor !== null; onClicked: win.menuFor = null }
-    Rectangle { objectName: "openWith"; z: 41; visible: win.menuFor !== null; anchors.centerIn: parent; width: 320; height: owCol.height + 20; radius: 16
+    Rectangle { id: openWith; objectName: "openWith"; z: 41;
+        property var from: null                         // the project the keyboard came from: it goes back there
+        onVisibleChanged: if (visible) { if (from) (versions.itemAt(0) || takeOff).forceActiveFocus(Qt.TabFocusReason) } else if (from) { from.forceActiveFocus(Qt.TabFocusReason); from = null }
+        Keys.onEscapePressed: win.menuFor = null
+        visible: win.menuFor !== null; anchors.centerIn: parent; width: 320; height: owCol.height + 20; radius: 16
         color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
         Column { id: owCol; x: 10; y: 10; width: parent.width - 20; spacing: 2
             Label { leftPadding: 8; bottomPadding: 6; text: win.menuFor ? "Open “" + win.menuFor.name + "” with" : ""; font.weight: Font.DemiBold; elide: Text.ElideRight; width: parent.width }
-            Repeater { model: win.menuFor ? Backend.installedList.filter(function (v) { return v.major === win.menuFor.major }) : []
-                Pressable { required property var modelData; width: owCol.width; height: 32; radius: 9; color: hovered ? Theme.t.hover : "transparent"
+            Repeater { id: versions; model: win.menuFor ? Backend.installedList.filter(function (v) { return v.major === win.menuFor.major }) : []
+                PressRow { required property var modelData; width: owCol.width; height: 32; radius: 9; color: hovered ? Theme.t.hover : "transparent"
                     onClicked: { var p = win.menuFor.path; win.menuFor = null; Backend.openWith(p, modelData.id) }
                     Label { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "Godot " + modelData.name + (modelData.edition === "dotnet" ? " .NET" : "") } } }
             Rectangle { width: parent.width; height: 1; color: Theme.t.islandLine }
-            Pressable { width: owCol.width; height: 32; radius: 9; color: hovered ? Theme.t.hover : "transparent"
+            PressRow { id: takeOff; width: owCol.width; height: 32; radius: 9; color: hovered ? Theme.t.hover : "transparent"
                 onClicked: { var p = win.menuFor.path; win.menuFor = null; Backend.forgetProject(p) }
                 Label { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "Take Off This List"; color: Theme.t.danger } } } }
 }

@@ -123,9 +123,13 @@ GlassWindow {
             Flickable { id: table; x: 6; y: 30; width: parent.width - 12; height: parent.height - 36; contentHeight: songs.height; clip: true
                 Column { id: songs; width: parent.width
                     Repeater { model: win.shown
-                        Pressable { required property var modelData; required property int index; readonly property bool on: win.current === index
+                        PressRow { required property var modelData; required property int index; readonly property bool on: win.current === index
+                            opens: true; activeFocusOnTab: index === Math.max(0, win.selected)
+                            onClicked: { win.selected = index; listKeys.forceActiveFocus() }
+                            onDoubleClicked: win.play(index)
+                            onReached: win.selected = index
+                            Keys.onSpacePressed: win.playPause()
                             width: songs.width; height: 38; radius: 9; color: on ? win.pick : (win.selected === index ? Qt.rgba(0.5, 0.5, 0.5, 0.13) : hovered ? Qt.rgba(0.5, 0.5, 0.5, 0.07) : "transparent")
-                            MouseArea { anchors.fill: parent; onDoubleClicked: win.play(index); onClicked: { win.selected = index; listKeys.forceActiveFocus() } }
                             Label { visible: !parent.on; x: 12; anchors.verticalCenter: parent.verticalCenter; text: index + 1; secondary: true; font.pixelSize: 12 }
                             Glyph { visible: parent.on; x: 10; anchors.verticalCenter: parent.verticalCenter; name: "volume"; size: 15; ink: Theme.t.accent }
                             Label { x: 40; width: table.width * 0.38 - 12; anchors.verticalCenter: parent.verticalCenter; text: modelData.title; elide: Text.ElideRight; color: parent.on ? Theme.t.accent : Theme.t.text; font.weight: parent.on ? Font.DemiBold : Font.Normal }

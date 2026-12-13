@@ -21,6 +21,21 @@ Window {
     property int sidebarWidth: 0              // above 0: `sidebar` shows as a rail down the left
     property alias sidebar: sideRail.items
     property alias toolbar: toolIsland.items  // shows as the island at the top right, first item rightmost
+    property string keptRow: ""               // the list row the keyboard was last on, so a list made again can put it back (PressRow)
+    function backToRow() {                    // after a menu or a sheet that was opened from that row
+        var row = keptRow !== "" ? rowNamed(body, keptRow) : null
+        if (row) row.forceActiveFocus(Qt.TabFocusReason)
+    }
+    function rowNamed(item, key) {
+        for (var i = 0; i < item.children.length; i++) {
+            var c = item.children[i]
+            if (!c.visible) continue
+            if (c.pressRow === true && c.rowKey === key) return c
+            var inside = rowNamed(c, key)
+            if (inside) return inside
+        }
+        return null
+    }
     property string heading: ""               // shown beside the app's name
     default property alias content: body.data
     property alias islands: over.data         // the floating layer: Island items, anchored to the window
@@ -145,13 +160,29 @@ Window {
         color: win.lifted ? Theme.t.island : win.islandColor; border.color: win.lifted ? Theme.t.islandLine : win.islandLineColor
         Item { width: 4; height: 1 }
         Repeater {
+            id: lights
             model: [["#FF5F57", "Close"], ["#FEBC2E", "Minimize"], ["#28C840", "Maximize"]]
             Rectangle {
                 required property var modelData
                 required property int index
+                id: light
                 width: 12; height: 12; radius: 6; color: modelData[0]; border.width: 1; border.color: "#22000000"; anchors.verticalCenter: parent.verticalCenter
+                activeFocusOnTab: true
+                Accessible.role: Accessible.Button; Accessible.name: index === 2 && win.maximised ? "Restore" : modelData[1]; Accessible.focusable: true
+                Accessible.onPressAction: press()
+                Keys.onPressed: function (e) {
+                    if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) { e.accepted = true; press() }
+                    else if (index === 2 && layouts.able && (e.key === Qt.Key_Down || e.key === Qt.Key_Menu)) { e.accepted = true; layouts.byKeys = true; layouts.shown = true }
+                }
+                Rectangle { visible: light.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: 9; color: "transparent"; border.width: 2; border.color: Theme.t.accent }   // reached from the keyboard
+                function press() {
+                    if (index === 0) win.close()
+                    else if (index === 1) win.showMinimized()
+                    else if (win.maximised) win.showNormal()
+                    else win.showMaximized()
+                }
                 MouseArea { anchors.fill: parent; anchors.margins: -3; hoverEnabled: true
-                    onClicked: index === 0 ? win.close() : index === 1 ? win.showMinimized() : (win.maximised ? win.showNormal() : win.showMaximized())
+                    onClicked: light.press()
                     // the fill button, held (or pointed at for a moment): the layouts
                     onPressAndHold: if (index === 2 && layouts.able) layouts.shown = true
                     onContainsMouseChanged: if (index === 2) { if (containsMouse) layoutsHover.restart(); else layoutsHover.stop() } }
@@ -168,6 +199,14 @@ Window {
     Rectangle {
         id: layouts
         property bool shown: false
+        property bool byKeys: false           // opened from the keyboard: the first one is ready to press, and Escape goes back
+        onShownChanged: {
+            if (!byKeys) return
+            if (shown) { snaps.itemAt(0).forceActiveFocus(Qt.TabFocusReason); return }
+            byKeys = false
+            lights.itemAt(2).forceActiveFocus(Qt.TabFocusReason)         // the third button, which opened them
+        }
+        Keys.onEscapePressed: shown = false
         readonly property bool able: typeof AppMenu !== "undefined" && AppMenu !== null && Settings.fillButtonLayouts !== false
         visible: shown; z: 20; x: 12; y: 48
         width: grid.width + 20; height: grid.height + 20; radius: 16
@@ -179,20 +218,23 @@ Window {
             id: grid
             x: 10; y: 10; columns: 4; spacing: 8
             Repeater {
+                id: snaps
                 model: [["left", [[0, 0, .5, 1]]], ["right", [[.5, 0, .5, 1]]], ["top-half", [[0, 0, 1, .5]]], ["bottom-half", [[0, .5, 1, .5]]],
                         ["left-third", [[0, 0, .333, 1]]], ["middle-third", [[.333, 0, .334, 1]]], ["right-third", [[.667, 0, .333, 1]]], ["max", [[0, 0, 1, 1]]],
                         ["left-two-thirds", [[0, 0, .667, 1]]], ["right-two-thirds", [[.333, 0, .667, 1]]], ["top-left", [[0, 0, .5, .5]]], ["top-right", [[.5, 0, .5, .5]]],
                         ["bottom-left", [[0, .5, .5, .5]]], ["bottom-right", [[.5, .5, .5, .5]]]]
-                Rectangle {
+                PressRow {
+                    id: snap
                     required property var modelData
-                    width: 56; height: 36; radius: 7; color: lh.containsMouse ? Qt.alpha(Theme.t.accent, 0.18) : Theme.t.hover
-                    border.width: lh.containsMouse ? 1.5 : 1; border.color: lh.containsMouse ? Theme.t.accent : Theme.t.islandLine
+                    across: true; name: modelData[0] === "max" ? "Fill the screen" : modelData[0].charAt(0).toUpperCase() + modelData[0].slice(1).replace(/-/g, " ")
+                    onClicked: { layouts.byKeys = false; layouts.shown = false; AppMenu.snap(snap.modelData[0]) }
+                    width: 56; height: 36; radius: 7; color: snap.hovered ? Qt.alpha(Theme.t.accent, 0.18) : Theme.t.hover
+                    border.width: snap.hovered ? 1.5 : 1; border.color: snap.hovered ? Theme.t.accent : Theme.t.islandLine
                     Repeater {
                         model: parent.modelData[1]
                         Rectangle { required property var modelData; x: 4 + modelData[0] * 48; y: 4 + modelData[1] * 28; width: modelData[2] * 48; height: modelData[3] * 28; radius: 4
-                            color: lh.containsMouse ? Theme.t.accent : Theme.t.text_secondary; opacity: 0.85 }
+                            color: snap.hovered ? Theme.t.accent : Theme.t.text_secondary; opacity: 0.85 }
                     }
-                    MouseArea { id: lh; anchors.fill: parent; hoverEnabled: true; onClicked: { layouts.shown = false; AppMenu.snap(parent.modelData[0]) } }
                 }
             }
         }

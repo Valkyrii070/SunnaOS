@@ -103,9 +103,10 @@ GlassWindow {
         contentHeight: alarmCol.height + 20; clip: true
         Column { id: alarmCol; width: parent.width; spacing: 10
             Repeater { model: Backend.alarms
-                Card { id: alarmCard; required property var modelData; width: alarmCol.width; height: 76
-                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                        onClicked: win.sheet = { kind: "alarm", id: alarmCard.modelData.id, time: alarmCard.modelData.time, days: alarmCard.modelData.days, label: alarmCard.modelData.label, why: "" } }
+                PressRow { id: alarmCard; required property var modelData; width: alarmCol.width; height: 76; color: Theme.t.group; border.width: 1; border.color: Theme.t.separator
+                    rowKey: "alarm:" + modelData.id; cursorShape: Qt.PointingHandCursor
+                    name: ["Alarm, " + modelData.time, modelData.label, modelData.daysWords, modelData.on ? "on" : "off"].filter(Boolean).join(", ")
+                    onClicked: win.sheet = { kind: "alarm", id: alarmCard.modelData.id, time: alarmCard.modelData.time, days: alarmCard.modelData.days, label: alarmCard.modelData.label, why: "" }
                     Label { x: 18; y: 10; text: modelData.time; font.pixelSize: 34; font.weight: Font.Light; opacity: modelData.on ? 1 : 0.45 }
                     Label { x: 20; y: 52; width: parent.width - 110; elide: Text.ElideRight; secondary: true; font.pixelSize: 11
                         text: [modelData.label, modelData.daysWords, modelData.on ? (modelData.snoozed ? "Snoozed, " : "Rings ") + modelData.next : "Off"].filter(Boolean).join("  ·  ") }

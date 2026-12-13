@@ -45,11 +45,14 @@ GlassWindow {
         Flickable { id: list; x: 6; y: 68; width: parent.width - 26; height: parent.height - 68 - 6; contentHeight: rows.height; clip: true
             Column { id: rows; width: parent.width
                 Repeater { model: Backend.entries
-                    Pressable { required property var modelData; width: rows.width; height: 34; radius: 9; color: win.picked === modelData.full ? Theme.t.hover : (hovered ? Qt.rgba(0.5, 0.5, 0.5, 0.08) : "transparent")
+                    PressRow { required property var modelData; required property int index; width: rows.width; height: 34; radius: 9; color: win.picked === modelData.full ? Theme.t.hover : (hovered ? Qt.rgba(0.5, 0.5, 0.5, 0.08) : "transparent")
+                        opens: true; rowKey: "row:" + index; activeFocusOnTab: index === 0 || win.picked === modelData.full
+                        onClicked: win.picked = modelData.full
+                        onReached: win.picked = modelData.full
+                        onDoubleClicked: { win.picked = modelData.full; if (modelData.dir) { if (activeFocus) win.keptRow = "row:0"; Backend.enter(modelData.full) } }
                         Glyph { x: 12; anchors.verticalCenter: parent.verticalCenter; name: modelData.kind; ink: modelData.dir ? Theme.t.accent : Theme.t.icon }
                         Label { x: 44; width: parent.width - 350; anchors.verticalCenter: parent.verticalCenter; text: modelData.name; elide: Text.ElideMiddle }
                         Label { x: parent.width - 300; anchors.verticalCenter: parent.verticalCenter; text: modelData.when; secondary: true; font.pixelSize: 12 }
-                        Label { x: parent.width - 140; anchors.verticalCenter: parent.verticalCenter; text: modelData.dir ? "Folder" : modelData.size; secondary: true; font.pixelSize: 12 }
-                        MouseArea { anchors.fill: parent; onClicked: win.picked = modelData.full; onDoubleClicked: if (modelData.dir) Backend.enter(modelData.full) } } } } }
+                        Label { x: parent.width - 140; anchors.verticalCenter: parent.verticalCenter; text: modelData.dir ? "Folder" : modelData.size; secondary: true; font.pixelSize: 12 } } } } }
     }
 }

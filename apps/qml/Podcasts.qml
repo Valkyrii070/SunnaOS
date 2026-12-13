@@ -77,10 +77,14 @@ GlassWindow {
         Label { y: 34; width: parent.width - 110; maximumLineCount: 2; wrapMode: Text.WordWrap; elide: Text.ElideRight; text: Backend.current.about || Backend.current.author || ""; secondary: true; font.pixelSize: 12 }
         Btn { anchors.right: parent.right; height: 28; text: "Unfollow"; onClicked: Backend.unfollow(Backend.current.id) }
         Label { visible: Backend.episodes.length === 0; anchors.centerIn: parent; secondary: true; text: Backend.busy ? "Fetching episodes…" : "No episodes" }
-        ListView { id: list; anchors { fill: parent; topMargin: 78 } clip: true; spacing: 6; model: Backend.episodes; boundsBehavior: Flickable.StopAtBounds
-            delegate: Rectangle { id: row; required property var modelData; readonly property bool on: win.now.id === modelData.id; width: list.width; height: 66; radius: 12; color: on ? win.pick : hit.containsMouse ? Theme.t.hover : Theme.t.island
+        PressList { id: list; anchors { fill: parent; topMargin: 78 } clip: true; spacing: 6; chosen: Backend.episodes.findIndex(function (e) { return e.id === win.now.id }); model: Backend.episodes; boundsBehavior: Flickable.StopAtBounds
+            delegate: PressRow { id: row; required property var modelData; readonly property bool on: win.now.id === modelData.id; width: list.width; height: 66; radius: 12; color: on ? win.pick : hovered ? Theme.t.hover : Theme.t.island
                 border.width: 1; border.color: on ? Theme.t.accent : Theme.t.islandLine
-                MouseArea { id: hit; anchors.fill: parent; hoverEnabled: true; onClicked: row.on ? (win.playing ? player.pause() : player.play()) : win.start(row.modelData.id) }
+                // one Tab stop for the whole list; its own two buttons are there (and show) while the keyboard is on it
+                readonly property bool near: activeFocus || keepIt.activeFocus || playedIt.activeFocus
+                rowKey: "episode:" + modelData.id; activeFocusOnTab: near
+                name: modelData.title + (on && win.playing ? ", playing" : modelData.played ? ", played" : "")
+                onClicked: row.on ? (win.playing ? player.pause() : player.play()) : win.start(row.modelData.id)
                 Rectangle { x: 12; anchors.verticalCenter: parent.verticalCenter; width: 36; height: 36; radius: 18; color: row.on ? Theme.t.accent : "transparent"; border.width: 1.4; border.color: Theme.t.accent
                     Glyph { anchors.centerIn: parent; name: row.on && win.playing ? "pause" : "play"; size: 14; ink: row.on ? Theme.t.onAccent : Theme.t.accent } }
                 Label { x: 60; y: 9; width: parent.width - 150; elide: Text.ElideRight; text: row.modelData.title; font.weight: row.modelData.played ? Font.Normal : Font.DemiBold; opacity: row.modelData.played ? 0.6 : 1 }
@@ -88,11 +92,11 @@ GlassWindow {
                 Label { x: 60; y: 45; secondary: true; font.pixelSize: 10
                     text: [row.modelData.date, row.modelData.length, row.modelData.played ? "Played" : row.modelData.spot > 0 ? win.clock(row.modelData.spot * 1000) + " in" : ""].filter(function (x) { return x }).join("  ·  ") }
                 Row { anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } spacing: 5
-                    Pressable { width: kl.width + 16; height: 26; radius: 8; border.width: 1; border.color: row.modelData.kept ? Theme.t.accent : Theme.t.capsule_border; color: "transparent"
-                        opacity: row.modelData.kept || row.modelData.fetching || hit.containsMouse || hovered ? 1 : 0; onClicked: row.modelData.kept ? Backend.unkeep(row.modelData.id) : Backend.keep(row.modelData.id)
+                    Pressable { id: keepIt; activeFocusOnTab: row.near; width: kl.width + 16; height: 26; radius: 8; border.width: 1; border.color: row.modelData.kept ? Theme.t.accent : Theme.t.capsule_border; color: "transparent"
+                        opacity: row.modelData.kept || row.modelData.fetching || row.hovered || hovered || row.near ? 1 : 0; onClicked: row.modelData.kept ? Backend.unkeep(row.modelData.id) : Backend.keep(row.modelData.id)
                         Label { id: kl; anchors.centerIn: parent; font.pixelSize: 11; text: row.modelData.fetching ? "Fetching…" : row.modelData.kept ? "Kept ✓" : "Keep" } }
-                    Pressable { width: pl.width + 16; height: 26; radius: 8; border.width: 1; border.color: Theme.t.capsule_border; color: "transparent"
-                        opacity: hit.containsMouse || hovered ? 1 : 0; onClicked: Backend.togglePlayed(row.modelData.id); Label { id: pl; anchors.centerIn: parent; font.pixelSize: 11; text: row.modelData.played ? "Not Played" : "Played" } } } } } }
+                    Pressable { id: playedIt; activeFocusOnTab: row.near; width: pl.width + 16; height: 26; radius: 8; border.width: 1; border.color: Theme.t.capsule_border; color: "transparent"
+                        opacity: row.hovered || hovered || row.near ? 1 : 0; onClicked: Backend.togglePlayed(row.modelData.id); Label { id: pl; anchors.centerIn: parent; font.pixelSize: 11; text: row.modelData.played ? "Not Played" : "Played" } } } } } }
 
     property int sleepSet: 0                 // the sleep timer's minutes (0: off)
     property int sleepLeft: 0                // seconds until it stops the episode

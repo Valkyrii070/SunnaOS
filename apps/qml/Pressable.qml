@@ -10,6 +10,10 @@ Rectangle {
     property bool active: false
     property string name: ""                 // what the screen reader calls it when the words inside don't say (an icon)
     property alias hovered: area.containsMouse
+    property alias cursorShape: area.cursorShape
+    property bool rightClick: false          // a right click asks for its menu (menuAsked) too, not only the keyboard
+    property point menuAt                    // where that menu was asked for: the pointer, or its middle from the keyboard
+    property int modifiers: 0                // Ctrl, Shift… held for the click or the key that pressed it
     color: active ? Theme.t.accent : (area.containsMouse ? Theme.t.hover : "transparent")
     radius: Theme.t.radiusCard
     scale: area.pressed ? Theme.t.pressScale : 1
@@ -19,11 +23,12 @@ Rectangle {
     Accessible.role: Accessible.Button
     Accessible.name: name !== "" ? name : wordsIn(root, 0)
     Accessible.focusable: true
-    Accessible.onPressAction: root.clicked()
+    Accessible.onPressAction: { root.modifiers = 0; root.clicked() }
     signal menuAsked()                                   // the Menu key, or Shift+F10: what a right click would open
     Keys.onPressed: function (e) {
+        root.modifiers = e.modifiers
         if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) { root.clicked(); e.accepted = true }
-        else if (e.key === Qt.Key_Menu || (e.key === Qt.Key_F10 && (e.modifiers & Qt.ShiftModifier))) { root.menuAsked(); e.accepted = true }
+        else if (e.key === Qt.Key_Menu || (e.key === Qt.Key_F10 && (e.modifiers & Qt.ShiftModifier))) { root.menuAt = Qt.point(width / 2, height / 2); root.menuAsked(); e.accepted = true }
     }
     // the first words inside it, as a person reads it (a hidden label, or one in a tooltip it hasn't shown, doesn't
     // count); with no words, what its icon means (a button that's only an × is Close)
@@ -57,7 +62,12 @@ Rectangle {
         var w = n.replace(/[-_]+/g, " ")
         return w.charAt(0).toUpperCase() + w.slice(1)
     }
-    MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; onClicked: root.clicked(); onDoubleClicked: root.doubleClicked() }
+    MouseArea { id: area; anchors.fill: parent; hoverEnabled: true
+        acceptedButtons: root.rightClick ? Qt.LeftButton | Qt.RightButton : Qt.LeftButton
+        onClicked: function (m) {
+            root.modifiers = m.modifiers
+            if (m.button === Qt.RightButton) { root.menuAt = Qt.point(m.x, m.y); root.menuAsked() } else root.clicked() }
+        onDoubleClicked: function (m) { root.modifiers = m.modifiers; if (m.button === Qt.LeftButton) root.doubleClicked() } }
     Rectangle {   // reached from the keyboard
         visible: root.activeFocus; anchors.fill: parent; anchors.margins: -3; radius: root.radius + 3; color: "transparent"
         border.width: 2; border.color: Theme.t.accent; z: 99
