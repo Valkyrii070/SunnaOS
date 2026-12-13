@@ -114,4 +114,16 @@ with TemporaryDirectory() as temp:
         assert not projects.find("wave")
         assert not projects.launch_args("clips", str(clip))
 
+    # Videos, Music and Pictures kept on another disk, with a link where they belong
+    disk, linked = home / "disk", home / "linked"
+    for where in ("Clips/Projects", "Tempo"):
+        (disk / where).mkdir(parents=True)
+    far = bundle(disk / "Clips" / "Projects" / "Faraway.clips")
+    (disk / "Faraway.easel").touch()
+    linked.symlink_to(disk, target_is_directory=True)
+    paths = SimpleNamespace(StandardLocation=projects.QStandardPaths.StandardLocation, writableLocation=lambda _kind: str(linked))
+    with patch.dict(os.environ, {"XDG_DATA_HOME": str(home / "none"), "XDG_CONFIG_HOME": str(home / "none")}), patch.object(projects, "QStandardPaths", paths):
+        assert {row["path"] for row in projects.find("faraway")} == {str(far), str(disk / "Faraway.easel")}, projects.find("faraway")
+        assert projects.launch_args("clips", str(linked / "Clips" / "Projects" / "Faraway.clips"))
+
 print("Search projects passed for all five apps, hostile paths and lists, privacy, and background lookup.")

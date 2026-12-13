@@ -195,3 +195,5 @@ screenshot_portal_test
 tools_directory_update_test
 tempo_rows_test
 easel_limits_test
+search_projects_test
+clips_launch_test

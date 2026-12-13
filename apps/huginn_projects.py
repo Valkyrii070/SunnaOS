@@ -18,7 +18,7 @@ MAX_FOLDER_ENTRIES = 4096
 
 def _location(kind, fallback: str) -> Path:
     path = QStandardPaths.writableLocation(kind)
-    return Path(path) if path else Path.home() / fallback
+    return (Path(path) if path else Path.home() / fallback).resolve()
 
 
 def _folders() -> dict:
@@ -67,10 +67,9 @@ def _project(app: str, value: str, clips_root: Path) -> tuple | None:
     if not path.is_absolute() or ".." in path.parts or (app in SUFFIXES and path.suffix != SUFFIXES[app]):
         return None
     try:
+        # (Videos or Pictures may be a link to another disk: the folder's link is followed, a project that is one itself isn't)
+        path = path.parent.resolve(strict=True) / path.name
         if app == "clips" and path.parent != clips_root:
-            return None
-        # Resolve before handing the path to an app. Reject linked leaves and linked intermediate folders.
-        if path.resolve(strict=True) != path:
             return None
         info = path.lstat()
         if app in ("clips", "tempo", "code"):
@@ -87,10 +86,9 @@ def _project(app: str, value: str, clips_root: Path) -> tuple | None:
 
 def _in_folder(folder: Path, suffix: str):
     try:
-        if folder.resolve(strict=True) == folder:
-            for path in islice(folder.iterdir(), MAX_FOLDER_ENTRIES):
-                if not path.name.startswith(".") and path.suffix == suffix:
-                    yield str(path)
+        for path in islice(folder.iterdir(), MAX_FOLDER_ENTRIES):
+            if not path.name.startswith(".") and path.suffix == suffix:
+                yield str(path)
     except (OSError, RuntimeError):
         pass
 
