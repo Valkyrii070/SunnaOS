@@ -28,6 +28,7 @@ for a week; fewer when the disk runs short. Files' Earlier Versions… reads the
     huginn-snapshot home                    the hourly snapshot of your files, and thinning out the older ones
 """
 import contextlib
+import functools
 import json
 import os
 import re
@@ -44,10 +45,35 @@ BOOT_KEEP = 3                # of those, how many keep a kernel on a separate /b
 AUTO_GAP = 600               # seconds: apt runs dpkg several times for one change
 STATE = Path("/var/lib/huginn/snapshots.json")
 MENU = "huginn-snapshots.cfg"
+LOCK = Path("/run/huginn-snapshot")    # (its .lock beside it; gone at each start, as any holder is)
+WAIT = 300                   # seconds for another program to finish with the restore points (going back runs update-grub)
+AUTO_WAIT = 60               # …and for the apt hook, which never keeps apt waiting long
 
 
 class Problem(Exception):
     pass
+
+
+@contextlib.contextmanager
+def one_at_a_time(wait: float = WAIT):
+    """Only one program at a time works on the restore points: from choosing a number to the clear-out, the list and
+    the start-up menu (the apt hook and Settings could choose the same number, or clear out one still being made).
+    Never taken twice by one program: what's marked @alone doesn't call anything else that is. The programs run
+    meanwhile don't inherit it, and it goes with whoever held it, however they end."""
+    import huginn_store
+    try:
+        with huginn_store.locked(LOCK, wait):
+            yield
+    except huginn_store.Busy:
+        raise Problem("Another restore point is still being made or removed. Try again in a few minutes.") from None
+
+
+def alone(change):
+    @functools.wraps(change)
+    def one(*args, **kw):
+        with one_at_a_time():
+            return change(*args, **kw)
+    return one
 
 
 def run(cmd: list, check: bool = True, timeout: int = 600) -> str:
@@ -151,11 +177,13 @@ def prune(top: Path, boot: Path = None, keep: int = KEEP, boot_keep: int = BOOT_
                 shutil.rmtree(d, ignore_errors=True)
 
 
+@alone
 def create(reason: str = "", dev: str = "", mine: bool = False, boot: Path = None, kernel: str = "", state: Path = STATE,
            menu: bool = True) -> dict:
     dev = dev or system_device()
     if not dev:
         raise Problem("Restore points need Sunna OS installed on btrfs (as the installer does). This system isn't.")
+    import huginn_store
     if boot is None and separate_boot():
         boot = Path("/boot")
     kernel = kernel or boot_kernel(boot or Path("/boot"))
@@ -166,7 +194,12 @@ def create(reason: str = "", dev: str = "", mine: bool = False, boot: Path = Non
         n = max([p["n"] for p in read_points(top)] + [0]) + 1
         d = top / "@snapshots" / str(n)
         d.mkdir(parents=True, exist_ok=True)
-        run(["btrfs", "subvolume", "snapshot", "-r", str(top / "@"), str(d / "snapshot")])
+        try:
+            run(["btrfs", "subvolume", "snapshot", "-r", str(top / "@"), str(d / "snapshot")])
+        except Exception:
+            with contextlib.suppress(OSError):
+                d.rmdir()                                          # (its number, with nothing in it)
+            raise
         info = {"n": n, "date": time.time(), "reason": reason or "A restore point", "kernel": kernel, "mine": mine, "bootCopy": False}
         if boot is not None:
             copied = boot / "huginn-snapshots" / str(n)
@@ -178,7 +211,7 @@ def create(reason: str = "", dev: str = "", mine: bool = False, boot: Path = Non
                 info["bootCopy"] = (copied / f"vmlinuz-{kernel}").exists()
             except OSError:
                 shutil.rmtree(copied, ignore_errors=True)
-        (d / "info.json").write_text(json.dumps(info, indent=1))
+        huginn_store.write_json(d / "info.json", info, mode=0o644, indent=1)
         prune(top, boot)
         points, left = read_points(top), leftovers(top)
     save_state(points, left, state)
@@ -206,15 +239,17 @@ def auto(reason: str = "Before software was installed or updated") -> dict:
     dev = system_device()
     if not dev:
         return {}
-    try:
-        recent = json.loads(STATE.read_text()).get("points", [])
-    except (OSError, ValueError):
-        recent = []
-    if recent and time.time() - max(p["date"] for p in recent) < AUTO_GAP:
-        return {}
-    return create(reason, dev)
+    with one_at_a_time(AUTO_WAIT):
+        try:                                                      # (looked at only now: one may have been made while waiting)
+            recent = json.loads(STATE.read_text()).get("points", [])
+        except (OSError, ValueError):
+            recent = []
+        if recent and time.time() - max(p["date"] for p in recent) < AUTO_GAP:
+            return {}
+        return create.__wrapped__(reason, dev, state=STATE)
 
 
+@alone
 def undo(n: int, dev: str = "", boot: Path = None, state: Path = STATE, finish_boot: bool = True) -> dict:
     """Make restore point n the system the next start runs. The system as it is now is kept beside it."""
     dev = dev or system_device()
@@ -302,6 +337,7 @@ def _vkey(name: str) -> tuple:
     return tuple(int(x) for x in re.findall(r"\d+", name))
 
 
+@alone
 def forget(n: int, dev: str = "", state: Path = STATE) -> None:
     dev = dev or system_device()
     if not dev:
@@ -317,6 +353,7 @@ def forget(n: int, dev: str = "", state: Path = STATE) -> None:
     write_menu(points)
 
 
+@alone
 def tidy(dev: str = "", state: Path = STATE) -> int:
     """Remove the systems going back left behind (@before-undo-…)."""
     dev = dev or system_device()
@@ -412,6 +449,7 @@ def write_menu(points: list = None, grub_dir: Path = Path("/boot/grub")) -> None
         target.unlink()
 
 
+@alone
 def finish() -> None:
     """At start-up: if the initramfs just went back to a restore point (it leaves /run/huginn-undone), put a separate
     /boot in order for the restored system and say so to the person (a notice Settings and the shell read)."""
@@ -538,7 +576,8 @@ def main(argv: list) -> int:
         elif cmd == "tidy":
             print(json.dumps({"removed": tidy()}))
         elif cmd == "menu":
-            write_menu()
+            with one_at_a_time():
+                write_menu()
         elif cmd == "finish":
             finish()
         elif cmd == "home":
