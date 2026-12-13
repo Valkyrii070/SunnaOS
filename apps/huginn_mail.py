@@ -2504,10 +2504,11 @@ class Mail(QObject):
             return {"error": "That file isn't there any more."}
         p = Path(text_path).expanduser()
         try:
-            data = huginn_dropin.read_file(str(p), MAX_ATTACH_BYTES)
+            # Check and measure without reading the whole file; send() reads the content via read_file().
+            size = huginn_dropin.check_file(str(p), MAX_ATTACH_BYTES)
         except huginn_dropin.Refused as err:
             return {"error": str(err)}
-        return {"name": p.name, "path": str(p), "size": _size(len(data)), "bytes": len(data)}
+        return {"name": p.name, "path": str(p), "size": _size(size), "bytes": size}
 
     def stop(self) -> None:
         self._badge(gone=True)

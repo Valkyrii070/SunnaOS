@@ -1058,12 +1058,9 @@ class Messages(QObject):
             self.said.emit("That file isn't there any more.", True)
             return
         p = Path(text_path).expanduser()
-        try:
-            data = huginn_dropin.read_file(str(p), FILE_LIMIT)
-        except huginn_dropin.Refused as err:
-            self.said.emit(str(err), True)
-            return
         rid, client = self._open, self._client
+        if not client or not self._loop:
+            return
         kind = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
         self._busy = f"sending {p.name}"
         self.changed.emit()
@@ -1071,6 +1068,11 @@ class Messages(QObject):
         must_hide = rid in self._secret_ids
 
         async def go():
+            # Read off the window thread so a slow USB stick or network share never freezes Messages.
+            try:
+                data = await asyncio.to_thread(huginn_dropin.read_file, str(p), FILE_LIMIT)
+            except huginn_dropin.Refused as err:
+                return err
             room = client.rooms.get(rid)
             if must_hide and not (client.olm and room and room.encrypted):
                 return NOT_READY
@@ -1090,7 +1092,9 @@ class Messages(QObject):
 
         def done(r):
             self._busy = ""
-            if not isinstance(r, nio.RoomSendResponse):
+            if isinstance(r, huginn_dropin.Refused):
+                self.said.emit(str(r), True)
+            elif not isinstance(r, nio.RoomSendResponse):
                 self.said.emit("Not sent: " + _why(r), True)
             self.changed.emit()
         self._run(go(), done)

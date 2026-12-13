@@ -2,13 +2,17 @@
 
     QT_QPA_PLATFORM=offscreen python3 scripts/tests/picker_open_safe_test.py .
 """
+import asyncio
 import os
 import shutil
 import sys
 import tempfile
+import threading
+import time
 import zipfile
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 ROOT = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
 if os.geteuid() == 0:
@@ -531,24 +535,55 @@ try:
               mock_send.call_count == 1 and mock_send.call_args[0][0] == str(sample_doc),
               mock_send.call_args)
 
-    # Hostile files emit plain error and do not start an upload
+    # Hostile files emit plain error and do not start an upload, and read_file runs off the main thread
+    bg_loop = asyncio.new_event_loop()
+    bg_thread = threading.Thread(target=bg_loop.run_forever, daemon=True)
+    bg_thread.start()
+    fake_client = SimpleNamespace(rooms={}, olm=None, upload=AsyncMock(), room_send=AsyncMock())
+    mgb._loop = bg_loop
+    mgb._client = fake_client
+
+    def wait_msg_done():
+        deadline = time.monotonic() + 3.0
+        while (mgb._busy or not said_msg) and time.monotonic() < deadline:
+            QCoreApplication.processEvents()
+            time.sleep(0.01)
+        QCoreApplication.processEvents()
+
     huge_msg = tmp / "huge_attach.bin"
     with open(huge_msg, "wb") as fh:
         os.truncate(fh.fileno(), hmsg.FILE_LIMIT + 4096)
     empty_msg = tmp / "empty_attach.bin"
     empty_msg.write_bytes(b"")
-    for label, candidate in (
-        ("missing", str(tmp / "nope.bin")),
-        ("directory", str(bad_dir)),
-        ("empty", str(empty_msg)),
-        ("over 100 MB", str(huge_msg)),
-    ):
-        said_msg.clear()
-        with patch.object(mgb, "_run") as mock_run:
+    main_tid = threading.get_ident()
+    read_tids = []
+    real_read_file = hdrop.read_file
+
+    def tracked_read_file(path, most):
+        read_tids.append(threading.get_ident())
+        return real_read_file(path, most)
+
+    with patch.object(hdrop, "read_file", side_effect=tracked_read_file):
+        for label, candidate in (
+            ("missing", str(tmp / "nope.bin")),
+            ("directory", str(bad_dir)),
+            ("empty", str(empty_msg)),
+            ("over 100 MB", str(huge_msg)),
+        ):
+            said_msg.clear()
+            fake_client.upload.reset_mock()
+            fake_client.room_send.reset_mock()
             mgb.sendFile(candidate)
+            wait_msg_done()
             check(f"messages: rejects {label} with plain error and no upload",
-                  bool(said_msg) and said_msg[-1][1] is True and mock_run.call_count == 0 and mgb._busy == "",
-                  (label, said_msg, mock_run.call_count, mgb._busy))
+                  bool(said_msg) and said_msg[-1][1] is True
+                  and fake_client.upload.call_count == 0 and fake_client.room_send.call_count == 0
+                  and mgb._busy == "",
+                  (label, said_msg, fake_client.upload.call_count, mgb._busy))
+
+    check("messages: sendFile reads file off the main (window) thread",
+          len(read_tids) >= 4 and all(tid != main_tid for tid in read_tids),
+          (main_tid, read_tids))
 
     win_mg.close()
     win_mgd.close()
@@ -592,15 +627,20 @@ try:
           win_mld is not None and not warns_mld and len(picker_mld.calls) == 0,
           (warns_mld, picker_mld.calls))
 
-    # Choosing valid files via Picker attaches them
+    # Choosing valid files via Picker attaches them without reading file content
     att1 = tmp / "report.pdf"
     att1.write_bytes(b"%PDF-1.4\nhello\n")
     picker_ml.next_paths = [str(att1)]
-    win_ml.chooseAttachments()
-    QCoreApplication.processEvents()
+    read_during_attach = []
+    with patch.object(hdrop, "read_file", side_effect=lambda *a, **kw: (read_during_attach.append(a), real_read_file(*a, **kw))[1]):
+        win_ml.chooseAttachments()
+        QCoreApplication.processEvents()
     attached_now = js_list(win_ml.property("files"))
     check("mail: choosing a file via Picker attaches it to compose files",
-          len(attached_now) == 1 and attached_now[0]["name"] == "report.pdf", attached_now)
+          len(attached_now) == 1 and attached_now[0]["name"] == "report.pdf"
+          and attached_now[0]["bytes"] == len(b"%PDF-1.4\nhello\n"), attached_now)
+    check("mail: attaching a file checks size without reading file content",
+          len(read_during_attach) == 0, read_during_attach)
 
     # Hostile files rejected cleanly by fileInfo() and do not get attached
     huge_mail = tmp / "huge_mail.bin"
@@ -609,6 +649,7 @@ try:
     for label, candidate in (
         ("missing", str(tmp / "nope.pdf")),
         ("directory", str(bad_dir)),
+        ("empty", str(empty_msg)),
         ("over 25 MB", str(huge_mail)),
     ):
         info = mlb.fileInfo(candidate)
@@ -793,15 +834,15 @@ try:
 
     # ====================================================================================== 9. Shared huginn_dropin checks + FIFO
     for mod_name, needle in (
-        ("huginn_feeds.py", "huginn_dropin.read_file("),
-        ("huginn_money.py", "huginn_dropin.read_file("),
-        ("huginn_scan.py", "huginn_dropin.read_picture("),
-        ("huginn_messages.py", "huginn_dropin.read_file("),
-        ("huginn_mail.py", "huginn_dropin.read_file("),
-        ("huginn_more.py", "huginn_dropin.read_file("),
+        ("huginn_feeds.py", "huginn_dropin.read_file"),
+        ("huginn_money.py", "huginn_dropin.read_file"),
+        ("huginn_scan.py", "huginn_dropin.read_picture"),
+        ("huginn_messages.py", "huginn_dropin.read_file"),
+        ("huginn_mail.py", "huginn_dropin.read_file"),
+        ("huginn_more.py", "huginn_dropin.read_file"),
     ):
         src_text = (ROOT / "apps" / mod_name).read_text(encoding="utf-8")
-        check(f"dropin: {mod_name} delegates file checks to {needle[:-1]}", needle in src_text)
+        check(f"dropin: {mod_name} delegates file checks to {needle}", needle in src_text)
 
     fifo = tmp / "trap.fifo"
     os.mkfifo(fifo)
@@ -815,17 +856,67 @@ try:
     scb.addFiles([str(fifo)])
     check("dropin: Scan refuses a named pipe immediately", bool(said_scan) and said_scan[-1][1] is True, said_scan)
     said_msg.clear()
-    with patch.object(mgb, "_run") as mock_run:
-        mgb.sendFile(str(fifo))
-        check("dropin: Messages refuses a named pipe immediately",
-              bool(said_msg) and said_msg[-1][1] is True and mock_run.call_count == 0, said_msg)
+    fake_client.upload.reset_mock()
+    mgb.sendFile(str(fifo))
+    wait_msg_done()
+    check("dropin: Messages refuses a named pipe immediately",
+          bool(said_msg) and said_msg[-1][1] is True and fake_client.upload.call_count == 0, said_msg)
     fifo_info = mlb.fileInfo(str(fifo))
     check("dropin: Mail refuses a named pipe immediately", bool(fifo_info.get("error")), fifo_info)
     pw_failed.clear()
     check("dropin: Passwords refuses a named pipe immediately", pwb.importCsv(str(fifo)) == 0 and bool(pw_failed), pw_failed)
     ct_failed.clear()
     check("dropin: Contacts refuses a named pipe immediately", ctb.importFile(str(fifo)) == 0 and bool(ct_failed), ct_failed)
+
+    # Direct check_file() tests: returns size without calling .read() and refuses hostile files
+    has_check_file = hasattr(hdrop, "check_file")
+    check("dropin: check_file helper exists", has_check_file)
+    if has_check_file:
+        read_called = []
+        real_open_checked = hdrop._open_checked
+
+        def spy_open_checked(path, most):
+            fh, sz = real_open_checked(path, most)
+
+            class NoReadProxy:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *exc):
+                    fh.close()
+
+                def read(self, *a, **kw):
+                    read_called.append(True)
+                    return fh.read(*a, **kw)
+
+                def close(self):
+                    fh.close()
+
+            return NoReadProxy(), sz
+
+        with patch.object(hdrop, "_open_checked", side_effect=spy_open_checked):
+            measured = hdrop.check_file(str(att1), hmail.MAX_ATTACH_BYTES)
+        check("dropin: check_file returns exact size without reading bytes",
+              measured == len(b"%PDF-1.4\nhello\n") and not read_called, (measured, read_called))
+
+        for label, bad_path in (
+            ("missing", str(tmp / "no_such_file.bin")),
+            ("directory", str(bad_dir)),
+            ("empty", str(empty_msg)),
+            ("oversized", str(huge_mail)),
+            ("relative", "relative/path.txt"),
+            ("named pipe", str(fifo)),
+        ):
+            refused = False
+            try:
+                hdrop.check_file(bad_path, hmail.MAX_ATTACH_BYTES)
+            except hdrop.Refused:
+                refused = True
+            check(f"dropin: check_file refuses {label}", refused, (label, bad_path))
 finally:
+    if "bg_loop" in locals():
+        bg_loop.call_soon_threadsafe(bg_loop.stop)
+        bg_thread.join(timeout=2)
     shutil.rmtree(tmp, ignore_errors=True)
 
 print(f"{ok} passed, {fail} failed")

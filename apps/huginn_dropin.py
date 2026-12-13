@@ -2,6 +2,7 @@
 
     picture = huginn_dropin.read_picture(path)       # .name .image (a QImage) .data
     data = huginn_dropin.read_file(path, most)       # any other file's bytes
+    size = huginn_dropin.check_file(path, most)      # same checks, returns size without reading bytes
     huginn_dropin.read_for_document(self, paths, done)       # several, off the window's thread, to keep inside a document
 
 They give back a sound answer or a Refused, whose words are for the person. The first two are slow for a big picture, so call
@@ -68,8 +69,8 @@ def shown_name(path: str) -> str:
 
 
 # ---------------------------------------------------------------- any file
-def read_file(path: str, most: int) -> bytes:
-    """What's in an ordinary file of this computer, if that's at most `most` bytes."""
+def _open_checked(path: str, most: int):
+    """Open an ordinary, non-empty local file up to `most` bytes safely and return `(file_obj, size)`."""
     name = shown_name(path) or "That"
     if not str(path).startswith("/") or "\0" in str(path):
         raise Refused("Only files on this computer can be dropped here.")
@@ -77,14 +78,36 @@ def read_file(path: str, most: int) -> bytes:
         if not stat.S_ISREG(os.stat(path).st_mode):               # (asked before it's opened: opening a device can be enough to do harm)
             raise Refused(f"“{name}” isn't a file that can be added.")
         # if it's swapped for a pipe between the two, O_NONBLOCK keeps the opening from waiting for someone to write to it
-        with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC), "rb") as f:
-            st = os.fstat(f.fileno())
-            if not stat.S_ISREG(st.st_mode):
-                raise Refused(f"“{name}” isn't a file that can be added.")
-            if st.st_size > most:
-                raise Refused(f"“{name}” is too big: up to {most >> 20} MB can be added.")
-            if st.st_size == 0:                                   # (the system's own made-up files in /proc say this too)
-                raise Refused(f"“{name}” is empty.")
+        f = open(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC), "rb")
+    except OSError as err:
+        raise Refused(f"“{name}” couldn't be read: {err.strerror or err}.") from None
+    try:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            raise Refused(f"“{name}” isn't a file that can be added.")
+        if st.st_size > most:
+            raise Refused(f"“{name}” is too big: up to {most >> 20} MB can be added.")
+        if st.st_size == 0:                                       # (the system's own made-up files in /proc say this too)
+            raise Refused(f"“{name}” is empty.")
+        return f, st.st_size
+    except BaseException:
+        f.close()
+        raise
+
+
+def check_file(path: str, most: int) -> int:
+    """Verify `path` is an ordinary, non-empty local file of at most `most` bytes and return its size, without reading content."""
+    f, size = _open_checked(path, most)
+    with f:
+        return size
+
+
+def read_file(path: str, most: int) -> bytes:
+    """What's in an ordinary file of this computer, if that's at most `most` bytes."""
+    name = shown_name(path) or "That"
+    f, _size = _open_checked(path, most)
+    try:
+        with f:
             data = f.read(most + 1)
     except OSError as err:
         raise Refused(f"“{name}” couldn't be read: {err.strerror or err}.") from None
