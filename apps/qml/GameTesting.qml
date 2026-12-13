@@ -22,8 +22,8 @@ Item {
     property bool deckReal: true
     readonly property var deckBuild: (tt.deckBuilds || []).filter(function (b) { return b.id === tp.deckPicked })[0] || (tt.deckBuilds || [])[0] || null
     signal close()
-    readonly property color good: "#34C17B"
-    readonly property color hitch: "#E0A33A"
+    readonly property color good: Theme.t.successText
+    readonly property color hitch: Theme.t.cautionText
     readonly property var bug: (tt.bugs || []).filter(function (b) { return b.path === tp.bugPicked })[0] || (tt.bugs || [])[0] || null
     readonly property var build: (tt.builds || []).filter(function (b) { return b.id === tp.buildPicked })[0] || (tt.builds || [])[0] || null
     function secs(s) { s = Math.round(s || 0); return s >= 60 ? Math.floor(s / 60) + " min" + (s % 60 ? " " + (s % 60) + " s" : "") : s + " s" }
@@ -201,7 +201,7 @@ Item {
                 delegate: Pressable { id: br; required property var modelData; readonly property bool on: tp.bug && tp.bug.path === modelData.path
                     width: bl.width; height: 64; radius: 12; color: on ? Theme.t.accent : hovered ? Theme.t.hover : "transparent"; onClicked: tp.bugPicked = modelData.path
                     Label { x: 12; y: 8; width: parent.width - 24; elide: Text.ElideRight; text: br.modelData.app + (br.modelData.kind === "crash" ? " crashed" : ""); font.weight: Font.DemiBold
-                        color: br.on ? Theme.t.onAccent : br.modelData.kind === "crash" ? "#F85149" : Theme.t.text }
+                        color: br.on ? Theme.t.onAccent : br.modelData.kind === "crash" ? Theme.t.danger : Theme.t.text }
                     Label { x: 12; y: 27; width: parent.width - 24; elide: Text.ElideRight; font.pixelSize: 11; color: br.on ? Theme.t.onAccent : Theme.t.text_secondary
                         text: [br.modelData.whenWords, br.modelData.clip ? br.modelData.seconds + " s clip" : "", br.modelData.logs.length ? br.modelData.logs.length + (br.modelData.logs.length === 1 ? " log" : " logs") : ""].filter(Boolean).join("  ·  ") }
                     Label { x: 12; y: 43; width: parent.width - 24; elide: Text.ElideRight; font.pixelSize: 11; font.italic: true; color: br.on ? Theme.t.onAccent : Theme.t.text_secondary

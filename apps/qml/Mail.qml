@@ -111,7 +111,7 @@ GlassWindow {
 
         // ---------------- small questions
         Item { anchors.fill: parent; z: 20; visible: win.sheet !== null
-            Rectangle { anchors.fill: parent; radius: win.r; color: "#66000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.sheet = null } }
+            Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.sheet = null } }
             Rectangle { id: card; anchors.centerIn: parent; width: kind === "accounts" ? 560 : 440; radius: 16; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 readonly property string kind: win.sheet ? win.sheet.kind : ""
                 height: kind === "accounts" ? 132 + Backend.accounts.length * 44 : kind === "outbox" ? 120 + Math.max(1, Backend.outbox.length) * 44 : kind === "signature" ? 262 : kind === "more" ? 110 + (win.sheet.boxes.length) * 34 : kind === "unlock" ? 214 : 160
@@ -162,7 +162,7 @@ GlassWindow {
 
         // ---------------- writing a message
         Item { anchors.fill: parent; z: 18; visible: win.composing
-            Rectangle { anchors.fill: parent; radius: win.r; color: "#66000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons } }
+            Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons } }
             Rectangle { id: letterCard; anchors.centerIn: parent; width: Math.min(720, parent.width - 60); height: parent.height - 70; radius: 16; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 DropArea { anchors.fill: parent; onDropped: function (d) { if (d.hasUrls) { for (var i = 0; i < d.urls.length; i++) win.attach(String(d.urls[i])); d.accept(Qt.CopyAction) } }
                     Rectangle { anchors.fill: parent; radius: 16; visible: parent.containsDrag; color: "transparent"; border.width: 2; border.color: Theme.t.accent } }

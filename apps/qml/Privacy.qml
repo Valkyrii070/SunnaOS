@@ -18,7 +18,7 @@ GlassWindow {
     islands: [
         Island { anchors { right: parent.right; rightMargin: win.liftRight } y: win.topY
             Row { spacing: 6; leftPadding: 8; rightPadding: 8; anchors.verticalCenter: parent.verticalCenter
-                Rectangle { width: 8; height: 8; radius: 4; anchors.verticalCenter: parent.verticalCenter; color: Backend.watching ? "#3DDC6E" : Theme.t.text_secondary }
+                Rectangle { width: 8; height: 8; radius: 4; anchors.verticalCenter: parent.verticalCenter; color: Backend.watching ? Theme.t.success : Theme.t.text_secondary }
                 Label { font.pixelSize: 12; secondary: true; text: Backend.watching ? "Keeping watch" : "Starting the watcher…" } }
             IslandGap {}
             Seg { text: "Forget the History"; onClicked: Backend.forget() } },

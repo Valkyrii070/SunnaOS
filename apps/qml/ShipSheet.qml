@@ -18,7 +18,7 @@ Item {
     Timer { id: saveSoon; interval: 600; onTriggered: sh.save() }
     Timer { id: nextSoon; interval: 600; onTriggered: sh.sp.setNext(verBox.text, notesBox.many, tagToggle.on) }
 
-    Rectangle { anchors.fill: parent; color: "#66000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: sh.close() } }
+    Rectangle { anchors.fill: parent; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: sh.close() } }
     Rectangle {
         id: card; objectName: "shipCard"; anchors.centerIn: parent; width: Math.min(parent.width - 60, 860); height: parent.height - 70; radius: 18
         color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
@@ -43,7 +43,7 @@ Item {
             property bool good: false
             property string text: ""
             width: stLabel.width + 18; height: 24; radius: 12; color: good ? Qt.rgba(0.2, 0.75, 0.48, 0.16) : Qt.rgba(0.88, 0.64, 0.23, 0.16)
-            Label { id: stLabel; anchors.centerIn: parent; text: parent.text; font.pixelSize: 11; font.weight: Font.Medium; color: parent.good ? "#34C17B" : "#E0A33A" }
+            Label { id: stLabel; anchors.centerIn: parent; text: parent.text; font.pixelSize: 11; font.weight: Font.Medium; color: parent.good ? Theme.t.successText : Theme.t.cautionText }
         }
         component FolderRow: Rectangle {
             id: fr
@@ -159,7 +159,7 @@ Item {
                     Repeater { model: sh.sp ? sh.sp.checks : []
                         Row { required property var modelData; spacing: 8; width: body.width - 32
                             Glyph { name: modelData.level === "error" ? "error" : modelData.level === "warning" ? "warning" : modelData.level === "ok" ? "okcircle" : "info"; size: 14
-                                ink: modelData.level === "error" ? Theme.t.danger : modelData.level === "warning" ? "#E0A33A" : modelData.level === "ok" ? "#34C17B" : Theme.t.icon }
+                                ink: modelData.level === "error" ? Theme.t.danger : modelData.level === "warning" ? Theme.t.caution : modelData.level === "ok" ? Theme.t.success : Theme.t.icon }
                             Label { width: parent.width - 22; wrapMode: Text.WordWrap; font.pixelSize: 12
                                 text: modelData.folder + " → " + modelData.to + " (" + modelData.files + " files, " + modelData.size + "): " + modelData.text } } } }
                 // ---------------- releases so far

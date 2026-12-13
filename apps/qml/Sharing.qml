@@ -79,7 +79,7 @@ GlassWindow {
                         Seg { required property var modelData; required property int index; anchors.verticalCenter: undefined; text: modelData.name; on: Backend.monitor === index || (Backend.monitor < 0 && index === 0); onClicked: Backend.setMonitor(index) } } }
                 Rectangle { width: parent.width; height: 40; radius: 12; color: Theme.t.group
                     Row { x: 12; spacing: 8; anchors.verticalCenter: parent.verticalCenter
-                        Rectangle { width: 9; height: 9; radius: 5; color: Backend.watching.length ? "#22C55E" : Theme.t.text_secondary; anchors.verticalCenter: parent.verticalCenter }
+                        Rectangle { width: 9; height: 9; radius: 5; color: Backend.watching.length ? Theme.t.success : Theme.t.text_secondary; anchors.verticalCenter: parent.verticalCenter }
                         Label { font.pixelSize: 12; text: Backend.watching.length ? Backend.watching.join(", ") + (Backend.watching.length === 1 ? " is connected" : " are connected") : "Nobody has connected yet" } } } }
             Label { visible: !win.on && Backend.why !== ""; width: parent.width; wrapMode: Text.WordWrap; color: Theme.t.danger; font.pixelSize: 12; text: Backend.why } }
         Row { anchors { left: parent.left; leftMargin: 26; bottom: parent.bottom; bottomMargin: 24 } spacing: 10

@@ -33,7 +33,7 @@ GlassWindow {
             Seg { icon: "image"; text: "Scan" + (Backend.pages.length ? " · " + Backend.pages.length : ""); on: win.tab === "scan"; onClicked: win.tab = "scan" } },
         Toast { id: toast; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 18 } },
         Item { anchors.fill: parent; z: 20; visible: win.adding     // a printer by its address
-            Rectangle { anchors.fill: parent; radius: win.r; color: "#66000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.adding = false } }
+            Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.adding = false } }
             Rectangle { anchors.centerIn: parent; width: 460; height: 262; radius: 16; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 MouseArea { anchors.fill: parent }
                 Column { x: 22; y: 20; width: parent.width - 44; spacing: 10
@@ -48,7 +48,7 @@ GlassWindow {
                         onClicked: if (addrBox.text.trim()) { Backend.addPrinter(addrBox.text, nameBox.text); win.adding = false; addrBox.text = ""; nameBox.text = "" } } } }
             onVisibleChanged: if (visible) addrBox.focusIn() },
         Item { anchors.fill: parent; z: 20; visible: win.removing !== ""
-            Rectangle { anchors.fill: parent; radius: win.r; color: "#66000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.removing = "" } }
+            Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.removing = "" } }
             Rectangle { anchors.centerIn: parent; width: 420; height: 150; radius: 16; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 MouseArea { anchors.fill: parent }
                 Label { x: 22; y: 20; font.pixelSize: 16; font.weight: Font.DemiBold; text: "Remove " + win.removing.replace(/_/g, " ") + "?" }
@@ -57,7 +57,7 @@ GlassWindow {
                     Btn { text: "Cancel"; onClicked: win.removing = "" }
                     Btn { primary: true; text: "Remove"; onClicked: { Backend.removePrinter(win.removing); if (win.printer === win.removing) win.printer = ""; win.removing = "" } } } } },
         Item { anchors.fill: parent; z: 20; visible: win.choosing
-            Rectangle { anchors.fill: parent; radius: win.r; color: "#66000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.choosing = false } }
+            Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.choosing = false } }
             Rectangle { anchors.centerIn: parent; width: 460; height: 120 + Math.max(1, Backend.choices.length) * 36; radius: 16; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 MouseArea { anchors.fill: parent }
                 Label { x: 22; y: 20; font.pixelSize: 16; font.weight: Font.DemiBold; text: "What to print" }

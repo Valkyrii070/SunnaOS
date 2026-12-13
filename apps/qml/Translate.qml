@@ -44,7 +44,7 @@ GlassWindow {
             Seg { icon: "download"; text: "Languages"; onClicked: { win.sheet = "packs"; Backend.lookForPacks() } } },
         Toast { id: toast; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 18 } },
         Item { anchors.fill: parent; z: 20; visible: win.sheet !== null
-            Rectangle { anchors.fill: parent; radius: win.r; color: "#66000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.sheet = null } }
+            Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.sheet = null } }
             Rectangle { anchors.centerIn: parent; width: 460; height: Math.min(win.height - 80, 110 + rows.height); radius: 16; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 MouseArea { anchors.fill: parent }
                 Label { x: 22; y: 20; font.pixelSize: 16; font.weight: Font.DemiBold; text: win.sheet === "packs" ? "Languages" : win.sheet === "from" ? "Translate from" : "Translate to" }

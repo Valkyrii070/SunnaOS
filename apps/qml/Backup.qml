@@ -34,7 +34,7 @@ GlassWindow {
                     Label { y: 50; anchors.horizontalCenter: parent.horizontalCenter; text: modelData.time + " · " + modelData.new + " new"; font.pixelSize: 10; secondary: true } } } },
         Toast { id: toast; anchors { horizontalCenter: parent.horizontalCenter; bottom: line.top; bottomMargin: 8 } },
         Item { anchors.fill: parent; z: 20; visible: win.sheet !== null
-            Rectangle { anchors.fill: parent; radius: win.r; color: "#66000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons } }
+            Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons } }
             Rectangle { anchors.centerIn: parent; width: 460; height: 232 + Math.max(1, Backend.drives.length) * 40; radius: 16; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 Label { x: 22; y: 20; font.pixelSize: 16; font.weight: Font.DemiBold; text: "Where should backups go?" }
                 Column { x: 16; y: 54; width: parent.width - 32

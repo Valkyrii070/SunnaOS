@@ -35,11 +35,11 @@ Column {
     // the state in one card
     Rectangle { width: parent.width; height: 150; radius: Theme.t.radiusCard; color: Theme.t.group; border.width: 1; border.color: Theme.t.separator; clip: true
         Rectangle { x: parent.width - 220; y: -60; width: 300; height: 300; radius: 150; opacity: 0.22
-            gradient: Gradient { GradientStop { position: 0; color: pg.warn ? "#E8A10C" : pg.on ? "#27C281" : "#4C8DFF" } GradientStop { position: 1; color: "transparent" } } }
+            gradient: Gradient { GradientStop { position: 0; color: pg.warn ? (Theme.t.caution || Theme.t.danger) : pg.on ? (Theme.t.success || Theme.t.accent) : "#4C8DFF" } GradientStop { position: 1; color: "transparent" } } }
         Rectangle { x: 24; width: 72; height: 72; radius: 36; anchors.verticalCenter: parent.verticalCenter
             color: pg.warn ? Qt.rgba(0.96, 0.62, 0.04, 0.18) : pg.on ? Qt.rgba(0.15, 0.76, 0.5, 0.18) : Qt.rgba(0.3, 0.55, 1, 0.18)
             Glyph { id: mark; anchors.centerIn: parent; name: pg.warn ? "warning" : pg.busy === "syncing" ? "refresh" : "cloud"; size: 38
-                ink: pg.warn ? "#E8A10C" : pg.on ? "#27C281" : "#4C8DFF"
+                ink: pg.warn ? (Theme.t.caution || Theme.t.danger) : pg.on ? (Theme.t.success || Theme.t.accent) : "#4C8DFF"
                 RotationAnimation on rotation { running: pg.busy === "syncing" || pg.busy === "joining"; loops: Animation.Infinite; from: 360; to: 0; duration: 1400
                     onRunningChanged: if (!running) mark.rotation = 0 } } }
         Column { x: 116; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 116 - 190; spacing: 4

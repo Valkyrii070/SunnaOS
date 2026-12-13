@@ -190,7 +190,7 @@ GlassWindow {
                             font.weight: win.page === modelData.id && win.query === "" ? Font.DemiBold : Font.Normal }
                         Rectangle { visible: modelData.id === "updates" && typeof Updates !== "undefined" && Updates.count > 0; width: 20; height: 18; radius: 9; color: Theme.t.danger
                             anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
-                            Label { anchors.centerIn: parent; text: typeof Updates !== "undefined" ? Updates.count : ""; color: "#FFFFFF"; font.pixelSize: 10; font.weight: Font.DemiBold } } } } }
+                            Label { anchors.centerIn: parent; text: typeof Updates !== "undefined" ? Updates.count : ""; color: Theme.t.onDanger; font.pixelSize: 10; font.weight: Font.DemiBold } } } } }
         },
         Toast { id: toast; anchors { horizontalCenter: parent.horizontalCenter; horizontalCenterOffset: 120; bottom: parent.bottom; bottomMargin: 22 } }
     ]
@@ -219,7 +219,7 @@ GlassWindow {
 
     // ---------------------------------------------------------------- sheets
     Item { anchors.fill: parent; z: 40; visible: win.sheet !== null
-        Rectangle { anchors.fill: parent; radius: win.r; color: "#77000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.sheet = null } }
+        Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.sheet = null } }
         Rectangle { id: card; anchors.centerIn: parent; radius: 20; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
             readonly property string kind: win.sheet ? win.sheet.kind : ""
             width: kind === "pick" ? 480 : 460

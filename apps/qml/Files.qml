@@ -361,7 +361,7 @@ GlassWindow {
                                 Label { x: 32; width: parent.width - 40; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter; text: modelData.text; color: modelData.danger ? Theme.t.danger : Theme.t.text } } } } } }
 
             // ---------------- questions: a name, a path, a password, the details, a name that is taken, an app, deleting for good
-            Rectangle { visible: win.sheet !== null; anchors.fill: parent; radius: win.r; color: "#66000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onWheel: function (w) {}; onClicked: if (win.sheet && win.sheet.kind === "peek") win.sheet = null } }
+            Rectangle { visible: win.sheet !== null; anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onWheel: function (w) {}; onClicked: if (win.sheet && win.sheet.kind === "peek") win.sheet = null } }
             Rectangle {
                 id: card; objectName: "card"
                 anchors.centerIn: parent; width: 440; radius: 16; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border

@@ -350,7 +350,7 @@ GlassWindow {
         } }
 
     // ---------------- Asking first
-    Rectangle { visible: win.asking !== null || win.kitAsk !== null; anchors { fill: parent; topMargin: -60; leftMargin: -(win.sidebarWidth + 24) } radius: win.r; color: "#66000000"; z: 30; MouseArea { anchors.fill: parent } }
+    Rectangle { visible: win.asking !== null || win.kitAsk !== null; anchors { fill: parent; topMargin: -60; leftMargin: -(win.sidebarWidth + 24) } radius: win.r; color: Theme.t.scrim; z: 30; MouseArea { anchors.fill: parent } }
     Rectangle { visible: win.asking !== null; z: 31; anchors.centerIn: parent; width: 400; height: 178; radius: Theme.t.radiusTile; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
         Label { x: 22; y: 20; text: "Remove “" + (win.asking ? win.asking.name : "") + "”?"; font.pixelSize: 16; font.weight: Font.DemiBold }
         Label { x: 22; y: 50; width: parent.width - 44; wrapMode: Text.WordWrap; secondary: true; lineHeight: 1.3

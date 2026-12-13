@@ -584,7 +584,7 @@ GlassWindow {
 
     // ---------------------------------------------------------------- sheets: page setup, printing, a link
     Item { anchors.fill: parent; z: 40; visible: win.sheet !== ""; onVisibleChanged: if (visible && win.sheet === "note") noteBox.focusIn()
-        Rectangle { anchors.fill: parent; radius: win.r; color: "#66000000"; MouseArea { anchors.fill: parent; onClicked: if (win.sheet === "footnote") win.saveFootnote(); else win.sheet = "" } }
+        Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; onClicked: if (win.sheet === "footnote") win.saveFootnote(); else win.sheet = "" } }
         Rectangle { id: card; anchors.centerIn: parent; width: 520; height: col.height + (win.sheet === "note" || win.sheet === "footnote" ? 124 : 84); radius: 20; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
             MouseArea { anchors.fill: parent }
             Label { x: 24; y: 20; font.pixelSize: 17; font.weight: Font.DemiBold; text: ({ page: "Page", print: "Print", link: "Link", note: "Comment", footnote: "Footnote" })[win.sheet] || "" }

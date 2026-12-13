@@ -52,7 +52,7 @@ GlassWindow {
                 onClicked: Backend.setShared(!Backend.shared) } },
         Toast { id: toast; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 64 } },
         Item { anchors.fill: parent; z: 20; visible: win.sheet !== null
-            Rectangle { anchors.fill: parent; radius: win.r; color: "#66000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons } }
+            Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons } }
             Rectangle { id: card; anchors.centerIn: parent; width: 440; radius: 16; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 readonly property string kind: win.sheet ? win.sheet.kind : ""
                 height: kind === "master" ? 290 : kind === "import" ? 150 + Math.max(1, choices.count) * 34 : kind === "export" ? 262 : 176

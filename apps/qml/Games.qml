@@ -79,7 +79,7 @@ GlassWindow {
             Label { visible: parent.width > 90; anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: parent.width * 0.1 } wrapMode: Text.WordWrap; maximumLineCount: 3; elide: Text.ElideRight
                 text: (bx.game.name || "").toUpperCase(); color: "#FFFFFF"; font.pixelSize: Math.max(9, parent.width * 0.075); font.weight: Font.Bold; font.letterSpacing: 1.2 } }
         Image { visible: !!bx.game.cover; anchors { fill: parent; margins: Math.ceil(bx.radius * 0.32) } source: bx.game.cover || ""; fillMode: Image.PreserveAspectCrop; asynchronous: true; sourceSize.width: 520 }
-        Rectangle { visible: !!bx.game.running; anchors { right: parent.right; top: parent.top; margins: Math.max(5, parent.width * 0.07) } width: Math.max(8, parent.width * 0.07); height: width; radius: width / 2; color: "#4ADE80"; border.width: 2; border.color: "#FFFFFF" }
+        Rectangle { visible: !!bx.game.running; anchors { right: parent.right; top: parent.top; margins: Math.max(5, parent.width * 0.07) } width: Math.max(8, parent.width * 0.07); height: width; radius: width / 2; color: Theme.t.success; border.width: 2; border.color: "#FFFFFF" }
     }
 
     // ---------------- the room takes the colour of the game in front
@@ -118,7 +118,7 @@ GlassWindow {
             Pressable { id: runChip; readonly property bool on: Backend.filter === "running"; visible: Backend.summary.running > 0 || on; width: runRow.width + 22; height: 30; radius: 11; anchors.verticalCenter: parent.verticalCenter
                 color: on ? Theme.t.accent : hovered ? Theme.t.hover : "transparent"; onClicked: Backend.setFilter(on ? "all" : "running")
                 Row { id: runRow; anchors.centerIn: parent; spacing: 6
-                    Rectangle { width: 8; height: 8; radius: 4; color: "#4ADE80"; anchors.verticalCenter: parent.verticalCenter }
+                    Rectangle { width: 8; height: 8; radius: 4; color: Theme.t.success; anchors.verticalCenter: parent.verticalCenter }
                     Label { text: "Running"; font.pixelSize: 12; font.weight: Font.Medium; color: runChip.on ? Theme.t.onAccent : Theme.t.text }
                     Label { text: Backend.summary.running; font.pixelSize: 11; color: runChip.on ? Theme.t.onAccent : Theme.t.text_secondary; anchors.verticalCenter: parent.verticalCenter } } } },
 
@@ -136,7 +136,7 @@ GlassWindow {
 
         // ---------------- Steam accounts
         Item { anchors.fill: parent; z: 20; visible: win.sheet === "accounts"
-            Rectangle { anchors.fill: parent; radius: win.r; color: "#66000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.sheet = "" } }
+            Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.sheet = "" } }
             Rectangle { anchors.centerIn: parent; width: 560; height: Math.min(parent.height - 80, 150 + Math.max(1, Backend.accounts.length) * 96); radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 MouseArea { anchors.fill: parent }
                 Label { x: 24; y: 20; font.pixelSize: 17; font.weight: Font.DemiBold; text: "Steam accounts" }
@@ -163,7 +163,7 @@ GlassWindow {
 
         // ---------------- Game Mode: Steam's big-screen interface in gamescope (huginn-game-session), in the desktop's place
         Item { anchors.fill: parent; z: 20; visible: win.sheet === "gamemode"
-            Rectangle { anchors.fill: parent; radius: win.r; color: "#66000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.sheet = "" } }
+            Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.sheet = "" } }
             Rectangle { anchors.centerIn: parent; width: 520; height: gmCol.height + 48; radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 MouseArea { anchors.fill: parent }
                 Column { id: gmCol; x: 24; y: 22; width: parent.width - 48; spacing: 12
@@ -182,7 +182,7 @@ GlassWindow {
         // ---------------- GE-Proton: the newest from GitHub into Steam, checked against its SHA-512
         Item { anchors.fill: parent; z: 20; visible: win.sheet === "ge"
             readonly property var ge: Backend.ge
-            Rectangle { anchors.fill: parent; radius: win.r; color: "#66000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: if (!parent.parent.ge.busy) win.sheet = "" } }
+            Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: if (!parent.parent.ge.busy) win.sheet = "" } }
             Rectangle { anchors.centerIn: parent; width: 560; height: geCol.height + 48; radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 MouseArea { anchors.fill: parent }
                 Column { id: geCol; x: 24; y: 22; width: parent.width - 48; spacing: 12
@@ -224,7 +224,7 @@ GlassWindow {
 
         // ---------------- add a game of your own
         Item { anchors.fill: parent; z: 20; visible: win.sheet === "add"
-            Rectangle { anchors.fill: parent; radius: win.r; color: "#66000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.sheet = "" } }
+            Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.sheet = "" } }
             Rectangle { anchors.centerIn: parent; width: 560; height: Math.min(parent.height - 80, 560); radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 MouseArea { anchors.fill: parent }
                 Label { x: 24; y: 20; font.pixelSize: 17; font.weight: Font.DemiBold; text: "Add a game" }
@@ -280,7 +280,7 @@ GlassWindow {
         Pressable { visible: win.ids.length > 1; x: parent.width - 60; y: reel.y + reel.height / 2 - 22; width: 44; height: 44; radius: 22; color: hovered ? Theme.t.hover : Theme.t.island; border.width: 1; border.color: Theme.t.islandLine; onClicked: win.go(1); Glyph { anchors.centerIn: parent; name: "forward"; size: 16 } }
 
         Column { id: dock; objectName: "dock"; visible: win.ids.length > 0 && !!win.cur.id; anchors.horizontalCenter: parent.horizontalCenter; y: reel.y + reel.height + 10; width: Math.min(parent.width - 120, 640); spacing: 5
-            Label { anchors.horizontalCenter: parent.horizontalCenter; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.8; color: win.cur.running ? "#4ADE80" : Theme.t.text_secondary
+            Label { anchors.horizontalCenter: parent.horizontalCenter; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.8; color: win.cur.running ? Theme.t.successText : Theme.t.text_secondary
                 text: win.cur.running ? "PLAYING NOW" : win.cur.kind === "own" ? "YOUR GAME" : "FROM " + (win.cur.shop || "").toUpperCase() }
             Label { width: parent.width; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; text: win.cur.name || ""; font.pixelSize: 30; font.weight: Font.Black }
             Label { width: parent.width; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; secondary: true; font.pixelSize: 12

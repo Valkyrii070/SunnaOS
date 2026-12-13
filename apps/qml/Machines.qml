@@ -46,7 +46,7 @@ GlassWindow {
         boundsBehavior: Flickable.StopAtBounds
         Column { id: bayCol; width: parent.width; spacing: 16
             Row { spacing: 10; leftPadding: 6
-                Rectangle { width: 10; height: 10; radius: 5; anchors.verticalCenter: parent.verticalCenter; color: Backend.limits.kvm ? "#3DDC84" : "#F5B83D" }
+                Rectangle { width: 10; height: 10; radius: 5; anchors.verticalCenter: parent.verticalCenter; color: Backend.limits.kvm ? Theme.t.success : Theme.t.caution }
                 Label { anchors.verticalCenter: parent.verticalCenter; secondary: true; font.pixelSize: 12
                     text: !Backend.limits.qemu ? "QEMU isn't installed: machines can't run." : Backend.limits.kvm ? "Hardware virtualisation is on: machines run at nearly full speed."
                         : "Hardware virtualisation (KVM) isn't available: machines run emulated, which is slow. Turn on VT-x or AMD-V in the computer's firmware." } }
@@ -164,7 +164,7 @@ GlassWindow {
 
     // ================================================================ a new machine
     Item { anchors.fill: parent; z: 40; visible: win.sheet === "new"
-        Rectangle { anchors.fill: parent; radius: win.r; color: "#77000000"; MouseArea { anchors.fill: parent; onClicked: win.sheet = "" } }
+        Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; onClicked: win.sheet = "" } }
         Rectangle { anchors.centerIn: parent; width: 720; height: Math.min(win.height - 80, 600); radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
             MouseArea { anchors.fill: parent }
             Label { x: 24; y: 20; text: "A new machine"; font.pixelSize: 18; font.weight: Font.DemiBold }

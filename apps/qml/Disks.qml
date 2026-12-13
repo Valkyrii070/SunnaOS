@@ -19,7 +19,7 @@ GlassWindow {
             Label { leftPadding: 12; rightPadding: 12; anchors.verticalCenter: parent.verticalCenter; text: Backend.loading ? "Reading drives…" : Backend.doing + "  Leave the drive plugged in."; font.pixelSize: 12 } },
         Toast { id: toast; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 18 } },
         Item { anchors.fill: parent; z: 20; visible: win.sheet !== null
-            Rectangle { anchors.fill: parent; radius: win.r; color: "#66000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons } }
+            Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons } }
             Rectangle { id: card; anchors.centerIn: parent; width: 470; radius: 16; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 readonly property string kind: win.sheet ? win.sheet.kind : ""
                 readonly property string why: kind === "" ? "" : Backend.labelProblem(kind === "erase" ? win.eraseFs : win.sheet.fs, nameBox.text)

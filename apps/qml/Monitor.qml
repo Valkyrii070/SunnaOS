@@ -368,7 +368,7 @@ GlassWindow {
             visible: win.view === "startup"
             y: vitals.height + 12; width: parent.width; height: parent.height - y
             function impactName(i) { return i === "high" ? "High" : i === "medium" ? "Medium" : i === "low" ? "Low" : "" }
-            function impactInk(i) { return i === "high" ? "#E5484D" : i === "medium" ? "#E8A10C" : "#30A46C" }
+            function impactInk(i) { return i === "high" ? Theme.t.danger : i === "medium" ? Theme.t.cautionText : Theme.t.successText }
             Item { x: 20; y: 14; width: parent.width - 40; height: 46
                 Column { width: parent.width - addBtn.width - 20
                     Label { text: "Starts when you sign in"; font.pixelSize: 16; font.weight: Font.DemiBold }
@@ -651,7 +651,7 @@ GlassWindow {
                         Glyph { x: 8; anchors.verticalCenter: parent.verticalCenter; name: modelData[1]; size: 14; ink: modelData[2] === "remove" ? Theme.t.danger : Theme.t.icon }
                         Label { x: 32; width: parent.width - 40; anchors.verticalCenter: parent.verticalCenter; text: modelData[0]; elide: Text.ElideRight; color: modelData[2] === "remove" ? Theme.t.danger : Theme.t.text } } } } }
     }
-    Rectangle { visible: win.asking !== null || win.props !== null; anchors.fill: parent; color: "#66000000"; z: 30; MouseArea { anchors.fill: parent; onClicked: { win.props = null; win.asking = null } } }
+    Rectangle { visible: win.asking !== null || win.props !== null; anchors.fill: parent; color: Theme.t.scrim; z: 30; MouseArea { anchors.fill: parent; onClicked: { win.props = null; win.asking = null } } }
     Rectangle {
         objectName: "endSheet"
         visible: win.asking !== null; z: 31; anchors.centerIn: parent; width: 420; height: 184; radius: Theme.t.radiusTile; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border

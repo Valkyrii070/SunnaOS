@@ -37,7 +37,7 @@ GlassWindow {
 
         // ---------------- sheets
         Item { anchors.fill: parent; z: 20; visible: win.sheet !== null
-            Rectangle { anchors.fill: parent; radius: win.r; color: "#66000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.sheet = null } }
+            Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.sheet = null } }
             Rectangle { id: card; anchors.centerIn: parent; width: 480; radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 readonly property string kind: win.sheet ? win.sheet.kind : ""
                 height: kind === "import" ? Math.min(win.height - 80, 200 + Math.max(1, files.count) * 40) : kind === "category" ? 330 : kind === "account" ? 270 : kind === "goal" ? 280 : kind === "cash" ? 300 : 210
@@ -136,8 +136,8 @@ GlassWindow {
                 Repeater { model: Backend.accounts
                     Pressable { required property var modelData; width: wallet.width; height: 58; radius: 16; color: hovered ? Theme.t.hover : Theme.t.island; border.width: 1; border.color: Theme.t.islandLine
                         onClicked: win.open("balance", { account: modelData })
-                        Rectangle { x: 14; anchors.verticalCenter: parent.verticalCenter; width: 34; height: 24; radius: 6; color: modelData.kind === "savings" ? "#10B981" : Theme.t.accent
-                            Glyph { anchors.centerIn: parent; name: modelData.kind === "savings" ? "shield" : "apps"; size: 12; ink: "#FFFFFF" } }
+                        Rectangle { x: 14; anchors.verticalCenter: parent.verticalCenter; width: 34; height: 24; radius: 6; color: modelData.kind === "savings" ? Theme.t.success : Theme.t.accent
+                            Glyph { anchors.centerIn: parent; name: modelData.kind === "savings" ? "shield" : "apps"; size: 12; ink: Theme.t.onAccent } }
                         Label { x: 60; y: 11; text: modelData.name; font.weight: Font.DemiBold }
                         Label { x: 60; y: 30; text: (modelData.kind === "savings" ? "Savings" : "Spending") + " · " + modelData.count + " transactions"; font.pixelSize: 11; secondary: true }
                         Label { anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter } text: modelData.balance; font.pixelSize: 15; font.weight: Font.DemiBold } } }
@@ -166,7 +166,7 @@ GlassWindow {
                     Panel { objectName: "safety"; width: 254; height: 258
                         Heading { x: 20; y: 18; text: "SAFETY NET" }
                         Item { anchors.horizontalCenter: parent.horizontalCenter; y: 40; width: 132; height: 132
-                            Ring { anchors.fill: parent; value: Backend.overview.coverShare; thickness: 10; ink: Backend.overview.cover >= 3 ? "#10B981" : Backend.overview.cover >= 1 ? Theme.t.accent : "#F59E0B" }
+                            Ring { anchors.fill: parent; value: Backend.overview.coverShare; thickness: 10; ink: Backend.overview.cover >= 3 ? Theme.t.success : Backend.overview.cover >= 1 ? Theme.t.accent : Theme.t.caution }
                             Label { anchors.centerIn: parent; anchors.verticalCenterOffset: -6; text: Backend.overview.cover; font.pixelSize: 32; font.weight: Font.Bold }
                             Label { anchors { horizontalCenter: parent.horizontalCenter; top: parent.verticalCenter; topMargin: 14 } text: "of 3 months"; font.pixelSize: 11; secondary: true } }
                         Label { x: 18; y: 182; width: parent.width - 36; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 11; secondary: true
@@ -175,8 +175,8 @@ GlassWindow {
                 Flow { width: parent.width; spacing: 12
                     Repeater { model: Backend.notes
                         Panel { required property var modelData; width: (rightCol.width - 12) / 2; height: noteCol.height + 30
-                            Rectangle { x: 16; y: 18; width: 28; height: 28; radius: 14; color: modelData.kind === "good" ? "#10B981" : modelData.kind === "watch" ? "#F59E0B" : modelData.kind === "repeat" ? "#7C9CFF" : Theme.t.accent
-                                Glyph { anchors.centerIn: parent; size: 14; ink: "#FFFFFF"; name: modelData.kind === "good" ? "check" : modelData.kind === "watch" ? "info" : modelData.kind === "repeat" ? "history" : "shield" } }
+                            Rectangle { x: 16; y: 18; width: 28; height: 28; radius: 14; color: modelData.kind === "good" ? Theme.t.success : modelData.kind === "watch" ? Theme.t.caution : modelData.kind === "repeat" ? Theme.t.tileBlue : Theme.t.accent
+                                Glyph { anchors.centerIn: parent; size: 14; ink: modelData.kind === "repeat" ? Theme.t.onTile : Theme.t.onAccent; name: modelData.kind === "good" ? "check" : modelData.kind === "watch" ? "info" : modelData.kind === "repeat" ? "history" : "shield" } }
                             Column { id: noteCol; x: 56; y: 16; width: parent.width - 72; spacing: 4
                                 Label { width: parent.width; wrapMode: Text.WordWrap; text: modelData.title; font.weight: Font.DemiBold }
                                 Label { width: parent.width; wrapMode: Text.WordWrap; text: modelData.text; font.pixelSize: 12; secondary: true } } } } }
@@ -206,7 +206,7 @@ GlassWindow {
                         onClicked: Backend.filter(Backend.filterAccount, modelData.category)
                         Label { id: chip; anchors.centerIn: parent; text: modelData.category; font.pixelSize: 11 } }
                     Label { id: amt; anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter } width: 110; horizontalAlignment: Text.AlignRight; text: modelData.amount
-                        font.pixelSize: 14; font.weight: Font.DemiBold; color: modelData.cents > 0 ? "#10B981" : Theme.t.text } }
+                        font.pixelSize: 14; font.weight: Font.DemiBold; color: modelData.cents > 0 ? Theme.t.successText : Theme.t.text } }
                 Label { visible: statement.count === 0; anchors.centerIn: parent; secondary: true; text: Backend.overview.hasData ? "Nothing matches" : "No activity yet. Bring in a statement." } } } }
 
     // ================= PLAN
@@ -232,12 +232,12 @@ GlassWindow {
                         Repeater { model: Backend.months
                             Item { required property var modelData; width: parent.width / 6; height: parent.height
                                 Row { anchors { bottom: parent.bottom; bottomMargin: 22; horizontalCenter: parent.horizontalCenter } spacing: 4
-                                    Rectangle { width: 12; height: Math.max(2, 180 * modelData.inBar); radius: 4; color: "#10B981"; anchors.bottom: parent.bottom }
-                                    Rectangle { width: 12; height: Math.max(2, 180 * modelData.outBar); radius: 4; color: "#F59E0B"; anchors.bottom: parent.bottom } }
+                                    Rectangle { width: 12; height: Math.max(2, 180 * modelData.inBar); radius: 4; color: Theme.t.success; anchors.bottom: parent.bottom }
+                                    Rectangle { width: 12; height: Math.max(2, 180 * modelData.outBar); radius: 4; color: Theme.t.caution; anchors.bottom: parent.bottom } }
                                 Label { anchors { bottom: parent.bottom; horizontalCenter: parent.horizontalCenter } text: modelData.month; font.pixelSize: 11; secondary: true } } } }
                     Row { x: 20; anchors { bottom: parent.bottom; bottomMargin: 18 } spacing: 16
-                        Row { spacing: 6; Rectangle { width: 10; height: 10; radius: 3; color: "#10B981"; anchors.verticalCenter: parent.verticalCenter } Label { text: "Came in"; font.pixelSize: 11 } }
-                        Row { spacing: 6; Rectangle { width: 10; height: 10; radius: 3; color: "#F59E0B"; anchors.verticalCenter: parent.verticalCenter } Label { text: "Spent"; font.pixelSize: 11 } } } } }
+                        Row { spacing: 6; Rectangle { width: 10; height: 10; radius: 3; color: Theme.t.success; anchors.verticalCenter: parent.verticalCenter } Label { text: "Came in"; font.pixelSize: 11 } }
+                        Row { spacing: 6; Rectangle { width: 10; height: 10; radius: 3; color: Theme.t.caution; anchors.verticalCenter: parent.verticalCenter } Label { text: "Spent"; font.pixelSize: 11 } } } } }
             // goals, as jars
             Panel { objectName: "goals"; width: parent.width; height: 280
                 Heading { x: 20; y: 18; text: "GOALS" }
@@ -246,7 +246,7 @@ GlassWindow {
                     Repeater { model: Backend.goals
                         Pressable { id: jar; required property var modelData; width: 150; height: 210; radius: 16; color: hovered ? Theme.t.hover : "transparent"; onClicked: win.open("aside", { goal: modelData })
                             Rectangle { id: glass; anchors.horizontalCenter: parent.horizontalCenter; y: 8; width: 96; height: 120; radius: 24; color: Theme.t.group; border.width: 2; border.color: Theme.t.islandLine; clip: true
-                                Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: parent.height * jar.modelData.share; color: jar.modelData.done ? "#10B981" : Theme.t.accent; opacity: 0.85 }
+                                Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: parent.height * jar.modelData.share; color: jar.modelData.done ? Theme.t.success : Theme.t.accent; opacity: 0.85 }
                                 Label { anchors.centerIn: parent; text: Math.round(jar.modelData.share * 100) + "%"; font.pixelSize: 18; font.weight: Font.Bold } }
                             Rectangle { anchors.horizontalCenter: glass.horizontalCenter; y: 2; width: 70; height: 10; radius: 4; color: Theme.t.islandLine }
                             Label { y: 138; width: parent.width; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; text: jar.modelData.name; font.weight: Font.DemiBold }

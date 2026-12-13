@@ -122,7 +122,7 @@ GlassWindow {
                 if (m && pos >= L.a + m[1].length && pos <= L.a + m[1].length + 5) win.tick(pos) } }
             Label { visible: editor.text === ""; text: "Start typing. The first line becomes the title."; color: Theme.t.text_secondary; font.pixelSize: 15 } }
         MouseArea { y: editor.y + editor.height; width: scroll.width; height: Math.max(0, scroll.height - y); onClicked: { editor.forceActiveFocus(); editor.cursorPosition = editor.length } } }
-    Rectangle { visible: win.asking !== null; anchors.fill: parent; radius: win.r; color: "#66000000"; z: 30; MouseArea { anchors.fill: parent } }
+    Rectangle { visible: win.asking !== null; anchors.fill: parent; radius: win.r; color: Theme.t.scrim; z: 30; MouseArea { anchors.fill: parent } }
     Rectangle { visible: win.asking !== null; z: 31; anchors.centerIn: parent; width: 380; height: 160; radius: 16; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
         Label { x: 22; y: 20; text: "Move this note to the Trash?"; font.pixelSize: 16; font.weight: Font.DemiBold }
         Label { x: 22; y: 50; width: parent.width - 44; wrapMode: Text.WordWrap; secondary: true; text: "You can get it back from the Trash until you empty it." }

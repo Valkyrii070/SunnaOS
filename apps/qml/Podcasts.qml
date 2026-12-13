@@ -33,7 +33,7 @@ GlassWindow {
             Seg { icon: "plus"; text: "Follow a Show"; onClicked: { win.finding = true; finder.text = ""; Backend.find(""); finder.focusIn() } } },
         Toast { id: toast; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 96 } },
         Item { anchors.fill: parent; z: 20; visible: win.finding
-            Rectangle { anchors.fill: parent; radius: win.r; color: "#66000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.finding = false } }
+            Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.finding = false } }
             Rectangle { anchors.centerIn: parent; width: 500; height: 170 + Math.max(1, Backend.found.length) * 52; radius: 16; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 MouseArea { anchors.fill: parent }
                 Label { x: 22; y: 20; font.pixelSize: 16; font.weight: Font.DemiBold; text: "Follow a show" }

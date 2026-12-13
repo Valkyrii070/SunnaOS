@@ -22,7 +22,7 @@ GlassWindow {
             Seg { icon: "history"; tip: "Refresh"; opacity: Backend.loading ? 0.4 : 1; onClicked: Backend.refresh() } },
         Toast { id: toast; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 18 } },
         Item { anchors.fill: parent; z: 20; visible: win.adding
-            Rectangle { anchors.fill: parent; radius: win.r; color: "#66000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.adding = false } }
+            Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.adding = false } }
             Rectangle { anchors.centerIn: parent; width: 440; height: 150 + Math.max(1, Backend.matches.length) * 38 + (Backend.places.length ? 36 : 0); radius: 16; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 MouseArea { anchors.fill: parent }
                 Label { x: 22; y: 20; font.pixelSize: 16; font.weight: Font.DemiBold; text: "Add a place" }

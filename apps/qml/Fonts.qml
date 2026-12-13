@@ -28,7 +28,7 @@ GlassWindow {
         Toast { id: toast; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 22 } },
 
         Item { anchors.fill: parent; z: 20; visible: win.sheet !== null || !!win.tryIt.family
-            Rectangle { anchors.fill: parent; radius: win.r; color: "#66000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: { win.sheet = null; Backend.stopTrying() } } }
+            Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: { win.sheet = null; Backend.stopTrying() } } }
             Rectangle { id: card; anchors.centerIn: parent; radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 readonly property bool trying: !!win.tryIt.family
                 width: trying ? Math.min(win.width - 80, 720) : 500

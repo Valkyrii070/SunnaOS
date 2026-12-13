@@ -21,10 +21,10 @@ Column {
         { kind: "firmware", title: "Firmware", sub: "This computer's own firmware and devices (needs a restart)", glyph: "bolt", tile: "#C46A00" } ]
     Rectangle { width: parent.width; height: 150; radius: Theme.t.radiusCard; color: Theme.t.group; border.width: 1; border.color: Theme.t.separator; clip: true
         Rectangle { x: parent.width - 220; y: -60; width: 300; height: 300; radius: 150; opacity: 0.22
-            gradient: Gradient { GradientStop { position: 0; color: pg.visibleItems.length ? "#4C8DFF" : "#27C281" } GradientStop { position: 1; color: "transparent" } } }
+            gradient: Gradient { GradientStop { position: 0; color: pg.visibleItems.length ? "#4C8DFF" : (Theme.t.success || Theme.t.accent) } GradientStop { position: 1; color: "transparent" } } }
         Rectangle { x: 24; width: 72; height: 72; radius: 36; anchors.verticalCenter: parent.verticalCenter
             color: pg.visibleItems.length || pg.working || pg.checking ? Qt.rgba(0.3, 0.55, 1, 0.18) : pg.problem ? Qt.rgba(0.96, 0.62, 0.04, 0.18) : Qt.rgba(0.15, 0.76, 0.5, 0.18)
-            Glyph { id: bigMark; anchors.centerIn: parent; name: pg.visibleItems.length || pg.working || pg.checking ? "refresh" : pg.problem ? "warning" : "check"; size: 38; ink: pg.visibleItems.length || pg.working || pg.checking ? "#4C8DFF" : pg.problem ? "#E8A10C" : "#27C281"
+            Glyph { id: bigMark; anchors.centerIn: parent; name: pg.visibleItems.length || pg.working || pg.checking ? "refresh" : pg.problem ? "warning" : "check"; size: 38; ink: pg.visibleItems.length || pg.working || pg.checking ? "#4C8DFF" : pg.problem ? (Theme.t.caution || Theme.t.danger) : (Theme.t.success || Theme.t.accent)
                 // turns the way its arrow points (anticlockwise), and comes to rest upright when the work is done
                 RotationAnimation on rotation { id: turning; running: pg.working || pg.checking; loops: Animation.Infinite; from: 360; to: 0; duration: 1400
                     onRunningChanged: if (!running) bigMark.rotation = 0 } } }      // (an animation has no parent: by its id)
@@ -39,7 +39,7 @@ Column {
             Btn { Accessible.name: text; visible: pg.have && !pg.working; text: pg.checking ? "Looking…" : "Check Now"; enabled: !pg.checking; onClicked: Updates.look(true) }
             Btn { Accessible.name: text; visible: pg.working; text: "Stop"; onClicked: Updates.stop() } } }
     Rectangle { visible: pg.have && Updates.restart; width: parent.width; height: 58; radius: Theme.t.radiusCard; color: Qt.rgba(0.96, 0.62, 0.04, 0.16); border.width: 1; border.color: Qt.rgba(0.96, 0.62, 0.04, 0.5)
-        Glyph { x: 18; anchors.verticalCenter: parent.verticalCenter; name: "refresh"; size: 20; ink: "#E8A10C" }
+        Glyph { x: 18; anchors.verticalCenter: parent.verticalCenter; name: "refresh"; size: 20; ink: Theme.t.caution || Theme.t.danger }
         Label { x: 50; anchors.verticalCenter: parent.verticalCenter; text: "Restart to finish updating: the new system parts start being used then." }
         Btn { Accessible.name: text; anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter } text: "Restart"; onClicked: win.confirm("Restart now?", "Save your work first: open apps close.", "Restart", function () { Updates.restartNow() }, false) } }
     Repeater { model: pg.groups

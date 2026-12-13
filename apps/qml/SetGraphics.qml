@@ -11,7 +11,7 @@ Column {
     property var now: ({})
     Timer { interval: 1000; repeat: true; running: pg.visible && pg.g.available === true; triggeredOnStart: true
         onTriggered: pg.now = Backend.gpuNow() }
-    function hot(t) { return t >= 95 ? "#E5484D" : t >= 85 ? "#E0A33A" : Theme.t.text }
+    function hot(t) { return t >= 95 ? Theme.t.danger : t >= 85 ? (Theme.t.cautionText || Theme.t.danger) : Theme.t.text }
 
     SetCard { visible: pg.g.available === false
         SetRow { title: "No graphics card to show"; sub: "This computer's graphics didn't answer."; glyph: "display" } }

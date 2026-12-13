@@ -146,7 +146,7 @@ GlassWindow {
 
     // ---- sheets
     Item { anchors.fill: parent; z: 20; visible: win.sheet !== null
-        Rectangle { anchors { fill: parent; topMargin: -win.padTop; bottomMargin: -win.padBottom } radius: win.r; color: "#66000000"
+        Rectangle { anchors { fill: parent; topMargin: -win.padTop; bottomMargin: -win.padBottom } radius: win.r; color: Theme.t.scrim
             MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; hoverEnabled: true; onClicked: win.sheet = null; onWheel: function (w) { w.accepted = true } } }
         // a city for the world clock
         Rectangle { visible: !!win.sheet && win.sheet.kind === "city"; anchors.centerIn: parent; width: 380; height: Math.min(parent.height - 20, 440); radius: 18

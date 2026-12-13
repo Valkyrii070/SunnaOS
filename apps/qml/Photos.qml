@@ -312,7 +312,7 @@ GlassWindow {
                         Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11; text: "Drag the corners, or drag inside the frame to move it. Straightening trims the edges so no empty corners show." } }
                 } } }
     }
-    Rectangle { visible: win.asking !== null; anchors.fill: parent; radius: win.r; color: "#66000000"; z: 30; MouseArea { anchors.fill: parent } }
+    Rectangle { visible: win.asking !== null; anchors.fill: parent; radius: win.r; color: Theme.t.scrim; z: 30; MouseArea { anchors.fill: parent } }
     Rectangle { visible: win.asking !== null; z: 31; anchors.centerIn: parent; width: 380; height: 160; radius: Theme.t.radiusTile; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
         Label { x: 22; y: 20; text: "Move this picture to the Trash?"; font.pixelSize: 16; font.weight: Font.DemiBold }
         Label { x: 22; y: 50; width: parent.width - 44; wrapMode: Text.WordWrap; secondary: true; text: "You can get it back from the Trash until you empty it." }

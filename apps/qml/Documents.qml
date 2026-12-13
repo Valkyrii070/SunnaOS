@@ -141,7 +141,7 @@ GlassWindow {
                 : !win.isPdf ? Backend.why
                 : doc.status === PdfDocument.Error ? (doc.error === PdfDocument.IncorrectPasswordError ? "It is protected by a password, which isn't supported yet." : "The file may be damaged or isn't a PDF.") : "" } }
     // ---------------- Before unsaved changes are lost, or someone else's are overwritten: ask
-    Rectangle { visible: win.asking !== null; anchors { fill: parent; topMargin: -58; leftMargin: -220 } radius: win.r; color: "#66000000"; z: 30; MouseArea { anchors.fill: parent } }
+    Rectangle { visible: win.asking !== null; anchors { fill: parent; topMargin: -58; leftMargin: -220 } radius: win.r; color: Theme.t.scrim; z: 30; MouseArea { anchors.fill: parent } }
     Rectangle { visible: win.asking !== null; z: 31; anchors.centerIn: parent; width: 440; height: 168; radius: 16; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
         readonly property bool clash: !!win.asking && win.asking.what === "changed"
         // the keyboard is held here too while it asks: Esc is Cancel, Enter the main choice
