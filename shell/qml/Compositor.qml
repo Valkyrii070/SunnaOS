@@ -272,8 +272,8 @@ WaylandCompositor {
                 orb: Qt.point(dock.x + 32 - x, dock.y + 32 - y)
             }
             Rectangle {   // the room behind the menu and Search dims a little
-                x: comp.ms.x; y: comp.ms.y; width: comp.ms.width; height: comp.ms.height; z: 2005; color: "black"
-                opacity: launcher.presence * 0.22 + search.presence * 0.4; visible: opacity > 0
+                x: comp.ms.x; y: comp.ms.y; width: comp.ms.width; height: comp.ms.height; z: 2005; color: Theme.t.scrim
+                opacity: Math.max(launcher.presence * 0.5, search.presence); visible: opacity > 0
             }
             Search {
                 id: search

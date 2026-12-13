@@ -20,7 +20,7 @@ Item {
     visible: shown || card.opacity > 0.01
 
     onShownChanged: if (shown) { micMuted = Status.micMuted(); Qt.callLater(function () { keys.forceActiveFocus() }) }
-    function hot(t) { return t >= 90 ? "#E5484D" : t >= 80 ? "#E0A33A" : Theme.t.text }
+    function hot(t) { return t >= 90 ? Theme.t.danger : t >= 80 ? Theme.t.cautionText : Theme.t.text }
 
     MouseArea { anchors.fill: parent; onClicked: root.done() }
     Glass {
@@ -64,7 +64,7 @@ Item {
                     text: parent.graph.length > 4 ? [root.win.low1 > 0 ? "1% low " + Math.round(root.win.low1) + " a second" : "", "the line is 60 a second"].filter(Boolean).join("  ·  ")
                                                   : "" }
                 FrameGraph { x: 14; y: 32; width: parent.width - 28; height: 48; values: parent.graph; visible: parent.graph.length > 4
-                    ink: Theme.t.accent; hitchInk: "#E0A33A"; guideInk: Qt.rgba(Theme.t.text.r, Theme.t.text.g, Theme.t.text.b, 0.25) }
+                    ink: Theme.t.accent; hitchInk: Theme.t.caution; guideInk: Qt.rgba(Theme.t.text.r, Theme.t.text.g, Theme.t.text.b, 0.25) }
                 Label { visible: parent.graph.length <= 4; x: 14; y: 40; width: parent.width - 28; wrapMode: Text.WordWrap; font.pixelSize: 12; color: Theme.t.text_secondary
                     text: root.win && root.win.app ? "Waiting for " + root.win.app + " to draw…" : "Frame times show for the game in front, on Sunna's own desktop." }
             }
@@ -125,7 +125,7 @@ Item {
         Column { x: 14; y: 10; width: parent.width - 28; spacing: 1
             Label { text: parent.parent.big; font.pixelSize: 26; font.weight: Font.DemiBold; color: parent.parent.tint }
             Label { text: parent.parent.small; font.pixelSize: 11; color: Theme.t.text_secondary }
-            Label { width: parent.width; text: parent.parent.line; font.pixelSize: 11; elide: Text.ElideRight; color: parent.parent.warn ? "#E0A33A" : Theme.t.text_secondary } }
+            Label { width: parent.width; text: parent.parent.line; font.pixelSize: 11; elide: Text.ElideRight; color: parent.parent.warn ? Theme.t.cautionText : Theme.t.text_secondary } }
     }
     component Switch: Pressable {
         id: sw

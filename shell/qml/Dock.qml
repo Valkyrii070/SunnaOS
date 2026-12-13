@@ -215,9 +215,9 @@ Row {
             }
         }
         // A count the app wants seen (Mail: unread).
-        Rectangle { readonly property int n: Apps.badges[slot.app.name] || 0; visible: n > 0; z: 3; height: 16; width: Math.max(16, bn.width + 9); radius: 8; color: "#E5484D"; border.width: 1; border.color: "#33000000"
+        Rectangle { readonly property int n: Apps.badges[slot.app.name] || 0; visible: n > 0; z: 3; height: 16; width: Math.max(16, bn.width + 9); radius: 8; color: Theme.t.danger; border.width: 1; border.color: "#33000000"
             anchors { right: parent.right; rightMargin: -3; top: parent.top; topMargin: -3 }
-            Label { id: bn; anchors.centerIn: parent; text: parent.n > 99 ? "99+" : parent.n; color: "white"; font.pixelSize: 10; font.weight: Font.Bold } }
+            Label { id: bn; anchors.centerIn: parent; text: parent.n > 99 ? "99+" : parent.n; color: Theme.t.onDanger; font.pixelSize: 10; font.weight: Font.Bold } }
         // Pointing for a moment at an open app: its windows show above it.
         Timer { id: lingering; interval: 650; onTriggered: if (slot.wins.length > 0 && !(slot.app.name === "Huginn" && Tabs.installed)) dock.windowsWanted(slot.app, slot.mapToItem(dock, slot.width / 2, 0).x, true, false) }
         MouseArea {

@@ -795,7 +795,7 @@ QtObject {
         LayerShell.Window.layer: LayerShell.Window.LayerOverlay
         LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorBottom | LayerShell.Window.AnchorLeft | LayerShell.Window.AnchorRight
         LayerShell.Window.keyboardInteractivity: shell.open === "launcher" ? LayerShell.Window.KeyboardInteractivityExclusive : LayerShell.Window.KeyboardInteractivityNone
-        Rectangle { anchors.fill: parent; color: "black"; opacity: launcher.presence * 0.22 }
+        Rectangle { anchors.fill: parent; color: Theme.t.scrim; opacity: launcher.presence * 0.5 }
         MouseArea { anchors.fill: parent; onClicked: shell.open = "" }
         Launcher {
             id: launcher; shown: shell.open === "launcher"; onDone: shell.open = ""
@@ -814,7 +814,7 @@ QtObject {
         LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorBottom | LayerShell.Window.AnchorLeft | LayerShell.Window.AnchorRight
         LayerShell.Window.exclusionZone: -1
         LayerShell.Window.keyboardInteractivity: shell.open === "search" ? LayerShell.Window.KeyboardInteractivityExclusive : LayerShell.Window.KeyboardInteractivityNone
-        Rectangle { anchors.fill: parent; color: "black"; opacity: search.presence * 0.4 }
+        Rectangle { anchors.fill: parent; color: Theme.t.scrim; opacity: search.presence }
         Search { id: search; anchors.fill: parent; shown: shell.open === "search"; startText: shell.searchText; onDone: { shell.open = ""; shell.searchText = "" } }
     },
     Window {   // the game bar (Super+G): over the game, at the top of the screen it fills (GameBar.qml)
@@ -825,7 +825,7 @@ QtObject {
         LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorBottom | LayerShell.Window.AnchorLeft | LayerShell.Window.AnchorRight
         LayerShell.Window.exclusionZone: -1
         LayerShell.Window.keyboardInteractivity: shell.open === "gamebar" ? LayerShell.Window.KeyboardInteractivityExclusive : LayerShell.Window.KeyboardInteractivityNone
-        Rectangle { anchors.fill: parent; color: "black"; opacity: gameBar.presence * 0.18 }
+        Rectangle { anchors.fill: parent; color: Theme.t.scrim; opacity: gameBar.presence * 0.5 }
         GameBar { id: gameBar; anchors.fill: parent; shown: shell.open === "gamebar"; stats: shell.gameStats; screenName: shell.gameBarOn; onDone: shell.open = "" }
     },
     Window {   // clipboard history (Super+V): over everything, in the middle
@@ -836,7 +836,7 @@ QtObject {
         LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorBottom | LayerShell.Window.AnchorLeft | LayerShell.Window.AnchorRight
         LayerShell.Window.exclusionZone: -1
         LayerShell.Window.keyboardInteractivity: shell.open === "clipboard" ? LayerShell.Window.KeyboardInteractivityExclusive : LayerShell.Window.KeyboardInteractivityNone
-        Rectangle { anchors.fill: parent; color: "black"; opacity: clipPanel.presence * 0.25 }
+        Rectangle { anchors.fill: parent; color: Theme.t.scrim; opacity: clipPanel.presence * 0.5 }
         ClipPanel { id: clipPanel; anchors.fill: parent; shown: shell.open === "clipboard"; onDone: shell.open = "" }
     },
     Window {   // the emoji picker (Super+.): like clipboard history, over everything in the middle
@@ -847,7 +847,7 @@ QtObject {
         LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorBottom | LayerShell.Window.AnchorLeft | LayerShell.Window.AnchorRight
         LayerShell.Window.exclusionZone: -1
         LayerShell.Window.keyboardInteractivity: shell.open === "emoji" ? LayerShell.Window.KeyboardInteractivityExclusive : LayerShell.Window.KeyboardInteractivityNone
-        Rectangle { anchors.fill: parent; color: "black"; opacity: emojiPanel.presence * 0.18 }
+        Rectangle { anchors.fill: parent; color: Theme.t.scrim; opacity: emojiPanel.presence * 0.5 }
         EmojiPanel { id: emojiPanel; anchors.fill: parent; shown: shell.open === "emoji"; onDone: shell.open = "" }
     },
     Window {   // Layouts and window sets (Super+Z): over the screen the pointer is on
@@ -860,7 +860,7 @@ QtObject {
         LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorBottom | LayerShell.Window.AnchorLeft | LayerShell.Window.AnchorRight
         LayerShell.Window.exclusionZone: -1
         LayerShell.Window.keyboardInteractivity: shell.open === "layouts" ? LayerShell.Window.KeyboardInteractivityExclusive : LayerShell.Window.KeyboardInteractivityNone
-        Rectangle { anchors.fill: parent; color: "black"; opacity: layoutsPanel.presence * 0.25 }
+        Rectangle { anchors.fill: parent; color: Theme.t.scrim; opacity: layoutsPanel.presence * 0.5 }
         Layouts { id: layoutsPanel; anchors.fill: parent; shown: shell.open === "layouts"; forId: shell.layoutsFor; onDone: shell.open = "" }
     },
     Window {   // live captions (Super+Ctrl+L): over everything on the screen the pointer was on; only the bar takes the pointer
@@ -887,7 +887,7 @@ QtObject {
         LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorBottom | LayerShell.Window.AnchorLeft | LayerShell.Window.AnchorRight
         LayerShell.Window.exclusionZone: -1
         LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityNone
-        Rectangle { anchors.fill: parent; color: "black"; opacity: keysSheet.shown ? 0.18 : 0; Behavior on opacity { NumberAnimation { duration: Theme.t.openMs } } }
+        Rectangle { anchors.fill: parent; color: Theme.t.scrim; opacity: keysSheet.shown ? 0.5 : 0; Behavior on opacity { NumberAnimation { duration: Theme.t.openMs } } }
         KeysSheet { id: keysSheet; anchors.fill: parent; shown: shell.keysShown }
     },
     Window {   // an app's island, from the dock (right-click or a long press on its tile)

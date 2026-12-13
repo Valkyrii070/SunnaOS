@@ -57,7 +57,7 @@ Window {
         x: win.open === "cc" ? parent.width - width - 10 : parent.width + 10
         Behavior on x { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
     }
-    Rectangle { anchors.fill: parent; color: "black"; opacity: launcher.presence * 0.22 + search.presence * 0.4; visible: opacity > 0 }
+    Rectangle { anchors.fill: parent; color: Theme.t.scrim; opacity: Math.max(launcher.presence * 0.5, search.presence); visible: opacity > 0 }
     Launcher {
         id: launcher
         onDone: win.open = ""

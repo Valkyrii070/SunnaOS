@@ -291,8 +291,8 @@ Glass {
                             Item { id: qt; required property string modelData; width: 72; height: 76
                                 QuickTile { square: true; width: 72; label: quick.all[qt.modelData].label; glyph: quick.all[qt.modelData].glyph; on: quick.isOn(qt.modelData)
                                     onClicked: cc.editTiles ? quick.earlier(qt.modelData) : quick.run(qt.modelData) }
-                                Rectangle { visible: cc.editTiles; x: -5; y: -5; width: 20; height: 20; radius: 10; color: "#E5484D"; border.width: 2; border.color: "#FFFFFF"
-                                    Rectangle { anchors.centerIn: parent; width: 8; height: 2; radius: 1; color: "#FFFFFF" }
+                                Rectangle { visible: cc.editTiles; x: -5; y: -5; width: 20; height: 20; radius: 10; color: Theme.t.danger; border.width: 2; border.color: "#FFFFFF"
+                                    Rectangle { anchors.centerIn: parent; width: 8; height: 2; radius: 1; color: Theme.t.onDanger }
                                     MouseArea { id: tileOff; anchors.fill: parent; anchors.margins: -3; cursorShape: Qt.PointingHandCursor
                                         Accessible.role: Accessible.Button; Accessible.name: "Take off " + (quick.all[qt.modelData] ? quick.all[qt.modelData].label : ""); Accessible.focusable: true; Accessible.onPressAction: tileOff.clicked(null); activeFocusOnTab: true; Keys.onPressed: function (e) { if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) { tileOff.clicked(null); e.accepted = true } }
                             Rectangle { visible: tileOff.activeFocus; anchors.fill: parent; anchors.margins: -2; radius: 9; color: "transparent"; border.width: 2; border.color: Theme.t.accent; z: 9 }
@@ -385,7 +385,7 @@ Glass {
                                 text: modelData.asleep ? "asleep" : modelData.battery + "%" + (modelData.charging ? " ⚡" : "") }
                             Rectangle { id: bar; anchors { right: parent.right; verticalCenter: parent.verticalCenter } width: 40; height: 6; radius: 3; color: Theme.t.line
                                 Rectangle { height: parent.height; radius: 3; width: parent.width * Math.max(0, Math.min(100, modelData.battery)) / 100
-                                    color: modelData.charging ? "#3DD68C" : modelData.battery <= modelData.low ? Theme.t.danger : Theme.t.accent } }
+                                    color: modelData.charging ? Theme.t.success : modelData.battery <= modelData.low ? Theme.t.danger : Theme.t.accent } }
                             MouseArea { id: devHit; Accessible.role: Accessible.Button; Accessible.name: modelData.name + ", " + (modelData.asleep ? "asleep" : modelData.battery + " percent" + (modelData.charging ? ", charging" : "")); Accessible.focusable: true; Accessible.onPressAction: devHit.clicked(null); activeFocusOnTab: true; Keys.onPressed: function (e) { if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) { devHit.clicked(null); e.accepted = true } }
                             Rectangle { visible: devHit.activeFocus; anchors.fill: parent; anchors.margins: -2; radius: 9; color: "transparent"; border.width: 2; border.color: Theme.t.accent; z: 9 }
                             anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { cc.done(); Apps.launch("python3 /usr/share/huginn-apps/huginn_app.py devices") } } } } } }
@@ -452,7 +452,7 @@ Glass {
                                 visible: !!bgRow.modelData.app && (bgHit.containsMouse || quitHit.containsMouse)
                                 anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } width: 26; height: 26; radius: 13
                                 color: quitHit.containsMouse ? Theme.t.danger : Theme.t.hover
-                                Glyph { anchors.centerIn: parent; name: "x"; size: 12; ink: quitHit.containsMouse ? "#FFFFFF" : Theme.t.text }
+                                Glyph { anchors.centerIn: parent; name: "x"; size: 12; ink: quitHit.containsMouse ? Theme.t.onDanger : Theme.t.text }
                                 MouseArea { id: quitHit; Accessible.role: Accessible.Button; Accessible.name: "Quit " + bgRow.modelData.name; Accessible.focusable: true; Accessible.onPressAction: quitHit.clicked(null); activeFocusOnTab: true; Keys.onPressed: function (e) { if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) { quitHit.clicked(null); e.accepted = true } }
                             Rectangle { visible: quitHit.activeFocus; anchors.fill: parent; anchors.margins: -2; radius: 9; color: "transparent"; border.width: 2; border.color: Theme.t.accent; z: 9 }
                             anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: Apps.quit(bgRow.modelData.name, false) } }

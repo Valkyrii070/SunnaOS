@@ -155,8 +155,8 @@ Glass {
         property bool on: false
         property bool danger: false
         signal picked()
-        width: menu.width - 12; height: 30; radius: 8; color: mih.containsMouse ? (danger ? "#E5484D" : Theme.t.accent) : "transparent"
-        Label { x: 10; anchors.verticalCenter: parent.verticalCenter; text: (mi.on ? "✓  " : "") + mi.text; font.pixelSize: 13; color: mih.containsMouse ? (Theme.t.dark || mi.danger ? "white" : "#0B1512") : (mi.danger ? "#E5484D" : Theme.t.text) }
+        width: menu.width - 12; height: 30; radius: 8; color: mih.containsMouse ? (danger ? Theme.t.danger : Theme.t.accent) : "transparent"
+        Label { x: 10; anchors.verticalCenter: parent.verticalCenter; text: (mi.on ? "✓  " : "") + mi.text; font.pixelSize: 13; color: mih.containsMouse ? (mi.danger ? Theme.t.onDanger : Theme.t.onAccent) : (mi.danger ? Theme.t.danger : Theme.t.text) }
         Label { anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } text: mi.hint; font.pixelSize: 12; secondary: !mih.containsMouse }
         MouseArea { id: mih; anchors.fill: parent; hoverEnabled: true; onClicked: mi.picked() }
     }

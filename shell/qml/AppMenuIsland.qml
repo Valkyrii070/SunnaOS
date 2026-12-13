@@ -78,17 +78,17 @@ Item {
         Label {   // ticked (✓), or the one chosen of a group (•)
             visible: !r.it.sep && r.it.checked === true; x: 9; anchors.verticalCenter: parent.verticalCenter
             text: r.it.radio ? "•" : "✓"; font.pixelSize: r.it.radio ? 16 : 12; font.weight: Font.DemiBold
-            color: r.hot ? "white" : Theme.t.text; opacity: r.it.enabled === false ? 0.4 : 1
+            color: r.hot ? Theme.t.onAccent : Theme.t.text; opacity: r.it.enabled === false ? 0.4 : 1
         }
         Column {
             visible: !r.it.sep; x: r.checks ? 27 : 11; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 90 - (r.checks ? 16 : 0)
-            Label { width: parent.width; text: r.it.label || ""; elide: Text.ElideRight; font.pixelSize: 13; opacity: r.it.enabled === false ? 0.4 : 1; color: r.hot ? "white" : Theme.t.text }
-            Label { visible: r.where !== ""; text: r.where; font.pixelSize: 11; color: r.hot ? Qt.rgba(1, 1, 1, 0.8) : Theme.t.text_secondary }
+            Label { width: parent.width; text: r.it.label || ""; elide: Text.ElideRight; font.pixelSize: 13; opacity: r.it.enabled === false ? 0.4 : 1; color: r.hot ? Theme.t.onAccent : Theme.t.text }
+            Label { visible: r.where !== ""; text: r.where; font.pixelSize: 11; color: r.hot ? Qt.alpha(Theme.t.onAccent, 0.8) : Theme.t.text_secondary }
         }
         Label {
             visible: !r.it.sep; anchors { right: parent.right; rightMargin: 11; verticalCenter: parent.verticalCenter }
             text: r.it.children && r.it.children.length ? "›" : (r.it.keys || ""); font.pixelSize: 12
-            color: r.hot ? Qt.rgba(1, 1, 1, 0.85) : Theme.t.text_secondary; opacity: r.it.enabled === false ? 0.4 : 1
+            color: r.hot ? Qt.alpha(Theme.t.onAccent, 0.85) : Theme.t.text_secondary; opacity: r.it.enabled === false ? 0.4 : 1
         }
         MouseArea {
             id: hit; anchors.fill: parent; hoverEnabled: true; enabled: !r.it.sep
@@ -197,8 +197,8 @@ Item {
                     }
                     Column {
                         x: 40; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 48
-                        Label { width: parent.width; text: rf.modelData.label; elide: Text.ElideMiddle; font.pixelSize: 13; color: rh.containsMouse ? "white" : Theme.t.text }
-                        Label { visible: !!rf.modelData.sub; text: rf.modelData.sub || ""; font.pixelSize: 11; color: rh.containsMouse ? Qt.rgba(1, 1, 1, 0.8) : Theme.t.text_secondary }
+                        Label { width: parent.width; text: rf.modelData.label; elide: Text.ElideMiddle; font.pixelSize: 13; color: rh.containsMouse ? Theme.t.onAccent : Theme.t.text }
+                        Label { visible: !!rf.modelData.sub; text: rf.modelData.sub || ""; font.pixelSize: 11; color: rh.containsMouse ? Qt.alpha(Theme.t.onAccent, 0.8) : Theme.t.text_secondary }
                     }
                     MouseArea { id: rh; anchors.fill: parent; hoverEnabled: true; onClicked: om.run(rf.modelData) }
                 }

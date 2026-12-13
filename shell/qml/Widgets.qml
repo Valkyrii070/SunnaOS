@@ -92,9 +92,9 @@ Column {
                 sourceComponent: ({ weather: weatherCard, privacy: privacyCard, next: nextCard, clock: clockCard, month: monthCard,
                                     system: systemCard, music: musicCard, photo: photoCard })[slot.modelData] || null }
             // editing: take it off (top left), move it (right)
-            Rectangle { visible: wg.editing; z: 2; x: -8; y: -8; width: 24; height: 24; radius: 12; color: "#E5484D"; border.width: 2; border.color: "#FFFFFF"
+            Rectangle { visible: wg.editing; z: 2; x: -8; y: -8; width: 24; height: 24; radius: 12; color: Theme.t.danger; border.width: 2; border.color: "#FFFFFF"
                 objectName: "removeWidget_" + slot.modelData
-                Rectangle { anchors.centerIn: parent; width: 10; height: 2; radius: 1; color: "#FFFFFF" }
+                Rectangle { anchors.centerIn: parent; width: 10; height: 2; radius: 1; color: Theme.t.onDanger }
                 MouseArea { anchors.fill: parent; anchors.margins: -4; cursorShape: Qt.PointingHandCursor; onClicked: wg.remove(slot.modelData) } }
             // editing, more than one screen: send it to the next one
             Rectangle { visible: wg.editing && (Status.screenList || []).length > 1; z: 2; x: 22; y: -8; width: 24; height: 24; radius: 12

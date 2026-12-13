@@ -91,8 +91,8 @@ Glass {
                 required property var modelData
                 readonly property string t: L.tone(modelData)
                 width: (acts.width - acts.spacing * (acts.list.length - 1)) / Math.max(1, acts.list.length); height: 40; radius: 13
-                color: t === "primary" || t === "go" ? panel.tone : t === "danger" ? "#FF5A5F" : (pbHit.containsMouse ? Theme.t.pressed : Theme.t.hover)
-                readonly property color ink: t === "danger" ? "white" : t ? "#10142A" : Theme.t.text
+                color: t === "primary" || t === "go" ? panel.tone : t === "danger" ? Theme.t.danger : (pbHit.containsMouse ? Theme.t.pressed : Theme.t.hover)
+                readonly property color ink: t === "danger" ? Theme.t.onDanger : t ? "#10142A" : Theme.t.text
                 scale: pbHit.pressed ? Theme.t.pressScale : 1
                 Behavior on scale { NumberAnimation { duration: 100 } }
                 Row { anchors.centerIn: parent; spacing: 7

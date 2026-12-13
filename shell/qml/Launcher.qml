@@ -536,7 +536,7 @@ Item {
                 Pressable {
                     width: goLabel.width + 26; height: 34; radius: 10; color: Theme.t.danger
                     onClicked: root.act(askRow.p)
-                    Label { id: goLabel; anchors.centerIn: parent; text: askRow.p.label || ""; color: "white"; font.weight: Font.DemiBold }
+                    Label { id: goLabel; anchors.centerIn: parent; text: askRow.p.label || ""; color: Theme.t.onDanger; font.weight: Font.DemiBold }
                 }
             }
         }

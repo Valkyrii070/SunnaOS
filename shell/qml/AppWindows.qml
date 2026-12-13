@@ -84,8 +84,8 @@ Glass {
                         Rectangle {   // the ×
                             visible: cardHit.containsMouse || closeHit.containsMouse
                             width: 22; height: 22; radius: 11; x: parent.width - 14; y: -8
-                            color: closeHit.containsMouse ? "#E5484D" : Qt.rgba(0.12, 0.13, 0.16, 0.95); border.width: 1; border.color: Qt.rgba(1, 1, 1, 0.18)
-                            Label { anchors.centerIn: parent; text: "×"; color: "white"; font.pixelSize: 15 }
+                            color: closeHit.containsMouse ? Theme.t.danger : Qt.rgba(0.12, 0.13, 0.16, 0.95); border.width: 1; border.color: Qt.rgba(1, 1, 1, 0.18)
+                            Label { anchors.centerIn: parent; text: "×"; color: closeHit.containsMouse ? Theme.t.onDanger : "white"; font.pixelSize: 15 }
                             MouseArea { id: closeHit; anchors.fill: parent; hoverEnabled: true; onClicked: Status.windowDo(card.modelData.id, "close") }
                         }
                     }

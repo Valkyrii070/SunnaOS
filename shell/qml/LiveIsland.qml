@@ -135,10 +135,10 @@ Row {
         readonly property string tone: L.tone(a)
         readonly property bool worded: tone === "go" && !!a.label
         width: worded ? jl.width + 28 : 36; height: 36; radius: 18
-        color: tone === "go" ? (target.tone || "#3DDC84") : tone === "danger" ? "#FF5A5F" : (hit.containsMouse ? Theme.t.pressed : Theme.t.hover)
+        color: tone === "go" ? (target.tone || "#3DDC84") : tone === "danger" ? Theme.t.danger : (hit.containsMouse ? Theme.t.pressed : Theme.t.hover)
         scale: hit.pressed ? Theme.t.pressScale : 1
         Behavior on scale { NumberAnimation { duration: 100 } }
-        Glyph { visible: !rb.worded; anchors.centerIn: parent; name: rb.a.glyph || "check"; size: 16; ink: rb.tone ? "white" : Theme.t.text }
+        Glyph { visible: !rb.worded; anchors.centerIn: parent; name: rb.a.glyph || "check"; size: 16; ink: rb.tone === "danger" ? Theme.t.onDanger : rb.tone ? "#14080A" : Theme.t.text }
         Label { id: jl; visible: rb.worded; anchors.centerIn: parent; text: rb.a.label || ""; color: "#14080A"; font.weight: Font.DemiBold }
         MouseArea { id: hit; anchors.fill: parent; hoverEnabled: true; onClicked: Live.act(rb.target.id, rb.a.id) }
     }

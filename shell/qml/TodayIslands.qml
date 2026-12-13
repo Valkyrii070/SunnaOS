@@ -87,7 +87,7 @@ Item {
                             color: dayCell.modelData.today ? Theme.t.accent : dayHit.containsMouse ? Theme.t.hover : "transparent"
                             border.width: dayCell.modelData.picked ? 1.5 : 0; border.color: Theme.t.accent
                             Label { anchors.centerIn: parent; text: dayCell.modelData.day; font.pixelSize: 13; font.weight: dayCell.modelData.today ? Font.Bold : Font.Normal
-                                color: dayCell.modelData.today ? (Theme.t.dark ? "#0B1512" : "white") : Theme.t.text; opacity: dayCell.modelData.inMonth ? 1 : 0.35 }
+                                color: dayCell.modelData.today ? Theme.t.onAccent : Theme.t.text; opacity: dayCell.modelData.inMonth ? 1 : 0.35 }
                         }
                         Row {   // a dot for each thing that day (up to three)
                             anchors.horizontalCenter: parent.horizontalCenter; y: 31; spacing: 2
@@ -199,7 +199,7 @@ Item {
                                 Rectangle {   // a reminder's ring, or the event's colour bar
                                     x: 2; anchors.verticalCenter: parent.verticalCenter
                                     width: ev.modelData.reminder ? 14 : 3; height: ev.modelData.reminder ? 14 : 34; radius: ev.modelData.reminder ? 4 : 2
-                                    color: ev.modelData.reminder ? "transparent" : ev.modelData.tone; border.width: ev.modelData.reminder ? 1.5 : 0; border.color: "#FFB340"
+                                    color: ev.modelData.reminder ? "transparent" : ev.modelData.tone; border.width: ev.modelData.reminder ? 1.5 : 0; border.color: Theme.t.caution
                                 }
                                 Column {
                                     x: 26; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 30; spacing: 1
@@ -224,7 +224,7 @@ Item {
                                     spacing: 6; topPadding: 2; bottomPadding: 4
                                     Rectangle {
                                         visible: ev.modelData.call !== ""; width: jl.width + 22; height: 28; radius: 9; color: Theme.t.accent
-                                        Label { id: jl; anchors.centerIn: parent; text: "Join call"; color: Theme.t.dark ? "#0B1512" : "white"; font.pixelSize: 12; font.weight: Font.DemiBold }
+                                        Label { id: jl; anchors.centerIn: parent; text: "Join call"; color: Theme.t.onAccent; font.pixelSize: 12; font.weight: Font.DemiBold }
                                         MouseArea { anchors.fill: parent; onClicked: { Today.join(ev.modelData.call); today.done() } }
                                     }
                                     Rectangle {
@@ -261,7 +261,7 @@ Item {
                 readonly property var p: today.typed ? Today.preview(today.typed) : ({ ok: false })
                 visible: p.ok; width: agendaCol.width; height: 46; radius: 11; color: Qt.rgba(1, 1, 1, Theme.t.dark ? 0.05 : 0.4)
                 Rectangle { x: 10; anchors.verticalCenter: parent.verticalCenter; width: parent.p.reminder ? 14 : 3; height: parent.p.reminder ? 14 : 30; radius: parent.p.reminder ? 4 : 2
-                    color: parent.p.reminder ? "transparent" : Theme.t.accent; border.width: parent.p.reminder ? 1.5 : 0; border.color: "#FFB340" }
+                    color: parent.p.reminder ? "transparent" : Theme.t.accent; border.width: parent.p.reminder ? 1.5 : 0; border.color: Theme.t.caution }
                 Column {
                     x: 32; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 120
                     Label { width: parent.width; text: parent.parent.p.title || ""; elide: Text.ElideRight; font.pixelSize: 13; font.weight: Font.DemiBold }

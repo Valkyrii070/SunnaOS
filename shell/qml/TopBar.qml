@@ -196,7 +196,7 @@ Item {
                     font.pixelSize: 11; font.family: Theme.t.font; rightPadding: 4; anchors.verticalCenter: parent.verticalCenter }
                 Rectangle { width: 22; height: 11; radius: 3.5; color: "transparent"; border.width: 1.2; border.color: Theme.t.text
                     Rectangle { x: 2; y: 2; height: 7; radius: 2; width: Math.max(1, 18 * bar.battery.percent / 100)
-                        color: bar.battery.charging ? "#3DD68C" : bar.battery.percent <= 10 ? Theme.t.danger : Theme.t.text } }
+                        color: bar.battery.charging ? Theme.t.success : bar.battery.percent <= 10 ? Theme.t.danger : Theme.t.text } }
                 Rectangle { width: 2; height: 5; radius: 1; color: Theme.t.text; anchors.verticalCenter: parent.verticalCenter }
                 Glyph { visible: bar.battery.charging; name: "bolt"; size: 11; anchors.verticalCenter: parent.verticalCenter }
             }

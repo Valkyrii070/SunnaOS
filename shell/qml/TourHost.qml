@@ -33,7 +33,7 @@ Item {
         width: bl.width + 26; height: 30; radius: 11
         color: primary ? Theme.t.accent : Qt.rgba(1, 1, 1, Theme.t.dark ? 0.1 : 0.5)
         scale: bh.pressed ? Theme.t.pressScale : 1
-        Label { id: bl; anchors.centerIn: parent; text: b.text; font.pixelSize: 13; font.weight: Font.DemiBold; color: b.primary ? (Theme.t.dark ? "#0B1512" : "white") : Theme.t.text }
+        Label { id: bl; anchors.centerIn: parent; text: b.text; font.pixelSize: 13; font.weight: Font.DemiBold; color: b.primary ? Theme.t.onAccent : Theme.t.text }
         MouseArea { id: bh; anchors.fill: parent; onClicked: b.clicked() }
     }
 
@@ -192,7 +192,7 @@ Item {
             Rectangle {
                 anchors.horizontalCenter: parent.horizontalCenter; width: gs.width + 44; height: 42; radius: 14; color: Theme.t.accent
                 scale: gsHit.pressed ? Theme.t.pressScale : 1
-                Label { id: gs; anchors.centerIn: parent; text: "Get started"; color: Theme.t.dark ? "#0B1512" : "white"; font.pixelSize: 15; font.weight: Font.DemiBold }
+                Label { id: gs; anchors.centerIn: parent; text: "Get started"; color: Theme.t.onAccent; font.pixelSize: 15; font.weight: Font.DemiBold }
                 MouseArea { id: gsHit; anchors.fill: parent; onClicked: tour.page = 1 }
             }
             Item { width: 1; height: 16 }
@@ -246,7 +246,7 @@ Item {
                 id: cont
                 anchors.horizontalCenter: parent.horizontalCenter; width: cl.width + 44; height: 42; radius: 14; color: Theme.t.accent
                 scale: clHit.pressed ? Theme.t.pressScale : 1
-                Label { id: cl; anchors.centerIn: parent; text: "Continue"; color: Theme.t.dark ? "#0B1512" : "white"; font.pixelSize: 15; font.weight: Font.DemiBold }
+                Label { id: cl; anchors.centerIn: parent; text: "Continue"; color: Theme.t.onAccent; font.pixelSize: 15; font.weight: Font.DemiBold }
                 MouseArea { id: clHit; anchors.fill: parent; onClicked: leavePages.restart() }
             }
         }
