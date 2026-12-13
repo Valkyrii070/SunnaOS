@@ -13,6 +13,7 @@ import math
 import os
 import re
 import shutil
+import stat
 import subprocess
 import threading
 import time
@@ -2633,11 +2634,25 @@ def read_back(path: Path) -> bytes:
 
 
 UNREADABLE = (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError)
+MAX_PROJECT_BYTES = 64 * 1024 * 1024
 
 
 def read_project(folder: Path) -> dict:
     """A project folder's film. Raises if it can't be read (it's then left exactly as it is)."""
-    return tidy_project(json.loads((folder / "project.json").read_text(encoding="utf-8")))
+    # Open relative to the directory descriptor so a replaced folder cannot redirect the manifest read.
+    directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fd = os.open("project.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_PROJECT_BYTES:
+                raise ValueError("invalid project file")
+            raw = stream.read(MAX_PROJECT_BYTES + 1)
+        if len(raw) > MAX_PROJECT_BYTES:
+            raise ValueError("project file too large")
+        return tidy_project(json.loads(raw))
+    finally:
+        os.close(directory)
 
 
 class Clips(QObject):
@@ -2707,13 +2722,20 @@ class Clips(QObject):
                 QTimer.singleShot(0, lambda: self.said.emit(self._load_note, False))
             QTimer.singleShot(0, lambda: self._tell_missing())  # (footage that's moved: said at once)
             if target:
-                QTimer.singleShot(0, lambda: self.importFiles([str(target)]))
+                QTimer.singleShot(0, lambda: self._open_target(Path(target)))
         self._root, self._path = self._p, []
         self._refresh_media()
         huginn_clips_edits.arrive(self)
         QTimer.singleShot(0, self._show_frame)
 
     # ---------------------------------------------------------------- keeping the project
+    def _open_target(self, target: Path) -> None:
+        # A project folder may have disappeared since Search offered it. Report that through the project opener.
+        if target.suffix == ".clips" and (target.is_symlink() or not target.is_file()):
+            self.openProject(str(target))
+        else:
+            self.importFiles([str(target)])
+
     def _load(self) -> None:
         """The project to start with: the one project of an older Clips, moved into a folder of its own (first);
         else the one last worked on; else the newest; else a new film. A project folder that can't be read is said
@@ -2734,6 +2756,9 @@ class Clips(QObject):
             tries += self._folders()
             seen = set()
             for folder in tries:
+                folder = self._project_folder(str(folder))
+                if folder is None:
+                    continue
                 if str(folder) in seen or not (folder / "project.json").is_file():
                     continue
                 seen.add(str(folder))
@@ -4326,13 +4351,13 @@ class Clips(QObject):
             return ""
         folder = self._project_folder(path)
         if folder is None:
-            return self._refuse("That project isn't in Videos/Clips/Projects.")
+            return self._refuse("Couldn't find a project folder at that location in Videos/Clips/Projects.")
         if folder == self._file.parent:
             return ""
         try:
             p = read_project(folder)
-        except UNREADABLE as e:
-            return self._refuse(f"Couldn't open “{folder.name[:-len('.clips')]}” ({type(e).__name__}). It's left as it is.")
+        except UNREADABLE:
+            return self._refuse(f"Couldn't read the project “{folder.stem}”. It's left as it is.")
         self._switch(folder / "project.json", p)
         return ""
 
