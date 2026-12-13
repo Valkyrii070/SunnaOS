@@ -1,0 +1,20 @@
+{
+  "_note": "The App Store's kits (apps/huginn_storefront.py): each starts from Huginn OS's own apps (own: their keys, as huginn_app.py's APPS names them) and adds only what they don't do (add: Flathub ids, ticked; optional: unticked, with why). A Huginn app goes in a kit only where it is the right tool for that work.",
+  "kits": [
+    {"id": "game", "tag": "Game development", "name": "Make a game", "ink": "#7CC4FF", "tint": "#2361AE",
+     "line": "Forge, Easel and Tempo cover code, art and sound, and Godot Manager gets any Godot. It adds Blender for 3D.",
+     "own": ["code", "godot", "easel", "tempo"], "add": ["org.blender.Blender"],
+     "optional": [{"id": "org.mapeditor.Tiled", "why": "For 2D maps and levels"}]},
+    {"id": "music", "tag": "Music and sound", "name": "Record and produce", "ink": "#A995FF", "tint": "#563AD1",
+     "line": "Tempo writes, records and mixes. It adds Audacity to clean up and edit recordings.",
+     "own": ["tempo"], "add": ["org.audacityteam.Audacity"],
+     "optional": [{"id": "org.musescore.MuseScore", "why": "If you write sheet music"}]},
+    {"id": "video", "tag": "Video", "name": "Edit and stream", "ink": "#FF8C50", "tint": "#AE4518",
+     "line": "Clips edits and Tempo scores. It adds OBS Studio to record scenes and go live.",
+     "own": ["clips", "tempo"], "add": ["com.obsproject.Studio"], "optional": []},
+    {"id": "design", "tag": "Illustration and design", "name": "Draw and lay out", "ink": "#43D9B8", "tint": "#0A8071",
+     "line": "Easel paints and Fonts manages type. It adds page layout for print.",
+     "own": ["easel", "fonts"], "add": ["net.scribus.Scribus"],
+     "optional": [{"id": "org.inkscape.Inkscape", "why": "For logos and full vector work"}]}
+  ]
+}

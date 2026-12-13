@@ -1,0 +1,187 @@
+# Sunna OS: promote a checked commit to the computers that run it.
+#
+# Agents push to `dev`. Installed computers update from `stable` (and from `huginn-os`, its old name, kept as an exact
+# copy of it). This is the only step between the two, and a person starts it:
+#
+#     gh workflow run promote.yml -f sha=<the whole commit id>          (or Actions › Promote to stable › Run workflow)
+#
+# It stops unless all of these hold for exactly that commit:
+#   1. every job CI must pass did (lint, compositor, smoke, tests), on the push of that commit to dev or hotfix/*
+#   2. the update suites pass, and so does every suite in .github/promote-suites.txt that passes on today's stable
+#   3. the ready-built parts in prebuilt/ are for that commit's sources (else computers would keep their old ones)
+#   4. stable and huginn-os can move forward to it: nothing on them is rewritten or lost
+# Then both branches move to it in one push. Going back is a new commit that undoes the bad one, promoted the same way.
+name: Promote to stable
+run-name: Promote ${{ inputs.sha }} to stable
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "The commit to promote (all 40 characters), from dev or a hotfix/ branch"
+        type: string
+        required: true
+
+permissions: {}
+
+concurrency:                                   # one at a time; a second waits for the first
+  group: promote
+  cancel-in-progress: false
+
+jobs:
+  check:                                       # checks 1, 3 and 4: quick, so the long one isn't run for nothing
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      stable: ${{ steps.forward.outputs.stable }}
+    env:
+      SHA: ${{ inputs.sha }}
+    steps:
+      - name: The commit id is a whole one
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Give the whole 40-character commit id, not \"$SHA\"."; exit 1; }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4 (pinned: a tag can be moved)
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: It's on dev or a hotfix branch, and stable and huginn-os can move forward to it
+        id: forward
+        run: |
+          on=$(git for-each-ref --contains "$SHA" --format='%(refname:lstrip=3)' refs/remotes/origin/dev refs/remotes/origin/hotfix)
+          [ -n "$on" ] || { echo "::error::$SHA isn't on dev or a hotfix/ branch."; exit 1; }
+          echo "On: $on"
+          for b in stable huginn-os; do
+            git merge-base --is-ancestor "origin/$b" "$SHA" \
+              || { echo "::error::$b has commits that $SHA doesn't: merge stable into the branch first. It is never rewound."; exit 1; }
+          done
+          echo "stable=$(git rev-parse origin/stable)" >> "$GITHUB_OUTPUT"
+          git log --oneline "origin/stable..$SHA"
+      - name: CI passed for exactly this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/huginn-os.yml/runs?head_sha=$SHA&event=push&per_page=100" > "$RUNNER_TEMP/runs.json"
+          run=$(python3 - "$RUNNER_TEMP/runs.json" <<'PY'
+          import json, sys
+          runs = json.load(open(sys.argv[1], encoding="utf-8"))["workflow_runs"]
+          mine = [r for r in runs if r["head_branch"] == "dev" or (r["head_branch"] or "").startswith("hotfix/")]
+          print(max(mine, key=lambda r: r["created_at"])["id"] if mine else "")
+          PY
+          )
+          [ -n "$run" ] || { echo "::error::CI hasn't run for $SHA on dev or a hotfix/ branch."; exit 1; }
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
+          python3 - "$RUNNER_TEMP/jobs.json" <<'PY'
+          import json, os, sys
+          jobs = {j["name"]: j["conclusion"] or j["status"] for j in json.load(open(sys.argv[1], encoding="utf-8"))["jobs"]}
+          print(jobs)
+          bad = [name for name in ("lint", "compositor", "smoke", "tests") if jobs.get(name) != "success"]
+          for name in bad:
+              print(f"::error::CI's {name} job didn't pass for {os.environ['SHA']} ({jobs.get(name, 'it was not run')}).")
+          sys.exit(bool(bad))
+          PY
+      - name: The tree is sound, and prebuilt/ is for its sources
+        run: |
+          python3 - <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, "apps")
+          import huginn_osupdate as up
+
+          kit = Path(".")
+          bad = up.check_kit(kit)
+          binary, why = up.compositor_ready(kit)
+          if binary is None:
+              bad.append(f"the compositor: {why}")
+          notes = sorted((kit / "prebuilt").glob("**/huginn-qt.for"))
+          if not notes:
+              bad.append("the Qt look: there's no ready-built one")
+          for note in notes:                       # the image's Qt, and one for each newer Ubuntu's
+              qt = up.read_pairs(note).get("qt", "")
+              parts, why = up.qt_parts_for(kit, qt)
+              if not parts:
+                  bad.append(f"the Qt look for Qt {qt}: {why}")
+          parts, why = up.gtk_ready(kit, "/nonexistent")
+          if not parts:
+              bad.append(f"the GTK menu module: {why}")
+          for line in bad:
+              print(f"::error::{line}")
+          sys.exit(bool(bad))
+          PY
+
+  suites:                                      # check 2
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
+        with:
+          ref: ${{ inputs.sha }}
+          path: new
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4 (to compare a failing suite with)
+        with:
+          ref: ${{ needs.check.outputs.stable }}
+          path: stable
+          persist-credentials: false
+      - name: Test environment
+        run: |
+          bash new/scripts/setup-test-env.sh system
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          bash new/scripts/setup-test-env.sh python "$RUNNER_TEMP/venv"
+      - name: Suites
+        run: |
+          run() { (cd "$1" && timeout -k 10 900 bash scripts/setup-test-env.sh run "$RUNNER_TEMP/venv/bin/python" "$2" < /dev/null); }
+          status=0 ran=0
+          while read -r suite must _; do
+            case "$suite" in ""|"#"*) continue ;; esac
+            ran=$((ran + 1))
+            echo "::group::$suite"
+            if run new "$suite"; then result=passed; else result=failed; fi
+            # A suite that fails on stable too (something this machine lacks, or an old fault) isn't something this commit broke.
+            if [ $result = failed ] && [ "$must" != always ] && [ -f "stable/scripts/tests/$suite.py" ]; then
+              echo "---- the same suite on today's stable:"
+              run stable "$suite" || result="fails on stable too"
+            fi
+            echo "::endgroup::"
+            echo "$suite: $result"
+            case "$result" in
+              failed) echo "::error::$suite failed, and it passes on stable (or must always pass)"; status=1 ;;
+              "fails on stable too") echo "::warning::$suite fails here, and on stable too: not counted" ;;
+            esac
+          done < new/.github/promote-suites.txt
+          [ "$ran" -gt 0 ] || { echo "::error::.github/promote-suites.txt lists no suites"; status=1; }
+          exit $status
+
+  promote:                                     # the only job that can write, and it runs nothing from the commit
+    needs: [check, suites]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: write                           # (to start CI on stable, below)
+    env:
+      SHA: ${{ inputs.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 0
+      - name: Move stable and huginn-os forward to it
+        run: |
+          # (both or neither, and never forced: GitHub refuses a push that isn't a step forward)
+          git push --atomic origin "$SHA:refs/heads/stable" "$SHA:refs/heads/huginn-os" || {
+            echo "::error::Every check passed, but GitHub refused the push. Either a branch moved meanwhile (run this again), the branch rules don't let this workflow push, or the commit changes .github/workflows, which a workflow's own token may not push. For the last two, push it yourself: git push --atomic origin $SHA:refs/heads/stable $SHA:refs/heads/huginn-os"
+            exit 1
+          }
+          echo "Computers get $SHA at their next look for updates." >> "$GITHUB_STEP_SUMMARY"
+      - name: CI on stable, with the package lists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # GitHub starts no workflow for a push made by a workflow, so it's asked for here.
+          gh workflow run huginn-os.yml --repo "$GITHUB_REPOSITORY" --ref stable -f packages=true \
+            || echo "::warning::$SHA is promoted, but CI didn't start on stable: run it from Actions › Sunna OS."

@@ -1,0 +1,44 @@
+# Boot, live session and hardware
+linux-generic
+linux-firmware
+casper
+systemd-sysv
+systemd-resolved
+systemd-timesyncd
+dbus-user-session
+sudo
+locales
+ca-certificates
+network-manager
+iw
+wpasupplicant
+bluez
+fwupd
+apparmor
+ufw
+plymouth
+plymouth-label        # text on Huginn's own boot screen (its theme is in the overlay)
+grub-efi-amd64-signed
+shim-signed
+grub-pc-bin
+# Audio / video
+pipewire
+pipewire-pulse
+wireplumber
+# Bluetooth audio (headphones, speakers, headsets): PipeWire's BlueZ plugin, with SBC, LDAC, aptX/aptX HD, LC3 and
+# Opus (AAC needs a library Ubuntu doesn't ship). Only a recommend of pipewire-audio, so without it nothing Bluetooth
+# played (wireplumber: "PipeWire's BlueZ SPA plugin is missing"). LHDC isn't shipped: a computer can build it
+# from Google's source when asked (huginn-lhdc, third_party/lhdc).
+libspa-0.2-bluetooth
+# ALSA programs to see a card's channels and test speakers
+alsa-utils
+# CLI basics
+bash-completion
+nano
+less
+curl
+zstd
+# Compressed memory (zram, /etc/systemd/zram-generator.conf) and closing a runaway program before the computer
+# freezes for want of memory (earlyoom, /etc/default/earlyoom)
+systemd-zram-generator
+earlyoom

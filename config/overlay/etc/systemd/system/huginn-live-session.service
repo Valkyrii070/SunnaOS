@@ -1,0 +1,15 @@
+[Unit]
+Description=Sign in to Sunna's session on the installation drive
+ConditionKernelCommandLine=boot=casper
+# and only on the live medium itself (an installed system keeps the unit's files: casper on its command line alone
+# isn't enough to sign anyone in without a password)
+ConditionPathExists=|/cdrom/casper
+ConditionPathExists=|/rofs
+Before=display-manager.service huginn-signin.service sddm.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/huginn-live-session
+
+[Install]
+WantedBy=display-manager.service

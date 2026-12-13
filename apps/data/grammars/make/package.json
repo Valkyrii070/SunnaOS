@@ -1,0 +1,39 @@
+{
+ "name": "make",
+ "version": "10.0.0",
+ "license": "MIT",
+ "publisher": "vscode",
+ "contributes": {
+  "languages": [
+   {
+    "id": "makefile",
+    "aliases": [
+     "Makefile",
+     "makefile"
+    ],
+    "extensions": [
+     ".mak",
+     ".mk"
+    ],
+    "filenames": [
+     "Makefile",
+     "makefile",
+     "GNUmakefile",
+     "OCamlMakefile"
+    ],
+    "firstLine": "^#!\\s*/usr/bin/make",
+    "configuration": "./language-configuration.json"
+   }
+  ],
+  "grammars": [
+   {
+    "language": "makefile",
+    "scopeName": "source.makefile",
+    "path": "./syntaxes/make.tmLanguage.json",
+    "tokenTypes": {
+     "string.interpolated": "other"
+    }
+   }
+  ]
+ }
+}

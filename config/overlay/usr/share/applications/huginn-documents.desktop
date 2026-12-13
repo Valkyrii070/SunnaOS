@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=PDF Reader
+GenericName=PDF Reader
+Comment=Read PDFs: pages, search and zoom
+Exec=python3 /usr/share/huginn-apps/huginn_app.py documents %f
+Icon=huginn-documents
+Categories=Office;Viewer;
+StartupWMClass=huginn-documents
+MimeType=application/pdf;

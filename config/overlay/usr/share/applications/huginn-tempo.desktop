@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Tempo
+GenericName=Music Studio
+Comment=Make music, and edit recordings: instruments, drummers, loops, a mixer, and a sound editor
+Exec=python3 /usr/share/huginn-apps/huginn_app.py tempo %f
+Icon=huginn-tempo
+Categories=AudioVideo;Audio;Midi;Sequencer;Music;
+Keywords=music;daw;studio;garageband;midi;record;synth;drums;beat;loops;mix;piano;audio editor;audacity;noise;clean up;podcast;voice;wav;
+MimeType=audio/midi;audio/x-midi;audio/x-wav;audio/wav;audio/flac;audio/x-flac;audio/mpeg;audio/ogg;audio/x-vorbis+ogg;audio/opus;audio/mp4;audio/x-m4a;audio/aac;audio/x-aiff;
+StartupWMClass=huginn-tempo

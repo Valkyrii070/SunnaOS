@@ -1,0 +1,187 @@
+# Huginn OS: checks on every change.
+#   lint      Python (Ruff and flake8) and every shell script's syntax
+#   compositor  Clippy and Rust unit tests with the target Ubuntu release's libraries
+#   smoke     every app and the shell open headless in their demo mode and draw themselves, with no QML or
+#             Python errors; the theme generator and the settings portal run (scripts/ci-smoke.py)
+#   tests     the quick suites in scripts/tests (each needs only Python, Qt and the kit)
+#   packages  on stable, and by hand (Actions › Sunna OS › Run workflow): every package in config/package-lists
+#             resolves in Ubuntu 26.04's archive and installs together (a dry run)
+#
+# The branches:
+#   dev        where agents push. lint, compositor, smoke and tests here are what a commit needs to be promoted.
+#   hotfix/*   an urgent fix made from stable while dev holds unchecked work: checked like dev.
+#   stable     what installed computers update from. Only promote.yml moves it, after a person starts it, and then
+#              starts this file here by hand-start (GitHub starts nothing for a workflow's own push).
+#   huginn-os  the update branch's old name, for computers that haven't moved to stable: always the same commit as it.
+name: Sunna OS
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: ["**"]
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: "Also check the package lists against Ubuntu 26.04"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4 (pinned: a tag can be moved)
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5
+        with:
+          python-version: "3.12"
+      - run: pip install --require-hashes -r scripts/ci-lint-requirements.txt
+      - name: Python lint
+        run: ruff check --no-cache apps shell tokens scripts config/overlay
+      - name: Python name checks (flake8)
+        run: flake8 --select=F --extend-ignore=F541 --exclude=__pycache__ apps shell tokens scripts
+      - name: Shell scripts
+        run: |
+          status=0
+          for f in config/hooks/*.sh scripts/*.sh config/overlay/usr/bin/* config/overlay/usr/libexec/* config/overlay/usr/libexec/*/*; do
+            [ -f "$f" ] || continue
+            first=$(head -n1 "$f")
+            case "$first" in
+              *bash*) bash -n "$f" || status=1 ;;
+              "#!"*sh*) sh -n "$f" || status=1 ;;
+            esac
+          done
+          exit $status
+
+  compositor:
+    runs-on: ubuntu-24.04
+    # Smithay's libdisplay-info bindings require the 0.3 API available in Ubuntu 26.04.
+    container: ubuntu:26.04
+    env:
+      CARGO_INCREMENTAL: "0"
+    defaults:
+      run:
+        shell: bash
+        working-directory: compositor
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
+      - name: Rust and compositor libraries
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates cargo-1.93 rustc-1.93 rust-1.93-clippy build-essential cmake pkg-config python3 \
+            libudev-dev libinput-dev libgbm-dev libseat-dev libxkbcommon-dev libegl-dev libgles-dev libdrm-dev \
+            libpixman-1-dev libdisplay-info-dev libwayland-dev
+          export PATH="/usr/lib/rust-1.93/bin:$PATH"
+          echo "/usr/lib/rust-1.93/bin" >> "$GITHUB_PATH"
+          rustc --version
+          cargo clippy --version
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684   # v4.2.3
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+          key: ubuntu-26.04-${{ runner.arch }}-cargo-registry-${{ hashFiles('compositor/Cargo.lock') }}
+          restore-keys: ubuntu-26.04-${{ runner.arch }}-cargo-registry-
+      - name: Clippy
+        run: |
+          clippy_status=0
+          cargo clippy --locked --message-format=json > "$RUNNER_TEMP/clippy.json" || clippy_status=$?
+          python3 - "$RUNNER_TEMP/clippy.json" <<'PY'
+          import json
+          import sys
+          from collections import Counter
+
+          # Ubuntu 26.04 / Clippy 1.93.1. Lower a limit when its warnings are fixed.
+          limits = {
+              "clippy::collapsible_if": 16,
+              "clippy::manual_is_multiple_of": 1,
+              "clippy::single_match": 1,
+              "clippy::too_many_arguments": 1,
+              "clippy::type_complexity": 7,
+              "clippy::wrong_self_convention": 1,
+          }
+          warnings = Counter()
+          with open(sys.argv[1], encoding="utf-8") as log:
+              for line in log:
+                  event = json.loads(line)
+                  if event["reason"] != "compiler-message":
+                      continue
+                  message = event["message"]
+                  if message["rendered"]:
+                      print(message["rendered"], end="")
+                  if message["level"] == "warning":
+                      warnings[(message["code"] or {}).get("code", "uncategorized")] += 1
+          print(f"Clippy warnings: {warnings.total()} (baseline: {sum(limits.values())})")
+          regressions = warnings - Counter(limits)
+          for code in sorted(regressions):
+              print(f"::error::{code}: {warnings[code]} warnings, baseline {limits.get(code, 0)}")
+          sys.exit(bool(regressions))
+          PY
+          exit "$clippy_status"
+      - name: Rust unit tests
+        run: cargo test --locked
+
+  smoke:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4 (pinned: a tag can be moved)
+      - name: Python and Qt's libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-venv python3-gi gir1.2-glib-2.0 python3-numpy python3-scipy \
+            python3-cryptography python3-pil python3-regex libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 fonts-noto-core \
+            libpulse0 libpulse-mainloop-glib0 libva2 libva-drm2 libdrm2   # Qt Multimedia (Camera, Podcasts, Recorder): the runner
+          # image stopped carrying libva-drm2 early in December 2026, and Qt's multimedia plugin won't load without it
+          python3 -m venv --system-site-packages /tmp/venv
+          /tmp/venv/bin/pip install --require-hashes -r scripts/ci-smoke-requirements.txt
+      - name: Apps and shell, headless
+        run: /tmp/venv/bin/python scripts/ci-smoke.py
+      - name: Pictures of what they drew
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4
+        with:
+          name: huginn-os-smoke-pictures
+          path: /tmp/huginn-smoke/shots
+          retention-days: 7
+
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
+      - name: Test environment
+        run: |
+          bash scripts/setup-test-env.sh system
+          bash scripts/setup-test-env.sh python /tmp/venv
+      - name: Suites
+        run: |
+          status=0
+          for t in a11y_test office_round1_test sheets_grid_test sheets_formula_ui slides_motion_test \
+            leftovers_round1_test leftovers_round2_test capstone_round1_test compositor_hw_colour_test included_test \
+            code_intellisense_test code_speed_test code_grammars_test osupdate_test compositor_round3_test tempo_plugin_host_test ship_test \
+            save_helper_test books_background_test writer_md_txt_keep_test office_inplace_test clips_projects_test; do
+            echo "::group::$t"
+            bash scripts/setup-test-env.sh run /tmp/venv/bin/python "$t" || { echo "::error::$t failed"; status=1; }
+            echo "::endgroup::"
+          done
+          exit $status
+
+  packages:
+    # stable is where the lists reach computers; elsewhere only when asked for
+    if: (github.event_name == 'workflow_dispatch' && inputs.packages) || (github.event_name == 'push' && github.ref == 'refs/heads/stable')
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4 (pinned: a tag can be moved)
+      - name: Every package resolves, and they install together
+        run: |
+          apt-get update
+          pkgs=$(sed 's/#.*//' config/package-lists/*.list | tr -s ' \t' '\n' | grep -v '^$' | sort -u)
+          missing=""
+          for p in $pkgs; do apt-cache show "$p" > /dev/null 2>&1 || missing="$missing $p"; done
+          if [ -n "$missing" ]; then echo "Not in Ubuntu 26.04:$missing"; exit 1; fi
+          echo "All $(echo "$pkgs" | wc -l) packages resolve."
+          apt-get install --dry-run --no-install-recommends -y $pkgs > /tmp/dry.txt
+          grep -c '^Inst ' /tmp/dry.txt

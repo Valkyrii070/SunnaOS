@@ -1,0 +1,4 @@
+#!/bin/sh
+# LHDC for Bluetooth headphones, downloaded from Google's Android source and built on this computer when asked
+# (Huginn OS ships none of it): apps/huginn_lhdc.py, third_party/lhdc/README.md.
+exec /usr/bin/python3 /usr/share/huginn-apps/huginn_lhdc.py "$@"

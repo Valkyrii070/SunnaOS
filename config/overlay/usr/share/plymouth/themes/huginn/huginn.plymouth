@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Sunna
+Description=Sunna OS's boot screen: Sunna's fjord, soft and dark, the sun mark, a thin line of amber light as it starts, and a glass pill when a disk needs its password.
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/huginn
+ScriptFile=/usr/share/plymouth/themes/huginn/huginn.script

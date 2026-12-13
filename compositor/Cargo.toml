@@ -1,0 +1,87 @@
+[package]
+name = "huginn-compositor"
+version = "0.1.0"
+edition = "2024"
+description = "Huginn OS's own Wayland compositor, built on Smithay (started from Smithay's example compositor, Anvil)"
+# Huginn's own parts are under Huginn's licence (LICENSE.md at the top of the repository); the parts that come from
+# Smithay's example compositor keep Smithay's MIT licence (LICENSE-Smithay.txt).
+publish = false
+
+[dependencies]
+bitflags = "2.2.1"
+image = { version = "0.25.1", default-features = false, optional = true, features = ["png"] }
+tracing = { version = "0.1.37", features = ["max_level_trace", "release_max_level_debug"] }
+tracing-subscriber = { version = "0.3.16", features = ["env-filter"] }
+thiserror = "1"
+xcursor = { version = "0.3.3", optional = true }
+xkbcommon = "0.8.0"
+profiling = { version = "1.0" }
+serde_json = "1"
+serde = "1"
+libc = "0.2"
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+ab_glyph = "0.2"
+# GTK's own protocol (gtkshell.rs: resources/gtk-shell.xml), made into Rust as Smithay's protocols are
+wayland-scanner = "0.31.11"
+# Screen Sharing: this screen over RDP (rdp.rs), with Network Level Authentication (CredSSP)
+ironrdp-server = { version = "0.13", default-features = false, features = ["helper"], optional = true }
+tokio = { version = "1", default-features = false, features = ["rt", "net", "sync", "time", "macros"], optional = true }
+async-trait = { version = "0.1", optional = true }
+anyhow = { version = "1", optional = true }
+bytes = { version = "1", optional = true }
+ironrdp-core = { version = "0.2", optional = true }
+ironrdp-cliprdr = { version = "0.7", optional = true }
+ironrdp-rdpsnd = { version = "0.9", optional = true }
+
+# Smithay's main branch, pinned (its last release, 0.7.0, is from June 2025)
+# Smithay at fd8e3f50, vendored with Huginn OS's patch for tearing page flips (third_party/smithay)
+[dependencies.smithay]
+path = "../third_party/smithay"
+default-features = false
+features = ["desktop", "wayland_frontend"]
+
+[dependencies.smithay-drm-extras]
+path = "../third_party/smithay/smithay-drm-extras"
+optional = true
+
+[dependencies.x11rb]
+default-features = false
+features = ["composite"]
+optional = true
+version = "0.14.0"
+
+[features]
+default = ["egl", "winit", "udev", "xwayland", "rdp"]
+rdp = ["ironrdp-server", "ironrdp-core", "ironrdp-cliprdr", "ironrdp-rdpsnd", "tokio", "async-trait", "anyhow", "bytes"]
+# Not with Smithay's `use_system_lib` (C libwayland, for EGL_WL_bind_wayland_display's old wl_drm buffers): through
+# libwayland a panic while an app's request is handled can't be caught and ends the session; with wayland-rs's own
+# server it ends only that app (guard.rs, backlog 39). Apps hand GPU buffers over through linux-dmabuf.
+egl = ["smithay/backend_egl"]
+udev = [
+  "smithay-drm-extras",
+  "smithay/backend_libinput",
+  "smithay/backend_udev",
+  "smithay/backend_drm",
+  "smithay/backend_gbm",
+  "smithay/backend_vulkan",
+  "smithay/backend_egl",
+  "smithay/backend_session_libseat",
+  "image",
+  "smithay/renderer_gl",
+  "smithay/renderer_pixman",
+  "smithay/renderer_multi",
+  "xcursor",
+]
+winit = ["smithay/backend_winit", "smithay/backend_drm"]
+xwayland = ["smithay/xwayland", "x11rb", "smithay/x11rb_event_source", "xcursor"]
+renderer_sync = []
+
+[profile.release]
+# Function names stay in (a crash's backtrace names them); the rest of the debugging information doesn't (it's 80 MB).
+debug = false
+strip = "debuginfo"
+lto = "thin"
+
+[lints.rust]
+# The example compositor this started from has blocks for a "debug" build (an FPS counter, RenderDoc) not kept here.
+unexpected_cfgs = "allow"

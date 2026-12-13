@@ -1,0 +1,42 @@
+// The live system only (the installer deletes this file from the system it installs): the live user may run the
+// installer's engine, and the other things the live desktop asks a password for (adding a language in Code, putting
+// in an app, a drive, the network, the clock), without one. The live session's account has no password to type, so a
+// prompt there could never be answered. Only the kinds of action listed: anything else asks as usual.
+// And only while the computer really did start from the live medium (casper on the kernel's command line): should the
+// installer ever fail to take this file away, an installed system with an account named "huginn" still asks (and the
+// installer doesn't let an account be named "huginn").
+// The live session is the administrator's by design, as Ubuntu's is (casper gives its user sudo without a password):
+// this is about prompts nobody could answer, not a boundary. Even so, pkexec's own action (a program run as root) is
+// taken only for the programs Huginn runs through it on the live system: its own helpers, and apt for software
+// (directly, or through env as the App Store and Code put packages in). Anything else run with pkexec asks.
+var LIVE_OK = ["org.huginn.", "org.freedesktop.packagekit.", "org.freedesktop.udisks2.", "org.freedesktop.NetworkManager.",
+               "org.freedesktop.login1.", "org.freedesktop.timedate1.", "org.freedesktop.locale1.", "org.freedesktop.hostname1.",
+               "org.freedesktop.accounts.", "org.freedesktop.Flatpak.", "org.freedesktop.fwupd.", "org.freedesktop.ModemManager1.",
+               "org.freedesktop.policykit.exec"];
+var LIVE_EXEC = ["/usr/bin/env", "/usr/bin/apt-get"];
+polkit.addRule(function (action, subject) {
+    if (subject.user !== "huginn" || !subject.local || !subject.active) {
+        return polkit.Result.NOT_HANDLED;
+    }
+    var listed = false;
+    for (var i = 0; i < LIVE_OK.length; i++) {
+        if (action.id.indexOf(LIVE_OK[i]) === 0) {
+            listed = true;
+        }
+    }
+    if (!listed) {
+        return polkit.Result.NOT_HANDLED;
+    }
+    if (action.id === "org.freedesktop.policykit.exec") {
+        var program = action.lookup("program") || "";
+        if (LIVE_EXEC.indexOf(program) < 0 && program.indexOf("/usr/libexec/huginn-") !== 0) {
+            return polkit.Result.NOT_HANDLED;
+        }
+    }
+    try {
+        polkit.spawn(["/usr/bin/grep", "-qw", "boot=casper", "/proc/cmdline"]);
+    } catch (notLive) {
+        return polkit.Result.NOT_HANDLED;
+    }
+    return polkit.Result.YES;
+});

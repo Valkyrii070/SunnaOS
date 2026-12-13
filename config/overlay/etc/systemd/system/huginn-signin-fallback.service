@@ -1,0 +1,21 @@
+[Unit]
+Description=A way in when Sunna's sign-in can't start
+# plymouth must be gone before anything can be seen
+After=plymouth-quit.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/huginn-signin-fallback
+# it only leaves a flag in /run and asks systemd to start SDDM or a text sign-in (which systemd starts, not this): so
+# it can be shut in tightly, unlike huginn-signin itself, whose limits every desktop it starts would inherit
+UMask=0022
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=yes

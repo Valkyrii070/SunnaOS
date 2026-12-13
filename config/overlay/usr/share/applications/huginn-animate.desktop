@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Flipbook
+GenericName=Animation
+X-Huginn-Job=Animation
+Comment=2D animation: draw, tween between keyframes, and make videos and GIFs
+Exec=python3 /usr/share/huginn-apps/huginn_app.py animate %f
+Icon=huginn-animate
+Categories=Graphics;2DGraphics;VectorGraphics;
+MimeType=application/x-huginn-animation;
+Keywords=animate;animation;flash;adobe animate;cartoon;tween;keyframe;gif;motion;
+StartupWMClass=huginn-animate

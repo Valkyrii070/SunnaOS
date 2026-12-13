@@ -1,0 +1,28 @@
+[Unit]
+Description=Move Sunna OS to the next Ubuntu release, before anything else starts
+Documentation=file:///usr/share/huginn-apps/huginn_release.py
+# systemd's offline updates (systemd.offline-updates(7)): Software Update's Move When I Restart points /system-update
+# at /var/lib/huginn-os-update/release, so the next start runs system-update.target instead of the desktop. The
+# helper does nothing when the link is another update's (PackageKit's), and restarts the computer when it's done.
+DefaultDependencies=no
+Requires=sysinit.target dbus.socket
+After=sysinit.target dbus.socket systemd-journald.socket system-update-pre.target
+Before=shutdown.target system-update.target
+ConditionPathExists=/system-update
+FailureAction=reboot
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/huginn-os-update move-at-start
+# (narrowed: what it doesn't need, taken away; it runs as root on input from files, disks or the network)
+PrivateTmp=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+LockPersonality=yes
+TimeoutStartSec=6h
+StandardOutput=journal+console
+
+[Install]
+WantedBy=system-update.target

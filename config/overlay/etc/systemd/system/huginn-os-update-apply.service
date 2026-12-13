@@ -1,0 +1,24 @@
+[Unit]
+Description=Put a waiting Sunna OS update in place before anyone signs in
+Documentation=file:///usr/share/huginn-apps/huginn_osupdate.py
+ConditionPathExists=/var/lib/huginn-os-update/ready
+After=local-fs.target systemd-tmpfiles-setup.service
+Before=display-manager.service huginn-signin.service sddm.service
+
+[Service]
+Type=oneshot
+# its failure shows (systemctl --failed, the journal) instead of being swallowed by a "-"; and it has an hour, not 20
+# minutes: stopped half-way, files from two versions would be left side by side
+ExecStart=/usr/libexec/huginn-os-update apply-at-start
+# (narrowed: what it doesn't need, taken away; it runs as root on input from files, disks or the network)
+PrivateTmp=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+LockPersonality=yes
+TimeoutStartSec=1h
+StandardOutput=journal+console
+
+[Install]
+WantedBy=multi-user.target

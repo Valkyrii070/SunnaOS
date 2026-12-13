@@ -1,0 +1,16 @@
+libiamf, the Alliance for Open Media's reference decoder for IAMF (Immersive Audio Model and Formats: "Eclipsa Audio")
+  https://github.com/AOMediaCodec/libiamf   commit 67eaf127c78e4ca02f84c187a1511e731a459ad4 (2026-11-03), code/ only
+oar, its renderer (the submodule at code/dep_external/src/oar)
+  https://github.com/AOMediaCodec/oar       commit fd429b5bfb4dc0b138bca76d47ea8e6c6482e3a4 (2026-11-12)
+
+Both: BSD 3-Clause Clear License (LICENSE), with the Alliance for Open Media Patent License 1.0 (PATENTS),
+royalty-free.
+
+Left out, nothing else changed:
+- libiamf's tests/ (4.8 GB of test streams);
+- oar's binaural renderer (src/renderer/obr, Google's OBR, which fetches abseil, Eigen and pffft while building),
+  with its tests and Bazel files. Huginn builds with IAMF_ENABLE_BINAURALIZER=OFF; headphones get IAMF's 7.1.4
+  through Huginn's own 3D sound (/usr/share/huginn/spatial) instead.
+
+The codecs (Opus, FLAC, AAC-LC) are Ubuntu's: libopus, libflac and fdk-aac-free, linked through
+code/dep_codecs/lib (scripts/build.sh: build_iamf).

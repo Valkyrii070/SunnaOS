@@ -1,0 +1,11 @@
+# Packages that need a second architecture (i386) on the system before they can be installed: the build adds it
+# (scripts/build.sh) and so does Software Update (apps/huginn_osupdate.py, stage), then they go in like the others.
+# Kept out of config/package-lists/ on purpose: Software Update from before 2026-11-30 reads only those, and can't
+# add the architecture, so it would refuse every update that listed these.
+#
+# Steam: Ubuntu's steam-installer (multiverse), with the 32-bit libraries it and older games need. The first time it
+# runs it fetches Valve's client and you sign in; Valve's terms are shown by Steam itself.
+steam-installer
+libvulkan1:i386
+mesa-vulkan-drivers:i386
+libgl1-mesa-dri:i386

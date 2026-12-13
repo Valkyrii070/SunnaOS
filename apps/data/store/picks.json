@@ -1,0 +1,31 @@
+{
+  "_note": "App of the Week (apps/huginn_storefront.py): one a week, in this order, then round again. Written once; an app the catalogue doesn't have is passed over. Add to the end to keep the rotation going.",
+  "picks": [
+    {"id": "org.godotengine.Godot", "line": "A whole game engine, free with no royalties."},
+    {"id": "org.kde.krita", "line": "Painting tools made by painters, from sketch to finish."},
+    {"id": "org.blender.Blender", "line": "The whole 3D pipeline in one app: modelling to rendering."},
+    {"id": "org.audacityteam.Audacity", "line": "Clean up and edit any recording, down to the sample."},
+    {"id": "com.obsproject.Studio", "line": "Build scenes from your screen, camera and sound, then record or go live."},
+    {"id": "org.inkscape.Inkscape", "line": "Vector drawing for logos, icons and diagrams."},
+    {"id": "org.musescore.MuseScore", "line": "Write music as a score and hear it played back."},
+    {"id": "org.darktable.Darktable", "line": "Develop raw photos without ever touching the original."},
+    {"id": "org.freecad.FreeCAD", "line": "Design real objects in 3D, to the millimetre."},
+    {"id": "net.scribus.Scribus", "line": "Lay out pages for print, from posters to books."},
+    {"id": "org.kde.kdenlive", "line": "A full video editor, track by track."},
+    {"id": "io.lmms.LMMS", "line": "Make beats and melodies, pattern by pattern."},
+    {"id": "org.kicad.KiCad", "line": "Draw circuits and design the boards they go on."},
+    {"id": "org.gimp.GIMP", "line": "Retouch photos and make images, layer by layer."},
+    {"id": "net.ankiweb.Anki", "line": "Remember anything, with cards that come back just before you'd forget."},
+    {"id": "org.ardour.Ardour", "line": "A recording studio: tracks, plugins and a mixing desk."},
+    {"id": "com.github.tchx84.Flatseal", "line": "See and change what each app from the store may reach."},
+    {"id": "org.libreoffice.LibreOffice", "line": "Documents, spreadsheets and slides that open anyone's files."},
+    {"id": "org.hydrogenmusic.Hydrogen", "line": "A drum machine you program, pattern by pattern."},
+    {"id": "net.supertuxkart.SuperTuxKart", "line": "Kart racing, free and open, with friends on one screen."},
+    {"id": "org.shotcut.Shotcut", "line": "Quick video edits with a lot underneath when you need it."},
+    {"id": "com.play0ad.zeroad", "line": "Ancient-world strategy, free and open."},
+    {"id": "org.mozilla.Thunderbird", "line": "Mail, calendar and contacts, for many accounts at once."},
+    {"id": "org.openttd.OpenTTD", "line": "Build a transport empire by road, rail, sea and air."},
+    {"id": "org.videolan.VLC", "line": "Plays almost any video or audio file you give it."},
+    {"id": "org.kde.kstars", "line": "A planetarium that knows the sky from wherever you stand."}
+  ]
+}

@@ -1,0 +1,10 @@
+// GameMode (the speed-up games get: the processor at full speed while one plays) works for the computer's
+// administrators. GameMode's own rule wants a "gamemode" group that Ubuntu doesn't make, and without it every game got
+// GameMode without its main part. Only GameMode's helpers, only for an administrator signed in at this computer: an
+// account that isn't one (a child's, a guest's) gets a plain "no" (GameMode carries on without the processor
+// settings) rather than every user changing how the whole computer runs, or a password prompt at every game.
+polkit.addRule(function (action, subject) {
+    if (action.id.indexOf("com.feralinteractive.GameMode.") === 0 && subject.local && subject.active) {
+        return subject.isInGroup("sudo") ? polkit.Result.YES : polkit.Result.NO;
+    }
+});

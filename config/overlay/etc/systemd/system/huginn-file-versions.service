@@ -1,0 +1,26 @@
+[Unit]
+Description=Sunna OS: a snapshot of your files, for Files' Earlier Versions
+ConditionPathIsMountPoint=/home
+After=local-fs.target
+
+[Service]
+Type=oneshot
+Nice=10
+IOSchedulingClass=idle
+ExecStart=/usr/libexec/huginn-snapshot home
+# (narrowed: what it doesn't need, taken away; it runs as root on input from files, disks or the network)
+PrivateTmp=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+LockPersonality=yes
+# it only takes and thins snapshots of /home: no network, no kernel changes, the system read-only
+PrivateNetwork=yes
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_CHOWN

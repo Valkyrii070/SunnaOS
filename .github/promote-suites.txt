@@ -1,0 +1,125 @@
+# The deeper suites promote.yml runs before a commit goes to stable: scripts/tests/<name>.py, one a line.
+#   always    the suite must pass whatever happens (the updater's own: what they cover runs as root on every computer)
+#   (nothing) the suite must pass if it passes on today's stable: nothing that worked may stop working
+# Made on 2026-12-11 from every scripts/tests/*_test.py that passed offscreen on bfe02f5 (Ubuntu 24.04 in WSL): 116 of
+# 145. The other 29 failed there, many for want of something that machine lacks (OpenCV, GTK, GStreamer, a faster
+# clock). Add a suite when it passes.
+osupdate_test always
+osupdate_finish_test always
+osupdate_testswitch_test always
+osupdate_origin_test always
+ubuntu_move_test always
+a11y_test
+animate_lipsync_test
+animate_pro_test
+animate_round2_test
+animate_test
+archives_background_test
+backup_background_test
+backup_inside_test
+books_background_test
+boot_pointer_test
+calendar_alerts_test
+capstone_round1_test
+clips_close_test
+clips_ducking_test
+clips_frame_rate_test
+clips_long_import_test
+clips_playedit_stress_test
+clips_projects_test
+clips_reload_test
+clips_round6_test
+clips_round7_test
+clips_round8_test
+clips_saveframe_stress_test
+clips_text_style_test
+code_debug_test
+code_grammars_test
+code_helper_download_test
+code_intellisense_test
+code_lsp_safety_test
+code_reading_test
+code_round12_test
+code_round13_test
+code_round16_test
+code_round17_test
+code_round20_test
+code_round5_test
+code_round6_test
+code_round7_test
+code_round8_test
+code_search_test
+colour_round_test
+compositor_hw_colour_test
+compositor_round3_test
+corsair_test
+daily_driver_test
+desk_test
+devices_test
+disks_background_test
+easel_layers_menu_test
+easel_round11_test
+easel_round13_test
+easel_round14_test
+easel_round15_test
+easel_round6_test
+easel_round8_test
+easel_round9_test
+easel_subject_test
+everyday_round1_test
+files_unlock_background_test
+fuzz_round3_test
+gamemode_app_test
+godot_manager_test
+greeter_test
+iamf_test
+included_test
+installer_dock_test
+installer_gaps_test
+leftovers_round1_test
+leftovers_round2_test
+lhdc_test
+locker_test
+mail_search_test
+maps_books_save_test
+maps_locate_test
+messages_services_test
+music_albums_test
+named_apps_test
+notes_search_test
+office_inplace_test
+office_round1_test
+passwords_background_test
+phone_discovery_test
+phone_test
+pinentry_test
+pk_test
+pointers_test
+portal_more_test
+promote_workflow_test
+save_helper_test
+scenes_test
+session_clean_restart_test
+sheets_cut_formats_test
+sheets_cut_paste_test
+sheets_grid_test
+sheets_mround_dates_test
+sheets_named_ranges_test
+ship_test
+signin_handover_test
+slides_motion_test
+sound_test
+store_sources_test
+storefront_test
+sun_follow_test
+tempo_game_test
+tempo_gate_test
+tempo_graphic_eq_test
+tempo_live_note_test
+tempo_plugin_host_test
+tempo_round7_test
+writer_docx_borders_test
+writer_md_txt_keep_test
+writer_note_undo_test
+writer_table_widths_test
+writer_track_replace_test

@@ -1,0 +1,22 @@
+[Unit]
+Description=Look for a newer Sunna OS (and the next Ubuntu) and get it ready
+Documentation=file:///usr/share/huginn-apps/huginn_osupdate.py
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=!/run/live/medium
+ConditionPathExists=!/cdrom/casper
+
+[Service]
+Type=oneshot
+# awake while it fetches and installs (going to sleep halfway through apt leaves it to finish later)
+ExecStart=-/usr/bin/systemd-inhibit --what=sleep --mode=block --who="Sunna OS" --why="Getting an update ready" /usr/libexec/huginn-os-update auto
+# (narrowed: what it doesn't need, taken away; it runs as root on input from files, disks or the network)
+PrivateTmp=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+LockPersonality=yes
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=6h

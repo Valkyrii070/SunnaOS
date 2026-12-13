@@ -1,0 +1,10 @@
+f6023a6797e1ba743aaf339e58dcfc08abd690f3 bluez5: fix LHDC v5 encoder setup
+cab3e14d6c4b8fd926b742f6dc9f3adbccbfb8a1 bluez5: allow manual LHDC v5 quality overrides
+33436b157a51267c4759674b07b96d8d53872ee0 bluez5: improve LHDC v5 codec handling
+ec212432f5f946a329eaedb5fcafd04126151ae3 bluez5: add LHDC v5 codec using liblhdcv5
+95da54a482b68475958bbc3fa572a9c20df0df74 1.6.2
+
+Ubuntu's fixes on top, so this matches the libspa-0.2-bluetooth it stands in for (pipewire 1.6.2-1ubuntu1.3,
+debian/patches): bluez5-require-RegisterApplication-support.patch, bluez5-cancel-RegisterApplication-calls-when-
+adapter-goes-away.patch, and from CVE-2026-14330.patch the one hunk in a header these files share (spa_alloca in
+spa/include/spa/utils/defs.h). Ubuntu's other patches are in parts of PipeWire not built here.

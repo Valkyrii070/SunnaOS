@@ -1,0 +1,22 @@
+* text=auto eol=lf
+apps/data/grammars/*.txt -text
+third_party/libiamf/code/AUTHORS.TXT -text
+third_party/libiamf/code/CMakeLists.txt -text
+third_party/libiamf/code/dep_codecs/lib/fdk_aac.license -text
+third_party/libiamf/code/dep_codecs/lib/flac.license -text
+third_party/libiamf/code/dep_codecs/lib/opus.license -text
+third_party/libiamf/code/dep_external/include/wav/dep_wavwriter.h -text
+third_party/libiamf/code/dep_external/src/oar/src/common/dep_wavwriter.c -text
+third_party/libiamf/code/dep_external/src/oar/src/common/dep_wavwriter.h -text
+third_party/libiamf/code/dep_external/src/wav/dep_wavwriter.c -text
+third_party/libiamf/code/dep_external/src/wav/dep_wavwriter.license -text
+third_party/libiamf/code/include/vlogging_tool_sr.h -text
+third_party/libiamf/code/src/iamf_dec/resample.license -text
+third_party/libiamf/code/test/tools/iamfdec/CMakeLists.txt -text
+third_party/libiamf/code/test/tools/iamfdec/include/vlogging_iamfmp4_sr.h -text
+third_party/libiamf/code/test/tools/iamfdec/src/vlogging_iamfmp4_sr.c -text
+
+# Pictures for the README and the social-preview card: left out of GitHub's downloads, so Software Update (which
+# fetches the tree from codeload.github.com) doesn't carry them to every installed system
+docs/screenshots/** export-ignore
+docs/social-preview.jpg export-ignore

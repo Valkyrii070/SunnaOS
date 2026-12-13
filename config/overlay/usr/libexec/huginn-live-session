@@ -1,0 +1,16 @@
+#!/bin/sh
+# The installation drive signs you in by itself: casper-bottom/99huginn_session writes who (the trial account) for
+# Huginn's sign-in service. If that didn't happen (an older initramfs), it's written here, before the service starts.
+# The name is checked as every other writer checks it (an ordinary name, an ordinary account's number), and the file is
+# written whole or not at all.
+conf=/etc/huginn/signin.conf.d/05-live.conf
+[ -f "$conf" ] && exit 0
+user=$(sed -n 's/^export USERNAME="\(.*\)"$/\1/p' /etc/casper.conf 2>/dev/null | head -n 1)
+printf '%s' "$user" | grep -Eq '^[a-z_][a-z0-9_-]{0,31}$' || exit 0
+uid=$(getent passwd "$user" | cut -d: -f3)
+[ -n "$uid" ] && [ "$uid" -ge 999 ] && [ "$uid" -le 59999 ] || exit 0      # (casper's trial account is 999)
+mkdir -p /etc/huginn/signin.conf.d
+tmp=$(mktemp /etc/huginn/signin.conf.d/.05-live.XXXXXX) || exit 0
+printf '[Autologin]\n# The installation drive (huginn-live-session).\nUser=%s\nSession=huginn\nRelogin=true\n' "$user" > "$tmp"
+chmod 644 "$tmp"
+mv -f "$tmp" "$conf"

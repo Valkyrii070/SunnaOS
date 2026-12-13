@@ -1,0 +1,8 @@
+/* What liblhdcv5.so shows the world: the encoder's C entry points, nothing of Rust's. */
+{
+  global:
+    lhdcv5BT_*;
+    lhdcv5_enc_ffi_*;
+  local:
+    *;
+};

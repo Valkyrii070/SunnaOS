@@ -1,0 +1,16 @@
+#!/bin/sh
+# Huginn's Terminal, as the system's terminal (x-terminal-emulator): huginn-terminal [--workdir DIR] [-e COMMAND [ARGS...]]
+dir=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --workdir|-w)
+            # (with nothing after it, shift 2 failed and the loop went round for ever)
+            [ $# -ge 2 ] || { echo "huginn-terminal: $1 needs a folder" >&2; exit 2; }
+            dir="$2"; shift 2 ;;
+        --workdir=*) dir="${1#*=}"; shift ;;
+        -e|-x|--) shift; exec python3 /usr/share/huginn-apps/huginn_app.py terminal ${dir:+"$dir"} --run "$@" ;;
+        -*) echo "huginn-terminal: $1 isn't an option it knows (it takes --workdir DIR and -e COMMAND); left out" >&2; shift ;;
+        *) [ -d "$1" ] && dir="$1"; shift ;;
+    esac
+done
+exec python3 /usr/share/huginn-apps/huginn_app.py terminal ${dir:+"$dir"}

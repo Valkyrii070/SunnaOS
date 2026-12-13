@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Lookout
+GenericName=System Monitor
+X-Huginn-Job=System Monitor
+Comment=See what your computer is doing and end programs
+Keywords=system monitor;task manager;processes;activity;performance;cpu;memory;gpu;end task;kill;
+Exec=python3 /usr/share/huginn-apps/huginn_app.py monitor
+Icon=huginn-monitor
+Categories=System;Monitor;
+StartupWMClass=huginn-monitor

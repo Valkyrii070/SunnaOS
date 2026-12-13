@@ -1,0 +1,104 @@
+{
+ "name": "typescript",
+ "version": "10.0.0",
+ "license": "MIT",
+ "publisher": "vscode",
+ "contributes": {
+  "languages": [
+   {
+    "id": "typescript",
+    "aliases": [
+     "TypeScript",
+     "ts",
+     "typescript"
+    ],
+    "extensions": [
+     ".ts",
+     ".cts",
+     ".mts"
+    ],
+    "firstLine": "^#!.*\\b(deno|bun|ts-node)\\b",
+    "configuration": "./language-configuration.json"
+   },
+   {
+    "id": "typescriptreact",
+    "aliases": [
+     "TypeScript JSX",
+     "TypeScript React",
+     "tsx"
+    ],
+    "extensions": [
+     ".tsx"
+    ],
+    "configuration": "./language-configuration.json"
+   },
+   {
+    "id": "jsonc",
+    "filenames": [
+     "tsconfig.json",
+     "jsconfig.json"
+    ],
+    "filenamePatterns": [
+     "tsconfig.*.json",
+     "jsconfig.*.json",
+     "tsconfig-*.json",
+     "jsconfig-*.json"
+    ]
+   },
+   {
+    "id": "json",
+    "extensions": [
+     ".tsbuildinfo"
+    ]
+   }
+  ],
+  "grammars": [
+   {
+    "language": "typescript",
+    "scopeName": "source.ts",
+    "path": "./syntaxes/TypeScript.tmLanguage.json",
+    "tokenTypes": {
+     "punctuation.definition.template-expression": "other",
+     "entity.name.type.instance.jsdoc": "other",
+     "entity.name.function.tagged-template": "other",
+     "meta.import string.quoted": "other",
+     "variable.other.jsdoc": "other"
+    }
+   },
+   {
+    "language": "typescriptreact",
+    "scopeName": "source.tsx",
+    "path": "./syntaxes/TypeScriptReact.tmLanguage.json",
+    "embeddedLanguages": {
+     "meta.tag.tsx": "jsx-tags",
+     "meta.tag.without-attributes.tsx": "jsx-tags",
+     "meta.tag.attributes.tsx": "typescriptreact",
+     "meta.embedded.expression.tsx": "typescriptreact"
+    },
+    "tokenTypes": {
+     "punctuation.definition.template-expression": "other",
+     "entity.name.type.instance.jsdoc": "other",
+     "entity.name.function.tagged-template": "other",
+     "meta.import string.quoted": "other",
+     "variable.other.jsdoc": "other"
+    }
+   },
+   {
+    "scopeName": "documentation.injection.ts",
+    "path": "./syntaxes/jsdoc.ts.injection.tmLanguage.json",
+    "injectTo": [
+     "source.ts",
+     "source.tsx"
+    ]
+   },
+   {
+    "scopeName": "documentation.injection.js.jsx",
+    "path": "./syntaxes/jsdoc.js.injection.tmLanguage.json",
+    "injectTo": [
+     "source.js",
+     "source.js.jsx"
+    ]
+   }
+  ]
+ }
+}

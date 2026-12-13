@@ -1,0 +1,29 @@
+[Unit]
+Description=Sunna OS: what was chosen while installing (media formats, fonts, drivers, apps, things from Windows)
+Documentation=file:///usr/share/huginn-apps/huginn_first_start.py
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/var/lib/huginn/first-start.json
+# keeps trying while there's no internet (it exits 75 then), every ten minutes
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+# the computer stays awake while it works (idle sleep stopped it midway through installing, seen in a VM);
+# systemd-inhibit hands back its exit status, so 75 (offline) still means "again later"
+ExecStart=/usr/bin/systemd-inhibit --what=sleep --mode=block --who="Sunna OS" --why="Adding what was chosen while installing" /usr/libexec/huginn-first-start
+Restart=on-failure
+RestartSec=10min
+Nice=10
+IOSchedulingClass=idle
+# what it doesn't need, taken away (it installs packages and builds into /usr/local, so the file system stays open)
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

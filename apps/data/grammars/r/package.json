@@ -1,0 +1,31 @@
+{
+ "name": "r",
+ "version": "10.0.0",
+ "license": "MIT",
+ "publisher": "vscode",
+ "contributes": {
+  "languages": [
+   {
+    "id": "r",
+    "extensions": [
+     ".R",
+     ".Rhistory",
+     ".Rprofile",
+     ".rt"
+    ],
+    "aliases": [
+     "R",
+     "r"
+    ],
+    "configuration": "./language-configuration.json"
+   }
+  ],
+  "grammars": [
+   {
+    "language": "r",
+    "scopeName": "source.r",
+    "path": "./syntaxes/r.tmLanguage.json"
+   }
+  ]
+ }
+}

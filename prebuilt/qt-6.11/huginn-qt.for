@@ -1,0 +1,8 @@
+# Huginn's Qt parts (qt/), built for exactly these sources and this Qt.
+sources: 91e2845909a8c53e55906d85a550df549691687abc6b5228632481ea6e60bbf9
+qt: 6.11.2
+theme_sha256: 1bd52d2f20d7ff973062f2ba5f2dfe709a1213fe4d2b40b533f4b515a4a595cb
+style_sha256: 07fbf1d50539c415c43ad7bb2fa5fb239867e0c646718ec5ef21b76e04456b9f
+layershell_sha256: 83f7a4c586842fed7e89e653624275ba00b0a92339166fdb4fe7281266be4fd5
+layershell-qmldir_sha256: 7ebcb2602d86d5fddab7fc6f0fd2ad7e3104dc6fc70da38d2e16e3e0e2eb8e9d
+layershell-types_sha256: 692f81dbd8ee75d2352abdfa3ab1174ecf746febe34ea73ec1513f97bdffc075

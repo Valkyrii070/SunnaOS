@@ -1,0 +1,13 @@
+# Games: the performance overlay and GameMode switches in a game's profile.
+# Steam and its 32-bit libraries are in config/multiarch.list (they need the i386 architecture first). Wine is not in
+# the image; see "Games" in the README.
+mangohud
+gamemode
+# Game Mode at sign-in: Steam's big-screen interface in Valve's gamescope (multiverse), as on SteamOS
+gamescope
+# Steam's performance overlay levels in Game Mode (its quick menu › Performance), drawn by mangoapp
+mangoapp
+# Steam's controller and VR rules (udev): Steam Controller, Steam Deck as a controller, Valve Index, and the hidraw
+# access PlayStation and Switch Pro controllers need in Steam Input. Only a recommend of Steam's libraries, so it
+# wasn't there and those controllers did nothing in Steam.
+steam-devices

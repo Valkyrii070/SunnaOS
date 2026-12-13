@@ -1,0 +1,27 @@
+{
+ "name": "log",
+ "version": "10.0.0",
+ "license": "MIT",
+ "publisher": "vscode",
+ "contributes": {
+  "languages": [
+   {
+    "id": "log",
+    "extensions": [
+     ".log",
+     "*.log.?"
+    ],
+    "aliases": [
+     "Log"
+    ]
+   }
+  ],
+  "grammars": [
+   {
+    "language": "log",
+    "scopeName": "text.log",
+    "path": "./syntaxes/log.tmLanguage.json"
+   }
+  ]
+ }
+}

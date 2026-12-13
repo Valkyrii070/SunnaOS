@@ -1,0 +1,29 @@
+{
+ "name": "sql",
+ "version": "10.0.0",
+ "license": "MIT",
+ "publisher": "vscode",
+ "contributes": {
+  "languages": [
+   {
+    "id": "sql",
+    "extensions": [
+     ".sql",
+     ".dsql"
+    ],
+    "aliases": [
+     "MS SQL",
+     "T-SQL"
+    ],
+    "configuration": "./language-configuration.json"
+   }
+  ],
+  "grammars": [
+   {
+    "language": "sql",
+    "scopeName": "source.sql",
+    "path": "./syntaxes/sql.tmLanguage.json"
+   }
+  ]
+ }
+}

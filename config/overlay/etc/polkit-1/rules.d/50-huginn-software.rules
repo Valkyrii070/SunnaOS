@@ -1,0 +1,10 @@
+// Software from Ubuntu's archive goes in without a password for an administrator signed in at this computer: Code's
+// languages, Huginn AI's helper, apps from the App Store (all through PackageKit, apps/huginn_pk.py). Flatpak's own
+// rule already does the same for apps from Flathub. Only packages Ubuntu signed: an unsigned one
+// (package-install-untrusted) still asks, and so does taking packages out, and everything else an administrator does.
+polkit.addRule(function (action, subject) {
+    if (action.id === "org.freedesktop.packagekit.package-install" && subject.local && subject.active &&
+        subject.isInGroup("sudo")) {
+        return polkit.Result.YES;
+    }
+});

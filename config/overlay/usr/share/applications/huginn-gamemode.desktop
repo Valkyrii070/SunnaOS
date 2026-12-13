@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Game Mode
+Comment=Steam's big-screen interface, like a Steam Deck, with Decky Loader's plugins
+Exec=python3 /usr/share/huginn-apps/huginn_app.py gamemode
+Icon=huginn-gamemode
+Categories=Game;
+Keywords=steam;big picture;deck;gamescope;decky;controller;tv;couch;
+StartupWMClass=huginn-gamemode

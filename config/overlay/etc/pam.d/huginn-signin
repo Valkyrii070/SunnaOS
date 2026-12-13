@@ -1,0 +1,20 @@
+# Huginn's sign-in screen (huginn-signind): a person's own password, then their session.
+# Waits after wrong passwords are huginn-signind's own; anything stronger (pam_faillock) comes from common-auth.
+auth    requisite       pam_nologin.so
+auth    required        pam_succeed_if.so user != root quiet_success
+@include common-auth
+-auth   optional        pam_gnome_keyring.so
+-auth   optional        pam_kwallet5.so
+@include common-account
+# an expired password is changed at the sign-in screen (it asks for a new one), under the system's own rules
+@include common-password
+session [success=ok ignore=ignore module_unknown=ignore default=bad] pam_selinux.so close
+session optional        pam_keyinit.so force revoke
+session required        pam_limits.so
+session required        pam_loginuid.so
+@include common-session
+session [success=ok ignore=ignore module_unknown=ignore default=bad] pam_selinux.so open
+-session optional       pam_gnome_keyring.so auto_start
+-session optional       pam_kwallet5.so auto_start
+session required        pam_env.so
+session required        pam_env.so envfile=/etc/default/locale user_readenv=1

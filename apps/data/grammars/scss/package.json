@@ -1,0 +1,32 @@
+{
+ "name": "scss",
+ "version": "10.0.0",
+ "license": "MIT",
+ "publisher": "vscode",
+ "contributes": {
+  "languages": [
+   {
+    "id": "scss",
+    "aliases": [
+     "SCSS",
+     "scss"
+    ],
+    "extensions": [
+     ".scss"
+    ],
+    "configuration": "./language-configuration.json"
+   }
+  ],
+  "grammars": [
+   {
+    "language": "scss",
+    "scopeName": "source.css.scss",
+    "path": "./syntaxes/scss.tmLanguage.json"
+   },
+   {
+    "scopeName": "source.sassdoc",
+    "path": "./syntaxes/sassdoc.tmLanguage.json"
+   }
+  ]
+ }
+}

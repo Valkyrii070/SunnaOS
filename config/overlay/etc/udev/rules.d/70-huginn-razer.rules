@@ -1,0 +1,14 @@
+# Huginn's Devices app (huginn_razer.py) sets Razer mice, keyboards and docks through one USB interface of each:
+# the person at the computer gets that interface's hidraw node, and nothing else of the device (its other
+# interfaces carry the keys and the pointer, which stay with the system). Before 73-seat-late.rules, which turns
+# "uaccess" into access.
+SUBSYSTEM!="hidraw", GOTO="huginn_razer_end"
+ATTRS{idVendor}!="1532", GOTO="huginn_razer_end"
+IMPORT{builtin}="usb_id"
+# Viper Ultimate (cable, receiver) and its Mouse Dock: interface 0
+ENV{ID_MODEL_ID}=="007a|007b|007e", ENV{ID_USB_INTERFACE_NUM}=="00", TAG+="uaccess"
+# DeathStalker V2 Pro and Pro TKL by their receiver: interface 2
+ENV{ID_MODEL_ID}=="0290|0296", ENV{ID_USB_INTERFACE_NUM}=="02", TAG+="uaccess"
+# …and by cable: interface 3
+ENV{ID_MODEL_ID}=="0292|0298", ENV{ID_USB_INTERFACE_NUM}=="03", TAG+="uaccess"
+LABEL="huginn_razer_end"

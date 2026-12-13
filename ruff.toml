@@ -1,0 +1,38 @@
+# The checks the code is held to (scripts/lint.sh runs them). Bugs (F, E9, B, PLE) and security (S, from bandit).
+# Formatting is not checked: the code's own layout (aligned trailing comments, lines to 160) is kept by hand.
+line-length = 160
+exclude = ["vendor", "work", "out", "compositor"]
+
+[lint]
+select = ["F", "E9", "B", "S", "PLE"]
+# Ruff 0.14.14 reports 1,825 findings without these exceptions in the CI paths.
+# Existing global exceptions by rule:
+# S603 442, S311 393, S607 282, S101 185, B905 85, S110 71, S108 56, B023 54,
+# S324 48, B904 35, B007 32, S310 31, S314 17, B008 9, S112 7, S606 7,
+# S105 5, S104 4, S608 4, S404 0.
+ignore = [
+    "S101",  # assert: the tests are plain scripts
+    "S603", "S607", "S404", "S606",  # running programs: what a desktop does all day; none goes through a shell with outside text
+    "S311",  # random: used for looks and test data; secrets use the secrets module (vault, sharing)
+    "S110", "S112",  # try/except/pass and continue: best-effort desktop integration, each one commented where it matters
+    "S324",  # sha1/md5: names for cache files and calendar ids, never for anything secret
+    "S108",  # /tmp: only as the fallback when XDG_RUNTIME_DIR isn't set (it always is in a session)
+    "S310",  # urlopen: every address comes from the app's own settings or passes a web-only check (feeds, podcasts)
+    "S314",  # ElementTree on outside XML: every such parser refuses DOCTYPE/ENTITY first (feeds, OPML, podcasts)
+    "S608",  # SQL built from strings: only fixed column and table names; every value is a bound parameter
+    "S104",  # 0.0.0.0: one place, asking whether a port is free
+    "S105",  # "password" in a name: the alphabet generated passwords are drawn from
+    "B008", "B905", "B007", "B023", "B904",  # style, or closures used inside the loop that makes them (each one read)
+    # Additional baseline findings with Ruff 0.14.14. Review these rules individually before enabling them.
+    "S103",  # 19 chmod calls, including executable files and read-only test fixtures
+    "F541",  # 27 placeholder-free f-strings, matching the existing flake8 exception
+]
+
+[lint.per-file-ignores]
+"scripts/**" = ["S102", "B018"]  # 2 exec calls, 3 unused expressions
+"apps/huginn_ship.py" = ["S202"]  # 1 archive extraction
+"apps/huginn_vcs.py" = ["S302"]  # 1 marshal load
+"scripts/tests/apps_fuzz.py" = ["S307"]  # 1 eval call
+"scripts/tests/everyday_round1_test.py" = ["S307"]  # 2 eval calls
+"scripts/tests/clips_text_style_test.py" = ["S605"]  # 1 shell command
+"scripts/tests/leftovers_round2_test.py" = ["PLE2502"]  # 1 bidirectional control character in a test fixture

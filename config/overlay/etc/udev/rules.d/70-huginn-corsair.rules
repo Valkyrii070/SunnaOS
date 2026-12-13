@@ -1,0 +1,10 @@
+# Huginn's Devices app (huginn_corsair.py) sets Corsair wireless headsets through their receiver's control
+# interface: the person at the computer gets that interface's hidraw node, and nothing else of the receiver (its
+# sound, and the volume keys on interface 3, stay with the system). Before 73-seat-late.rules, which turns
+# "uaccess" into access.
+SUBSYSTEM!="hidraw", GOTO="huginn_corsair_end"
+ATTRS{idVendor}!="1b1c", GOTO="huginn_corsair_end"
+IMPORT{builtin}="usb_id"
+# Virtuoso Max Wireless's receiver: interface 4
+ENV{ID_MODEL_ID}=="2a02", ENV{ID_USB_INTERFACE_NUM}=="04", TAG+="uaccess"
+LABEL="huginn_corsair_end"

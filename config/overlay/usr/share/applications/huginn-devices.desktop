@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Devices
+GenericName=Gaming Mouse and Keyboard
+Comment=Your gaming mouse, keyboard and dock: lighting, sensitivity and battery
+Exec=python3 /usr/share/huginn-apps/huginn_app.py devices
+Icon=huginn-devices
+Categories=Settings;HardwareSettings;Game;
+Keywords=razer;synapse;mouse;keyboard;rgb;lighting;chroma;dpi;polling;battery;peripheral;gaming;
+StartupWMClass=huginn-devices

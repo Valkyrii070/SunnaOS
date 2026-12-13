@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Sunna OS
+Comment=Sunna OS's desktop
+Exec=/usr/bin/huginn-session
+Type=Application
+DesktopNames=Huginn;GNOME

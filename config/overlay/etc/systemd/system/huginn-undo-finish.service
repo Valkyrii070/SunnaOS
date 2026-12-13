@@ -1,0 +1,21 @@
+[Unit]
+Description=Sunna OS: finish going back to a restore point
+ConditionPathExists=/run/huginn-undone
+After=local-fs.target
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/huginn-snapshot finish
+# (narrowed: what it doesn't need, taken away; it runs as root on input from files, disks or the network)
+PrivateTmp=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+LockPersonality=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

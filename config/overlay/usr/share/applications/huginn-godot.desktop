@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Godot Manager
+Comment=Download Godot's versions, keep them side by side, and open each project in its own
+Exec=python3 /usr/share/huginn-apps/huginn_app.py godot
+Icon=huginn-godot
+Categories=Development;
+Keywords=godot;game engine;gdscript;export templates;game development;
+StartupWMClass=huginn-godot

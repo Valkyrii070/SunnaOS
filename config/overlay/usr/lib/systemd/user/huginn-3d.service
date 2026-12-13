@@ -1,0 +1,16 @@
+[Unit]
+Description=Sunna OS: 3D sound for headphones
+Documentation=file:///usr/share/huginn/spatial/README
+# Switched on and off in Settings › Sound or the Control Centre (huginn_3d.py on|off enables it); it comes and goes
+# with PipeWire.
+After=pipewire.service wireplumber.service pipewire-pulse.service
+Requires=pipewire.service
+PartOf=pipewire.service
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/share/huginn-apps/huginn_3d.py run
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=pipewire.service

@@ -1,0 +1,30 @@
+{
+ "name": "handlebars",
+ "version": "10.0.0",
+ "license": "MIT",
+ "publisher": "vscode",
+ "contributes": {
+  "languages": [
+   {
+    "id": "handlebars",
+    "extensions": [
+     ".handlebars",
+     ".hbs",
+     ".hjs"
+    ],
+    "aliases": [
+     "Handlebars",
+     "handlebars"
+    ],
+    "configuration": "./language-configuration.json"
+   }
+  ],
+  "grammars": [
+   {
+    "language": "handlebars",
+    "scopeName": "text.html.handlebars",
+    "path": "./syntaxes/Handlebars.tmLanguage.json"
+   }
+  ]
+ }
+}

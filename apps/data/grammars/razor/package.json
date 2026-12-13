@@ -1,0 +1,34 @@
+{
+ "name": "razor",
+ "version": "10.0.0",
+ "license": "MIT",
+ "publisher": "vscode",
+ "contributes": {
+  "languages": [
+   {
+    "id": "razor",
+    "extensions": [
+     ".cshtml",
+     ".razor"
+    ],
+    "aliases": [
+     "Razor",
+     "razor"
+    ],
+    "configuration": "./language-configuration.json"
+   }
+  ],
+  "grammars": [
+   {
+    "language": "razor",
+    "scopeName": "text.html.cshtml",
+    "path": "./syntaxes/cshtml.tmLanguage.json",
+    "embeddedLanguages": {
+     "section.embedded.source.cshtml": "csharp",
+     "source.css": "css",
+     "source.js": "javascript"
+    }
+   }
+  ]
+ }
+}

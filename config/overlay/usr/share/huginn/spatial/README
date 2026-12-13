@@ -1,0 +1,21 @@
+Sunna OS: 3D sound for headphones
+==================================
+
+huginn-3d.conf is a PipeWire filter chain: a 7.1.4 sink in which each speaker is heard through a dummy head's two
+ears, from where that speaker would stand (ITU-R BS.2051 System J: front ±30°, centre, sides ±90°, rears ±135°, and
+four up at 45° elevation, ±45° and ±135°). The LFE goes through the centre's. huginn-3d.service (apps/huginn_3d.py)
+runs it, and keeps it in front of headphones only.
+
+huginn-3d-hrir.wav holds those head responses: 22 channels at 48 kHz, 256 taps each. Channel 2k is speaker k's left
+ear and 2k+1 its right, for the speakers FL FR FC SL SR RL RR TFL TFR TRL TRR. It was made by
+scripts/make-huginn-3d.py, which scales all of them by one gain and changes nothing else.
+
+Credit
+------
+The responses are from the SADIE binaural database (Spatial Audio for Domestic Interactive Entertainment),
+University of York, UK: subject 002, a Neumann KU100 dummy head, diffuse-field compensated, 48 kHz.
+https://www.york.ac.uk/sadie-project/
+
+They were taken from the copy Google's Resonance Audio carries (third_party/SADIE_hrtf_database,
+github.com/resonance-audio/resonance-audio, commit 4556a46afd4ffae092aa281bfd072eb0279d3a29). It's licensed under the
+Apache License, Version 2.0: LICENSE-SADIE, beside this file.

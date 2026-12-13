@@ -1,0 +1,8 @@
+# Huginn's lock screen in its own compositor's session: the person's own password (KDE's locker has its own file, kde).
+# It's checked as the person themselves (never root), by huginn_pam.py, so pam_nologin and a root guard aren't needed
+# here as they are at the sign-in screen. Waits after wrong passwords are Huginn's own (five tries, then 30 s doubling
+# to 10 min); anything stronger (pam_faillock) comes from common-auth, as this system configures it.
+@include common-auth
+@include common-account
+# an expired password is changed here (the lock screen asks for a new one), under the system's own rules
+@include common-password

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Sunna OS</vendor>
+  <vendor_url>https://github.com/Valkyrii070/SunnaOS</vendor_url>
+  <action id="org.huginn.os-update">
+    <description>Update Sunna OS itself, or go back to the version before</description>
+    <message>Software Update wants to update Sunna OS: its desktop, its apps and its system files.</message>
+    <icon_name>system-software-update</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/huginn-os-update</annotate>
+  </action>
+</policyconfig>

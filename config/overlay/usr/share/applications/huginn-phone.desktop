@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Bifrost
+GenericName=Phone Link
+X-Huginn-Job=Phone Link
+Comment=Your phone and this computer, working together
+Keywords=phone;iphone;android;kde connect;texts;sms;send to phone;
+Exec=python3 /usr/share/huginn-apps/huginn_app.py phone 
+Icon=huginn-phone
+Categories=Utility;
+StartupWMClass=huginn-phone

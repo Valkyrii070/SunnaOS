@@ -1,0 +1,7 @@
+# The Ubuntu releases this version of Huginn OS is made and checked for, oldest first: name, version, and "lts" for
+# a long-term one. A computer on one of them can move to the next (apps/huginn_release.py; Settings › Software
+# Update). Add a release only once Huginn OS has been checked on it: the move from the one before resolves and keeps
+# everything Huginn OS needs (scripts/tests/ubuntu_move_check.sh), and the tree carries Huginn's Qt parts for its Qt
+# (prebuilt/qt-<version>/: huginn_osupdate.py prebuilt-qt-extra). Every package in config/package-lists must be in
+# every release listed here, since every computer on one of them takes Huginn OS's updates.
+resolute 26.04 lts
