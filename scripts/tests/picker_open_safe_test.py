@@ -666,6 +666,81 @@ try:
         win_pwd.close()
         del eng_pw, eng_pwd
         QCoreApplication.processEvents()
+
+    # ====================================================================================== 8. Contacts
+    check("contacts: old importChoices() backend helper is removed", not hasattr(hmore.Contacts, "importChoices"))
+    check("contacts: unused recent_files() helper is removed from huginn_more", not hasattr(hmore, "recent_files"))
+    ct_qml = (ROOT / "apps" / "qml" / "Contacts.qml").read_text(encoding="utf-8")
+    check("contacts: QML uses Picker.open and has no importChoices sheet",
+          "Picker.open(" in ct_qml and "importChoices" not in ct_qml)
+
+    ctb = hmore.Contacts(demo=False)
+    ct_failed = []
+    ctb.failed.connect(ct_failed.append)
+
+    eng_ct, win_ct, picker_ct, warns_ct = load_page("Contacts.qml", ctb, demo=False)
+    check("contacts: Contacts.qml loads cleanly", win_ct is not None and not warns_ct, warns_ct)
+
+    # Cancel (empty paths) imports nothing
+    picker_ct.next_paths = []
+    win_ct.importContacts()
+    QCoreApplication.processEvents()
+    check("contacts: importContacts opens Picker with vCard filter and cancel changes nothing",
+          len(picker_ct.calls) == 1 and picker_ct.calls[0][0] == "open"
+          and any("*.vcf" in pat for _, pat in picker_ct.calls[0][2])
+          and ctb.count == 0,
+          (picker_ct.calls, ctb.count))
+
+    # --demo works without portal
+    ctb_demo = hmore.Contacts(demo=True)
+    eng_ctd, win_ctd, picker_ctd, warns_ctd = load_page("Contacts.qml", ctb_demo, demo=True)
+    win_ctd.importContacts()
+    QCoreApplication.processEvents()
+    check("contacts: --demo importContacts works without calling Picker",
+          win_ctd is not None and not warns_ctd and len(picker_ctd.calls) == 0,
+          (warns_ctd, picker_ctd.calls))
+
+    # Valid .vcf via Picker imports a contact
+    good_vcf = tmp / "friends.vcf"
+    good_vcf.write_text(
+        "BEGIN:VCARD\nVERSION:3.0\nFN:Ada Lovelace\nEMAIL:ada@example.com\nTEL:+15551234\nEND:VCARD\n",
+        encoding="utf-8",
+    )
+    picker_ct.next_paths = [str(good_vcf)]
+    win_ct.importContacts()
+    QCoreApplication.processEvents()
+    assert ctb._later.settle()
+    check("contacts: valid vCard via Picker adds contact",
+          ctb.count == 1 and ctb.people[0]["name"] == "Ada Lovelace", ctb.people)
+
+    # Hostile files rejected cleanly without modifying contacts
+    empty_vcf = tmp / "empty.vcf"
+    empty_vcf.write_bytes(b"")
+    huge_vcf = tmp / "huge.vcf"
+    with open(huge_vcf, "wb") as fh:
+        os.truncate(fh.fileno(), hmore.Contacts.MAX_VCARD_BYTES + 4096)
+    bin_vcf = tmp / "bin.vcf"
+    bin_vcf.write_bytes(b"BEGIN:VCARD\n\x00\xff\xfe\x00END:VCARD\n")
+    junk_vcf = tmp / "not_a_vcard.txt"
+    junk_vcf.write_text("just a plain note, no vcards here\n", encoding="utf-8")
+    for label, candidate in (
+        ("missing", str(tmp / "nope.vcf")),
+        ("directory", str(bad_dir)),
+        ("empty", str(empty_vcf)),
+        ("over 50 MB", str(huge_vcf)),
+        ("binary/NUL", str(bin_vcf)),
+        ("non-vCard text", str(junk_vcf)),
+    ):
+        ct_failed.clear()
+        added_ct = ctb.importFile(candidate)
+        check(f"contacts: rejects {label} with plain error and no state change",
+              added_ct == 0 and bool(ct_failed) and ctb.count == 1,
+              (label, added_ct, ct_failed, ctb.count))
+
+    win_ct.close()
+    win_ctd.close()
+    del eng_ct, eng_ctd
+    QCoreApplication.processEvents()
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

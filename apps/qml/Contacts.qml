@@ -8,7 +8,7 @@ GlassWindow {
     property string at: ""
     property var one: ({})
     property bool editing: false
-    property var sheet: null                   // { kind: "delete" | "import" }
+    property var sheet: null                   // { kind: "delete" }
     readonly property var kinds: ["mobile", "home", "work"]
     property var flat: {                       // the list as it is drawn: favourites, then a heading before each letter
         var q = query.toLowerCase(), people = Backend.people.filter(function (p) { return q === "" || p.find.indexOf(q) >= 0 }), out = [], last = ""
@@ -19,6 +19,18 @@ GlassWindow {
     }
     readonly property var letters: { var s = {}; Backend.people.forEach(function (p) { s[p.letter] = true }); return s }
     function open(id) { at = id; one = id === "" ? ({}) : Backend.person(id); editing = false }
+    function importContacts() {
+        // Demo mode shows sample people without asking the portal for a real file.
+        if (demo) {
+            toast.say("In demo mode, sample contacts are already shown.", false)
+            return
+        }
+        Picker.open("Import contacts", [["Contacts (vCard)", "*.vcf *.vcard *.VCF *.VCARD"]], function (paths) {
+            if (!paths || paths.length === 0)
+                return
+            Backend.importFile(paths[0])
+        })
+    }
     // the first letter anyone is under: where Tab stops, and the arrows go on from there
     readonly property string firstLetter: "ABCDEFGHIJKLMNOPQRSTUVWXYZ#".split("").find(function (l) { return !!win.letters[l] }) || ""
     function jump(letter) { for (var i = 0; i < flat.length; i++) if (flat[i].head === letter) { list.positionViewAtIndex(i); return } }
@@ -47,7 +59,7 @@ GlassWindow {
             IslandField { id: search; width: 190; placeholder: "Search people"; onTextChanged: win.query = text }
             Seg { icon: "plus"; tip: "New contact"; onClicked: win.startEdit(true) }
             IslandGap {}
-            Seg { text: "Import"; onClicked: win.sheet = { kind: "import", files: Backend.importChoices() } }
+            Seg { text: "Import"; onClicked: win.importContacts() }
             Seg { text: "Export All"; opacity: Backend.count ? 1 : 0.4; onClicked: if (Backend.count) Backend.exportFile(Backend.exportPath(""), "") } },
         Rectangle {   // the index
             visible: Backend.count > 0; x: 14; y: 62; width: 34; height: parent.height - 76; radius: 16; color: Theme.t.island; border.width: 1; border.color: Theme.t.islandLine
@@ -60,23 +72,13 @@ GlassWindow {
         Toast { id: toast; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 18 } },
         Item { anchors.fill: parent; z: 20; visible: win.sheet !== null
             Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons } }
-            Rectangle { id: card; anchors.centerIn: parent; width: 440; radius: 16; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
-                readonly property string kind: win.sheet ? win.sheet.kind : ""
-                height: kind === "import" ? 150 + Math.max(1, choices.count) * 34 : 160
+            Rectangle { id: card; anchors.centerIn: parent; width: 440; height: 160; radius: 16; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 Label { x: 22; y: 20; width: parent.width - 44; font.pixelSize: 16; font.weight: Font.DemiBold; elide: Text.ElideRight
-                    text: card.kind === "delete" ? "Delete " + (win.one.name || "this contact") + "?" : "Import contacts" }
-                Label { visible: card.kind === "delete"; x: 22; y: 52; secondary: true; text: "This can't be undone." }
-                Column { visible: card.kind === "import"; x: 16; y: 52; width: parent.width - 32
-                    Label { x: 6; height: 24; secondary: true; font.pixelSize: 12; width: parent.width - 12; wrapMode: Text.WordWrap
-                        text: choices.count ? "Contact files (.vcf) in Downloads, Documents and on the Desktop:" : "Export contacts from your phone or another app as a .vcf into Downloads, then come back." }
-                    Repeater { id: choices; model: card.kind === "import" ? win.sheet.files : []
-                        Pressable { required property var modelData; width: parent.width; height: 34; radius: 9; onClicked: { var p = modelData.path; var be = Backend; win.sheet = null; be.importFile(p) }
-                            Glyph { x: 10; anchors.verticalCenter: parent.verticalCenter; name: "user"; size: 15 }
-                            Label { x: 36; width: parent.width - 170; elide: Text.ElideMiddle; anchors.verticalCenter: parent.verticalCenter; text: modelData.name }
-                            Label { anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } text: modelData.where + " · " + modelData.when; secondary: true; font.pixelSize: 11 } } } }
+                    text: "Delete " + (win.one.name || "this contact") + "?" }
+                Label { x: 22; y: 52; secondary: true; text: "This can't be undone." }
                 Row { anchors { right: parent.right; rightMargin: 22; bottom: parent.bottom; bottomMargin: 20 } spacing: 8
                     Btn { text: "Cancel"; onClicked: win.sheet = null }
-                    Btn { visible: card.kind === "delete"; danger: true; text: "Delete"; onClicked: { var id = win.at; win.sheet = null; win.open(""); Backend.remove(id) } } } } }
+                    Btn { danger: true; text: "Delete"; onClicked: { var id = win.at; win.sheet = null; win.open(""); Backend.remove(id) } } } } }
     ]
 
     // ---------------- nobody yet
@@ -87,7 +89,7 @@ GlassWindow {
             text: "Add people one at a time, or bring in a .vcf file exported from your phone, Google or Outlook. They stay on this computer, and Messages shows their names instead of numbers." }
         Row { anchors.horizontalCenter: parent.horizontalCenter; spacing: 8
             Btn { primary: true; text: "New Contact"; onClicked: win.startEdit(true) }
-            Btn { text: "Import…"; onClicked: win.sheet = { kind: "import", files: Backend.importChoices() } } } }
+            Btn { text: "Import…"; onClicked: win.importContacts() } } }
 
     // ---------------- faces: everyone as a round portrait under their letter; choosing one opens their card beside them
     readonly property bool showPane: at !== "" || editing

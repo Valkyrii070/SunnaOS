@@ -59,25 +59,6 @@ def ago(stamp: float, now: float = None) -> str:
     return dt.datetime.fromtimestamp(stamp).strftime("%b %-d, %Y" if os.name != "nt" else "%b %d, %Y")
 
 
-def recent_files(suffixes: tuple, limit: int = 6) -> list:
-    """Files of a kind lately saved in Downloads, Documents or on the Desktop: what "import" most likely means."""
-    sp, rows = QStandardPaths, []
-    for where in (sp.DownloadLocation, sp.DocumentsLocation, sp.DesktopLocation):
-        folder = Path(sp.writableLocation(where) or "")
-        try:
-            names = os.listdir(folder) if str(folder) not in ("", ".") else []
-        except OSError:
-            continue
-        for name in names:
-            if name.lower().endswith(suffixes) and not name.startswith("."):
-                try:
-                    stamp = (folder / name).stat().st_mtime
-                except OSError:
-                    continue
-                rows.append({"name": name, "path": str(folder / name), "where": folder.name, "when": ago(stamp), "stamp": stamp})
-    return sorted(rows, key=lambda r: -r["stamp"])[:limit]
-
-
 # ================================================================================================ Passwords
 # Caps untrusted CSV password imports before loading them into memory.
 MAX_PASSWORD_CSV_BYTES = 10 * 1024 * 1024
@@ -1184,18 +1165,52 @@ class Contacts(QObject):
         self._keep()
         self.changed.emit()
 
+    MAX_VCARD_BYTES = 50 * 1024 * 1024  # 50 MB; prevents a huge file from hanging Contacts
+
     @Slot(str, result=int)
     def importFile(self, path: str) -> int:
         """Add the people in a .vcf from a phone or another address book. Someone already here (same name and same
         first number or email) is not added twice."""
-        path = QUrl(path).toLocalFile() if path.startswith("file:") else path
+        if self._demo:
+            return 0
+        raw_path = QUrl(path).toLocalFile() if path.startswith("file:") else path
+        if not raw_path:
+            self.failed.emit("No file was chosen.")
+            return 0
+        target = Path(raw_path)
         try:
-            if Path(path).stat().st_size > 50_000_000:             # (read whole whatever its size: a huge file hung Contacts)
-                self.failed.emit("That file is over 50 MB: it isn't an address book Contacts can read.")
-                return 0
-            new = read_vcards(Path(path).read_text(encoding="utf-8", errors="replace"))
+            st = os.stat(target)
+        except OSError as err:
+            self.failed.emit(f"Couldn't open that file: {err.strerror or err}")
+            return 0
+        if not stat.S_ISREG(st.st_mode):
+            self.failed.emit("Please choose a contacts (.vcf) file, not a folder or device.")
+            return 0
+        if st.st_size == 0:
+            self.failed.emit("That file is empty.")
+            return 0
+        if st.st_size > self.MAX_VCARD_BYTES:
+            self.failed.emit("That file is over 50 MB: it isn't an address book Contacts can read.")
+            return 0
+        try:
+            with open(target, "rb") as fh:
+                raw = fh.read(self.MAX_VCARD_BYTES + 1)
         except OSError as err:
             self.failed.emit(f"Couldn't read that file: {err.strerror or err}")
+            return 0
+        if not raw:
+            self.failed.emit("That file is empty.")
+            return 0
+        if len(raw) > self.MAX_VCARD_BYTES:
+            self.failed.emit("That file is over 50 MB: it isn't an address book Contacts can read.")
+            return 0
+        # Reject binary files early so arbitrary files chosen in the Open window fail cleanly.
+        if b"\x00" in raw:
+            self.failed.emit("That doesn't look like a vCard (.vcf) contacts file.")
+            return 0
+        new = read_vcards(raw.decode("utf-8", errors="replace"))
+        if not new:
+            self.failed.emit("No contacts were found in that file.")
             return 0
 
         def mark(c):
@@ -1213,12 +1228,8 @@ class Contacts(QObject):
         if added:
             self._keep()
         self.changed.emit()
-        self.said.emit(f"{added} added." if added else ("Everyone in that file is already here." if new else "No contacts were found in that file."))
+        self.said.emit(f"{added} added." if added else "Everyone in that file is already here.")
         return added
-
-    @Slot(result="QVariantList")
-    def importChoices(self):
-        return recent_files((".vcf", ".vcard"))
 
     @Slot(str, str, result=bool)
     def exportFile(self, path: str, ident: str) -> bool:
