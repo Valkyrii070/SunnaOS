@@ -52,12 +52,13 @@ Glass {
             Label { text: "ALSO HAPPENING"; font.pixelSize: 11; font.weight: Font.DemiBold; font.letterSpacing: 0.9; color: Theme.t.text_tertiary; bottomPadding: 4 }
             Repeater {
                 model: panel.rest
-                Rectangle {
+                Pressable {
                     id: row
                     required property var modelData
                     readonly property string k: L.kindOf(modelData)
                     width: parent.width; height: 40; radius: 12
-                    color: rowHit.containsMouse ? Theme.t.hover : "transparent"
+                    color: hovered ? Theme.t.hover : "transparent"
+                    onClicked: panel.focusId = row.modelData.id
                     Row {
                         x: 6; spacing: 12; anchors.verticalCenter: parent.verticalCenter
                         LiveRing { visible: row.k === "timer" || row.k === "progress"; width: 30; height: 30; tone: row.modelData.tone || Theme.t.accent
@@ -72,7 +73,6 @@ Glass {
                                 : row.k === "call" ? "Calling" : L.privacy(row.modelData) ? "On" : ""
                         }
                     }
-                    MouseArea { id: rowHit; anchors.fill: parent; hoverEnabled: true; onClicked: panel.focusId = row.modelData.id }
                 }
             }
         }
@@ -86,37 +86,34 @@ Glass {
         visible: list.length > 0
         Repeater {
             model: acts.list
-            Rectangle {
+            Pressable {
                 id: pb
+                name: modelData.label || ""
                 required property var modelData
                 readonly property string t: L.tone(modelData)
                 width: (acts.width - acts.spacing * (acts.list.length - 1)) / Math.max(1, acts.list.length); height: 40; radius: 13
-                color: t === "primary" || t === "go" ? panel.tone : t === "danger" ? Theme.t.danger : (pbHit.containsMouse ? Theme.t.pressed : Theme.t.hover)
+                color: t === "primary" || t === "go" ? panel.tone : t === "danger" ? Theme.t.danger : (hovered ? Theme.t.pressed : Theme.t.hover)
                 readonly property color ink: t === "danger" ? Theme.t.onDanger : t ? "#10142A" : Theme.t.text
-                scale: pbHit.pressed ? Theme.t.pressScale : 1
-                Behavior on scale { NumberAnimation { duration: 100 } }
                 Row { anchors.centerIn: parent; spacing: 7
                     Glyph { visible: !!pb.modelData.glyph; name: pb.modelData.glyph || ""; size: 15; ink: pb.ink; anchors.verticalCenter: parent.verticalCenter }
                     Label { text: pb.modelData.label || ""; color: pb.ink; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter } }
-                MouseArea { id: pbHit; anchors.fill: parent; hoverEnabled: true
-                    onClicked: {
-                        if (pb.modelData.id === "open" && panel.it.source === "board") { var app = Live.openApp(panel.it.id); if (app) panel.openWanted(app) }   // "go to the app"
-                        else Live.act(panel.it.id, pb.modelData.id)
-                    } }
+                onClicked: {
+                    if (pb.modelData.id === "open" && panel.it.source === "board") { var app = Live.openApp(panel.it.id); if (app) panel.openWanted(app) }   // "go to the app"
+                    else Live.act(panel.it.id, pb.modelData.id)
+                }
             }
         }
     }
-    component Round: Rectangle {
+    component Round: Pressable {
         id: rd
+        name: act === "playpause" ? (panel.it.playing ? "Pause" : "Play") : act === "next" ? "Next" : "Previous"
         property string glyph: ""
         property string act: ""
         property bool filled: false
         width: 40; height: width; radius: width / 2
-        color: filled ? panel.tone : (rdHit.containsMouse ? Theme.t.hover : "transparent")
-        scale: rdHit.pressed ? Theme.t.pressScale : 1
-        Behavior on scale { NumberAnimation { duration: 100 } }
+        color: filled ? panel.tone : (hovered ? Theme.t.hover : "transparent")
         Glyph { anchors.centerIn: parent; name: rd.glyph; size: rd.width * 0.42; ink: rd.filled ? "#1A0710" : Theme.t.text }
-        MouseArea { id: rdHit; anchors.fill: parent; hoverEnabled: true; onClicked: Live.act(panel.it.id, rd.act) }
+        onClicked: Live.act(panel.it.id, rd.act)
     }
     component Head: Row {   // the picture, the title and two lines under it
         id: head
@@ -188,9 +185,9 @@ Glass {
             Actions { width: parent.width; list: panel.it.actions || [] }
             Flow { width: parent.width; spacing: 8; visible: (panel.it.replies || []).length > 0 && !panel.it.replied
                 Repeater { model: panel.it.replies || []
-                    Rectangle { required property string modelData; height: 30; width: rl.width + 22; radius: 10; color: chip.containsMouse ? Theme.t.pressed : Theme.t.hover
-                        Label { id: rl; anchors.centerIn: parent; text: parent.modelData; font.pixelSize: 12 }
-                        MouseArea { id: chip; anchors.fill: parent; hoverEnabled: true; onClicked: Live.act(panel.it.id, "reply:" + parent.modelData) } } } }
+                    Pressable { id: chip; required property string modelData; height: 30; width: rl.width + 22; radius: 10; color: hovered ? Theme.t.pressed : Theme.t.hover
+                        onClicked: Live.act(panel.it.id, "reply:" + chip.modelData)
+                        Label { id: rl; anchors.centerIn: parent; text: chip.modelData; font.pixelSize: 12 } } } }
         }
     }
     Component { id: eventView

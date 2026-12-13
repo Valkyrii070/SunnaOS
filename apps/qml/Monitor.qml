@@ -32,6 +32,14 @@ GlassWindow {
     property var open: ({})                      // Apps: unfolded apps, by key
     property var picked: null                    // {kind: "app", key} or {kind: "proc", pid}
     property var menuFor: null                   // {item, x, y}
+    property bool byKeys: false                  // it was opened from the keyboard, which goes into it, and back to the row after
+    function askAbout(row) {                     // a row's menu: it's chosen first, as a click would
+        row.clicked()
+        byKeys = row.activeFocus
+        var at = row.mapToItem(contentItem, row.menuAt.x, row.menuAt.y)
+        menuFor = { item: itemOf(picked), x: at.x, y: at.y }
+    }
+    onMenuForChanged: if (menuFor === null && byKeys) { byKeys = false; backToRow() }
     property var asking: null                    // {item, force}
     property var props: null                     // {title, list}
     property string notice: ""
@@ -73,6 +81,20 @@ GlassWindow {
                 { id: "system", title: "System", rows: order(by.system) }]
     }
     function rowsOf(key) { return order((Backend.rows || []).filter(function (r) { return r.app === key })) }
+    // the one row Tab stops at: what's chosen, or the first
+    readonly property string tabApp: {
+        var showing = []
+        for (var i = 0; i < sections.length; i++)
+            if (sections[i].id !== "system" || showSystem)
+                showing = showing.concat(sections[i].rows.map(function (r) { return r.key }))
+        if (picked && picked.kind === "app" && showing.indexOf(picked.key) >= 0) return picked.key
+        return showing.length ? showing[0] : ""
+    }
+    function unfold(key, yes) {
+        var now = Object.assign({}, open)        // (a new object, or what reads `open` wouldn't hear of it)
+        now[key] = yes
+        open = now
+    }
     readonly property var procRows: order((Backend.rows || []).filter(function (r) { return (everyone || r.mine) && (matches(r.name) || String(r.pid) === win.filter) }))
     function itemOf(sel) {
         if (!sel) return null
@@ -232,9 +254,9 @@ GlassWindow {
                             Item { width: parent.width; height: 34
                                 Label { x: 8; anchors.verticalCenter: parent.verticalCenter; text: sec.modelData.title + "  ·  " + sec.modelData.rows.length
                                     font.pixelSize: 12; font.weight: Font.DemiBold; secondary: true }
-                                Label { visible: sec.modelData.id === "system"; anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                                    text: win.showSystem ? "Hide" : "Show"; color: Theme.t.accent; font.pixelSize: 12
-                                    MouseArea { anchors.fill: parent; anchors.margins: -6; cursorShape: Qt.PointingHandCursor; onClicked: win.showSystem = !win.showSystem } }
+                                Pressable { visible: sec.modelData.id === "system"; anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter }
+                                    width: showWord.width + 12; height: 26; radius: 8; color: "transparent"; cursorShape: Qt.PointingHandCursor; onClicked: win.showSystem = !win.showSystem
+                                    Label { id: showWord; anchors.centerIn: parent; text: win.showSystem ? "Hide" : "Show"; color: Theme.t.accent; font.pixelSize: 12 } }
                                 Label { visible: sec.modelData.id === "system" && !win.showSystem; x: 140; anchors.verticalCenter: parent.verticalCenter
                                     text: "Other users' and the system's own: services, drivers' helpers"; secondary: true; font.pixelSize: 11 } }
                             Repeater {
@@ -244,18 +266,25 @@ GlassWindow {
                                     required property var modelData
                                     readonly property bool unfolded: !!win.open[modelData.key]
                                     width: sec.width
-                                    Pressable {
+                                    PressRow {
                                         id: line
                                         objectName: "app_" + ar.modelData.key
                                         readonly property bool sel: win.picked !== null && win.picked.kind === "app" && win.picked.key === ar.modelData.key
                                         width: parent.width; height: 46; radius: 10
                                         color: sel ? Qt.rgba(win.ink.r, win.ink.g, win.ink.b, 0.22) : (hovered ? Theme.t.hover : "transparent")
                                         border.width: sel ? 1 : 0; border.color: Theme.t.accent
+                                        rowKey: "app:" + ar.modelData.key; activeFocusOnTab: ar.modelData.key === win.tabApp
+                                        rightClick: true
+                                        onClicked: win.picked = { kind: "app", key: ar.modelData.key }
+                                        onMenuAsked: win.askAbout(line)
+                                        onDoubleClicked: win.unfold(ar.modelData.key, !ar.unfolded)
+                                        Keys.onRightPressed: if (ar.modelData.count > 1) win.unfold(ar.modelData.key, true)
+                                        Keys.onLeftPressed: win.unfold(ar.modelData.key, false)
                                         // unfold its processes
                                         Item { x: 4; width: 22; height: parent.height; visible: ar.modelData.count > 1
                                             Glyph { anchors.centerIn: parent; name: ar.unfolded ? "down" : "forward"; size: 11; ink: Theme.t.text_secondary }
                                             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                                                onClicked: { var o = Object.assign({}, win.open); o[ar.modelData.key] = !ar.unfolded; win.open = o } } }
+                                                onClicked: win.unfold(ar.modelData.key, !ar.unfolded) } }
                                         Icon { x: 30 + (ar.modelData.kind === "app" ? 0 : 2); anchors.verticalCenter: parent.verticalCenter; icon: ar.modelData.icon; name: ar.modelData.name
                                             s: ar.modelData.kind === "app" ? 28 : 24; glyph: ar.modelData.kind === "app" ? "" : ar.modelData.kind === "system" ? "shield" : "gear" }
                                         Column { x: 68; width: parent.width - 68 - 4 * 104 - 8; anchors.verticalCenter: parent.verticalCenter; spacing: 1
@@ -268,19 +297,17 @@ GlassWindow {
                                             Cell { text: win.size(ar.modelData.memory); amount: ar.modelData.memory / Math.max(1, win.mem.total || 1) * 6 }
                                             Cell { text: ar.modelData.gpu > 0 ? win.pct(ar.modelData.gpu) : "–"; amount: ar.modelData.gpu / 60; dim: ar.modelData.gpu <= 0 }
                                             Cell { text: ar.modelData.disk > 0 ? win.rate(ar.modelData.disk) : "–"; amount: ar.modelData.disk / 50e6; dim: ar.modelData.disk <= 0 } }
-                                        MouseArea { anchors.fill: parent; anchors.leftMargin: ar.modelData.count > 1 ? 26 : 0; acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                            onClicked: function (m) {
-                                                win.picked = { kind: "app", key: ar.modelData.key }
-                                                if (m.button === Qt.RightButton) { var p = mapToItem(win.contentItem, m.x, m.y); win.menuFor = { item: win.itemOf(win.picked), x: p.x, y: p.y } }
-                                            }
-                                            onDoubleClicked: { var o = Object.assign({}, win.open); o[ar.modelData.key] = !ar.unfolded; win.open = o } }
                                     }
                                     // its processes, unfolded
                                     Repeater {
                                         model: ar.unfolded ? win.rowsOf(ar.modelData.key) : []
-                                        Pressable {
+                                        PressRow {
+                                            id: kid
                                             required property var modelData
                                             readonly property bool sel: win.picked !== null && win.picked.kind === "proc" && win.picked.pid === modelData.pid
+                                            rowKey: "kid:" + modelData.pid; activeFocusOnTab: false; rightClick: true
+                                            onClicked: win.picked = { kind: "proc", pid: modelData.pid }
+                                            onMenuAsked: win.askAbout(kid)
                                             width: ar.width; height: 34; radius: 8
                                             color: sel ? Qt.rgba(win.ink.r, win.ink.g, win.ink.b, 0.18) : (hovered ? Theme.t.hover : "transparent")
                                             Rectangle { x: 44; width: 1; height: parent.height; color: Theme.t.separator }
@@ -291,11 +318,6 @@ GlassWindow {
                                                 Cell { text: win.size(modelData.memory); amount: 0 }
                                                 Cell { text: modelData.gpu > 0 ? win.pct(modelData.gpu) : "–"; amount: 0; dim: true }
                                                 Cell { text: modelData.disk > 0 ? win.rate(modelData.disk) : "–"; amount: 0; dim: true } }
-                                            MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                                onClicked: function (m) {
-                                                    win.picked = { kind: "proc", pid: modelData.pid }
-                                                    if (m.button === Qt.RightButton) { var p = mapToItem(win.contentItem, m.x, m.y); win.menuFor = { item: win.itemOf(win.picked), x: p.x, y: p.y } }
-                                                } }
                                         }
                                     }
                                 }
@@ -322,14 +344,19 @@ GlassWindow {
                 Head { text: "Processor"; key: "cpu" } Head { text: "Memory"; key: "memory" } Head { text: "Graphics"; key: "gpu" } Head { text: "Disk"; key: "disk" }
                 Head { width: 80; text: "Threads"; key: "threads" } }
             Rectangle { y: 40; width: parent.width; height: 1; color: Theme.t.separator }
-            ListView {
+            PressList {
                 id: procList
+                chosen: win.picked && win.picked.kind === "proc" ? win.procRows.findIndex(function (r) { return r.pid === win.picked.pid }) : -1
                 x: 8; y: 44; width: parent.width - 16; height: parent.height - y - 44; clip: true; boundsBehavior: Flickable.StopAtBounds
                 model: win.procRows
                 reuseItems: true
-                delegate: Pressable {
+                delegate: PressRow {
+                    id: proc
                     required property var modelData
                     required property int index
+                    rowKey: "proc:" + modelData.pid; activeFocusOnTab: false; rightClick: true
+                    onClicked: win.picked = { kind: "proc", pid: modelData.pid }
+                    onMenuAsked: win.askAbout(proc)
                     readonly property bool sel: win.picked !== null && win.picked.kind === "proc" && win.picked.pid === modelData.pid
                     width: procList.width; height: 34; radius: 8
                     color: sel ? Qt.rgba(win.ink.r, win.ink.g, win.ink.b, 0.22) : (hovered ? Theme.t.hover : (index % 2 ? (Theme.t.dark ? "#06FFFFFF" : "#06141E28") : "transparent"))
@@ -347,11 +374,6 @@ GlassWindow {
                         Cell { text: modelData.gpu > 0 ? win.pct(modelData.gpu) : "–"; amount: modelData.gpu / 60; dim: modelData.gpu <= 0 }
                         Cell { text: modelData.disk > 0 ? win.rate(modelData.disk) : (modelData.disk < 0 ? "" : "–"); amount: modelData.disk / 50e6; dim: modelData.disk <= 0 }
                         Cell { width: 80; text: modelData.threads; dim: true } }
-                    MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton
-                        onClicked: function (m) {
-                            win.picked = { kind: "proc", pid: modelData.pid }
-                            if (m.button === Qt.RightButton) { var p = mapToItem(win.contentItem, m.x, m.y); win.menuFor = { item: win.itemOf(win.picked), x: p.x, y: p.y } }
-                        } }
                 }
             }
             Footer { anchors.bottom: parent.bottom
@@ -609,6 +631,7 @@ GlassWindow {
     MouseArea { visible: win.menuFor !== null; anchors.fill: parent; z: 19; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: win.menuFor = null }
     Rectangle {
         objectName: "rowMenu"
+        Keys.onEscapePressed: win.menuFor = null
         visible: win.menuFor !== null; z: 20; width: 240; height: menu.height + 10; radius: Theme.t.radiusCard; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
         x: win.menuFor ? Math.max(8, Math.min(win.menuFor.x, parent.width - width - 8)) : 0; y: win.menuFor ? Math.max(8, Math.min(win.menuFor.y, parent.height - height - 8)) : 0
         readonly property var it: win.menuFor ? win.menuFor.item : null
@@ -617,9 +640,10 @@ GlassWindow {
                 model: parent.parent.it ? [[parent.parent.it.kind === "app" ? "End app" : "End process", "x", "end"], [parent.parent.it.paused ? "Resume" : "Pause", parent.parent.it.paused ? "play" : "pause", "pause"],
                                            ["Run in the background (lower priority)", "down", "slow"], ["Normal priority", "up", "normal"],
                                            ["Show program location", "folder", "where"], ["Details", "info", "props"], ["", "", ""], ["Force stop", "trash", "force"]] : []
-                Item { required property var modelData; width: menu.width; height: modelData[0] ? 30 : 9
+                Item { required property var modelData; required property int index; width: menu.width; height: modelData[0] ? 30 : 9
                     Rectangle { visible: !modelData[0]; y: 4; width: parent.width; height: 1; color: Theme.t.separator }
-                    Pressable { visible: modelData[0] !== ""; anchors.fill: parent; radius: Theme.t.radiusControl
+                    PressRow { visible: modelData[0] !== ""; anchors.fill: parent; radius: Theme.t.radiusControl
+                        Component.onCompleted: if (parent.index === 0 && win.byKeys) forceActiveFocus()
                         onClicked: { var it = win.menuFor.item, a = modelData[2]; win.act(a, it); win.menuFor = null }   // (the menu last: this entry goes with it)
                         Glyph { x: 8; anchors.verticalCenter: parent.verticalCenter; name: modelData[1]; size: 14; ink: modelData[2] === "force" ? Theme.t.danger : Theme.t.icon }
                         Label { x: 32; width: parent.width - 40; anchors.verticalCenter: parent.verticalCenter; text: modelData[0]; elide: Text.ElideRight; color: modelData[2] === "force" ? Theme.t.danger : Theme.t.text } } } } }

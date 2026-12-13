@@ -15,7 +15,8 @@ GlassWindow {
     glow: "left"
     flags: Qt.Dialog | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
     property var picked: ({})              // path → true
-    property int anchorRow: -1
+    property int anchorRow: -1             // where a Shift selection starts
+    property int spot: -1                  // the row last chosen: the arrow keys go on from it
     property string ask: ""                // "replace": the name exists already
     property string problem: ""
     property bool making: false            // New Folder's name field is showing
@@ -25,16 +26,18 @@ GlassWindow {
     readonly property bool chips: Chooser.filters.length <= (win.saving ? 2 : 3) && win.width >= 900
     readonly property int strip: Chooser.choices.length > 0 ? 46 : 0      // room for the app's own choices
     onClosing: function (close) { Chooser.cancel() }
-    onVisibleChanged: if (visible) { picked = {}; anchorRow = -1; ask = ""; problem = ""; making = false
-        nameBox.text = Chooser.name; Qt.callLater(function () { if (win.saving) { nameBox.focusIn(); nameBox.input.select(0, win.stem(Chooser.name)) } else listView.forceActiveFocus(); win.requestActivate() }) }
-    Connections { target: Chooser; function onListed() { win.picked = {}; win.anchorRow = -1 }
+    onVisibleChanged: if (visible) { picked = {}; anchorRow = -1; spot = -1; ask = ""; problem = ""; making = false
+        nameBox.text = Chooser.name; Qt.callLater(function () { if (win.saving) { nameBox.focusIn(); nameBox.input.select(0, win.stem(Chooser.name)) } else hands.take(); win.requestActivate() }) }
+    Connections { target: Chooser; function onListed() { win.picked = {}; win.anchorRow = -1; win.spot = -1 }
         function onChanged() { if (win.saving && nameBox.text !== Chooser.name && !nameBox.input.activeFocus) nameBox.text = Chooser.name } }
 
+    readonly property var view: Chooser.grid ? gridView : listView
     function stem(n) { var i = n.lastIndexOf("."); return i > 0 ? i : n.length }
     function pick(i, mods) {
         var r = Chooser.rows[i]
         if (!r) return
         var next = {}
+        spot = i
         if ((mods & Qt.ControlModifier) && Chooser.multiple) {
             for (var k in picked) next[k] = true
             if (next[r.path]) delete next[r.path]; else next[r.path] = true
@@ -124,13 +127,23 @@ GlassWindow {
             visible: !Chooser.grid
             y: win.making ? 52 : 0; x: 44; height: 26
             Repeater { model: [{ key: "name", label: "Name", w: middle.width - 44 - 320 }, { key: "kind", label: "Kind", w: 130 }, { key: "size", label: "Size", w: 80 }, { key: "date", label: "Modified", w: 110 }]
-                Item { required property var modelData; width: modelData.w; height: 26
+                Pressable { required property var modelData; width: modelData.w; height: 26; radius: 6; color: "transparent"; cursorShape: Qt.PointingHandCursor; objectName: "sort-" + modelData.key
+                    name: "Sort by " + modelData.label; onClicked: Chooser.sortBy(modelData.key); onDoubleClicked: clicked()
                     Label { text: parent.modelData.label + (Chooser.sort === parent.modelData.key ? " ▾" : ""); font.pixelSize: 11; font.weight: Font.DemiBold
-                        color: Chooser.sort === parent.modelData.key ? Theme.t.text : Theme.t.text_secondary; anchors.verticalCenter: parent.verticalCenter }
-                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Chooser.sortBy(parent.modelData.key) } } }
+                        color: Chooser.sort === parent.modelData.key ? Theme.t.text : Theme.t.text_secondary; anchors.verticalCenter: parent.verticalCenter } } }
         }
         Label { visible: Chooser.rows.length === 0; anchors.centerIn: parent; secondary: true
             text: Chooser.query ? "Nothing here is called “" + Chooser.query + "”" : Chooser.recent ? "No files used lately" : "This folder is empty" }
+        // has the keyboard until a row does: as the window opens, and after a click (take). The one Tab stop of the files:
+        // Tab comes here and goes straight on to the row last chosen, or the first
+        Item {
+            id: hands; objectName: "hands"
+            property bool quiet: false
+            function take() { quiet = true; forceActiveFocus(); quiet = false }
+            activeFocusOnTab: !(win.activeFocusItem && win.activeFocusItem.isEntry === true)
+            onActiveFocusChanged: if (activeFocus && !quiet && Chooser.rows.length) win.ringOn(Math.max(0, win.spot))
+            Keys.onPressed: function (e) { win.keys(e) }
+        }
         ListView {
             id: listView
             objectName: "list"
@@ -138,15 +151,13 @@ GlassWindow {
             anchors { fill: parent; topMargin: heads.y + 28 }
             clip: true; spacing: 1; boundsBehavior: Flickable.StopAtBounds
             model: Chooser.rows
-            keyNavigationEnabled: false
+            keyNavigationEnabled: false; currentIndex: -1        // (a current row would take the keyboard, and its ring, as the window opens)
+            Accessible.role: Accessible.List; Accessible.name: "Files"
             Keys.onPressed: function (e) { win.keys(e) }
-            delegate: Rectangle {
-                required property var modelData
-                required property int index
+            delegate: Entry {
                 objectName: "row-" + modelData.name
                 width: listView.width; height: 34; radius: 9
-                readonly property bool on: !!win.picked[modelData.path]
-                color: on ? Theme.t.accent : (rh.containsMouse ? Theme.t.hover : (index % 2 ? "transparent" : Qt.alpha(Theme.t.hover, 0.35)))
+                color: on ? Theme.t.accent : (hovered ? Theme.t.hover : (index % 2 ? "transparent" : Qt.alpha(Theme.t.hover, 0.35)))
                 Item { x: 12; width: 22; height: parent.height
                     Glyph { anchors.centerIn: parent; visible: !thumb.visible; name: modelData.glyph; size: 17; ink: parent.parent.on ? Theme.t.onAccent : modelData.dir ? Theme.t.accent : Theme.t.icon }
                     Image { id: thumb; anchors.centerIn: parent; width: 22; height: 22; source: modelData.picture; sourceSize: Qt.size(44, 44); asynchronous: true
@@ -157,9 +168,6 @@ GlassWindow {
                     Label { width: 130; text: modelData.kind; elide: Text.ElideRight; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; color: parent.parent.on ? Theme.t.onAccent : Theme.t.text_secondary }
                     Label { width: 80; text: modelData.sizeText; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; color: parent.parent.on ? Theme.t.onAccent : Theme.t.text_secondary }
                     Label { width: 110; text: modelData.when; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; color: parent.parent.on ? Theme.t.onAccent : Theme.t.text_secondary } }
-                MouseArea { id: rh; anchors.fill: parent; hoverEnabled: true
-                    onClicked: function (m) { listView.forceActiveFocus(); win.pick(index, m.modifiers) }
-                    onDoubleClicked: win.activate(index) }
             }
         }
         GridView {
@@ -168,33 +176,72 @@ GlassWindow {
             visible: Chooser.grid
             anchors { fill: parent; topMargin: win.making ? 52 : 0 }
             clip: true; cellWidth: Math.floor(width / Math.max(1, Math.floor(width / 132))); cellHeight: 132
+            keyNavigationEnabled: false; currentIndex: -1
+            Accessible.role: Accessible.List; Accessible.name: "Files"
             model: Chooser.rows
             Keys.onPressed: function (e) { win.keys(e) }
-            delegate: Item {
-                required property var modelData
-                required property int index
-                width: gridView.cellWidth; height: 132
-                readonly property bool on: !!win.picked[modelData.path]
-                Rectangle { anchors { fill: parent; margins: 5 } radius: 14; color: parent.on ? Qt.alpha(Theme.t.accent, 0.25) : (gh.containsMouse ? Theme.t.hover : "transparent")
+            delegate: Entry {
+                width: gridView.cellWidth; height: 132; radius: 14; color: "transparent"
+                Rectangle { anchors { fill: parent; margins: 5 } radius: 14; color: parent.on ? Qt.alpha(Theme.t.accent, 0.25) : (parent.hovered ? Theme.t.hover : "transparent")
                     border.width: parent.on ? 1.5 : 0; border.color: Theme.t.accent }
                 Item { x: (parent.width - 84) / 2; y: 10; width: 84; height: 84
                     Glyph { anchors.centerIn: parent; visible: big.status !== Image.Ready; name: modelData.glyph; size: 44; ink: modelData.dir ? Theme.t.accent : Theme.t.icon }
                     Image { id: big; anchors.fill: parent; source: modelData.picture; sourceSize: Qt.size(168, 168); asynchronous: true; fillMode: Image.PreserveAspectFit; smooth: true } }
                 Label { x: 8; y: 100; width: parent.width - 16; horizontalAlignment: Text.AlignHCenter; text: modelData.name; elide: Text.ElideMiddle; font.pixelSize: 12 }
-                MouseArea { id: gh; anchors.fill: parent; hoverEnabled: true
-                    onClicked: function (m) { gridView.forceActiveFocus(); win.pick(index, m.modifiers) }
-                    onDoubleClicked: win.activate(index) }
             }
         }
+    }
+    // a file or folder, as a row or a picture: click to choose it (Ctrl and Shift for more), double-click to open it
+    component Entry: Pressable {
+        required property var modelData
+        required property int index
+        readonly property bool on: !!win.picked[modelData.path]
+        readonly property bool isEntry: true
+        activeFocusOnTab: false
+        name: modelData.name + ", " + modelData.kind + (modelData.sizeText ? ", " + modelData.sizeText : "")
+        Accessible.selectable: true; Accessible.selected: on
+        scale: 1
+        onClicked: {
+            if (!activeFocus) hands.take()      // (a click: the arrows work from here, and no row shows the ring)
+            win.pick(index, modifiers)
+        }
+        onDoubleClicked: win.activate(index)
+        Keys.onReturnPressed: function (e) { win.keys(e) }
+        Keys.onEnterPressed: function (e) { win.keys(e) }
+    }
+    // the row an arrow key, Home or End goes to from the one last chosen, or -1 when it's another key or there are none
+    function rowFor(key) {
+        var last = Chooser.rows.length - 1
+        if (last < 0) return -1
+        var inLine = Chooser.grid ? Math.max(1, Math.floor(gridView.width / gridView.cellWidth)) : 1
+        var by
+        if (key === Qt.Key_Home) return 0
+        else if (key === Qt.Key_End) return last
+        else if (key === Qt.Key_Down) by = inLine
+        else if (key === Qt.Key_Up) by = -inLine
+        else if (key === Qt.Key_Right && Chooser.grid) by = 1
+        else if (key === Qt.Key_Left && Chooser.grid) by = -1
+        else return -1
+        if (win.spot < 0) return 0                                    // nothing chosen yet: the first
+        var to = win.spot + by
+        return to < 0 || to > last ? win.spot : to                    // no line above or below: it stays
+    }
+    // the keyboard goes to row i, which shows
+    function goTo(i, mods) { win.pick(i, mods); ringOn(i) }
+    function ringOn(i) {
+        view.positionViewAtIndex(i, ListView.Contain)
+        var row = view.itemAtIndex(i)
+        if (row) row.forceActiveFocus(Qt.TabFocusReason)
     }
     function keys(e) {
         if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) { if (win.pickedPaths.length === 1 && win.one && win.one.dir && !Chooser.directory) Chooser.open(win.one.path); else win.go(); e.accepted = true }
         else if (e.key === Qt.Key_Backspace || (e.key === Qt.Key_Up && (e.modifiers & Qt.AltModifier))) { Chooser.up(); e.accepted = true }
         else if (e.key === Qt.Key_H && (e.modifiers & Qt.ControlModifier)) { Chooser.showHidden(!Chooser.hidden); e.accepted = true }
         else if (e.key === Qt.Key_Escape) { Chooser.cancel(); e.accepted = true }
-        else if (e.key === Qt.Key_Down || e.key === Qt.Key_Up) {
-            var i = Math.max(0, Math.min(Chooser.rows.length - 1, win.anchorRow + (e.key === Qt.Key_Down ? 1 : -1)))
-            win.pick(i, e.modifiers); listView.positionViewAtIndex(i, ListView.Contain); e.accepted = true }
+        else {
+            var to = win.rowFor(e.key)
+            if (to >= 0) { win.goTo(to, e.modifiers & Qt.ShiftModifier); e.accepted = true }
+        }
     }
     Shortcut { sequence: "Escape"; onActivated: Chooser.cancel() }
 
