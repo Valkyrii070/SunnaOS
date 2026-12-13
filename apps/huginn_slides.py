@@ -52,13 +52,37 @@ def picture_uri(path: str, max_side: int = 2400) -> tuple:
     return image_data_uri(path, max_side)
 
 
-def trim_cache(folder: Path, most: int = 512 * 1024 * 1024, days: int = 60) -> None:
-    """The pictures Slides draws from: those unused for two months go, and the oldest past 512 MB (it only grew)."""
+def _valid_picture(path: Path) -> bool:
+    """Whether a cached picture exists, is non-empty and decodes cleanly."""
     try:
-        rows = [(e.stat().st_atime, e.stat().st_size, e) for e in folder.iterdir() if e.is_file()]
+        if not path.is_file() or path.stat().st_size == 0:
+            return False
+    except OSError:
+        return False
+    img = QImage(str(path))
+    return not img.isNull() and img.width() > 0 and img.height() > 0
+
+
+def trim_cache(folder: Path, most: int = 512 * 1024 * 1024, days: int = 60) -> None:
+    """The pictures Slides draws from: those unused for two months go, and the oldest past 512 MB (it only grew).
+    Also sweeps leftover temporary files from crashed Slides windows."""
+    try:
+        entries = [e for e in folder.iterdir() if e.is_file()]
     except OSError:
         return
-    now, total = time.time(), sum(r[1] for r in rows)
+    now = time.time()
+    rows = []
+    for e in entries:
+        try:
+            st = e.stat()
+        except OSError:
+            continue
+        if e.name.startswith(".") and ".saving" in e.name:
+            if now - st.st_mtime > 300:
+                e.unlink(missing_ok=True)
+            continue
+        rows.append((st.st_atime, st.st_size, e))
+    total = sum(r[1] for r in rows)
     for when, size, e in sorted(rows, key=lambda r: r[0]):
         if now - when > days * 86400 or total > most:
             try:
@@ -212,10 +236,12 @@ class Slides(FileList):
         key = hashlib.sha1(json.dumps([{k: v for k, v in item.items() if k not in ("x", "y", "anim", "id", "locked")}, look], sort_keys=True,
                                       default=str).encode()).hexdigest()[:20]
         path = self._cache / f"item-{key}.png"
-        if not path.exists():
+        if not _valid_picture(path):
             try:
-                self._cache.mkdir(parents=True, exist_ok=True)
-                sm.render_item(item, look, 0.6).save(str(path), "PNG")
+                self._cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+                with huginn_store.staged_write(path, mode=0o600, suffix=".saving.png") as tmp:
+                    if not sm.render_item(item, look, 0.6).save(str(tmp), "PNG") or not _valid_picture(tmp):
+                        raise OSError("couldn't render slide item")
             except OSError:
                 return ""
         return path.as_uri()
@@ -224,16 +250,22 @@ class Slides(FileList):
         """Pictures reach the window as files in the cache (named by their content), not as long strings."""
         if not src.startswith("data:") or "," not in src:
             return ""
-        if src in self._files:
-            return self._files[src]
         head, data = src.split(",", 1)
         ext = "jpg" if "jpeg" in head else "gif" if "gif" in head else "png"
         name = hashlib.sha1(data.encode()).hexdigest()[:20] + "." + ext
         path = self._cache / name
-        if not path.exists():
+        if src in self._files and _valid_picture(path):
+            return self._files[src]
+        if not _valid_picture(path):
             try:
-                self._cache.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(base64.b64decode(data))
+                self._cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+                raw = base64.b64decode(data)
+                if not raw:
+                    return ""
+                huginn_store.write_bytes(path, raw, mode=0o600)
+                if not _valid_picture(path):
+                    path.unlink(missing_ok=True)
+                    return ""
             except (OSError, ValueError):
                 return ""
         self._files[src] = path.as_uri()
@@ -1079,10 +1111,15 @@ class Slides(FileList):
         if items is None and data is not None and data.hasImage():
             img = data.imageData()
             if isinstance(img, QImage) and not img.isNull():
+                import shutil
                 import tempfile
-                tmp = Path(tempfile.mkdtemp(prefix="huginn-paste-")) / "picture.png"
-                img.save(str(tmp))
-                return [self.addItem("picture", str(tmp))]
+                tmp_dir = Path(tempfile.mkdtemp(prefix="huginn-paste-"))
+                try:
+                    tmp = tmp_dir / "picture.png"
+                    img.save(str(tmp))
+                    return [self.addItem("picture", str(tmp))]
+                finally:
+                    shutil.rmtree(tmp_dir, ignore_errors=True)
         if items is None and data is not None and data.hasText() and data.text().strip():
             iid = self.addItem("text", "")
             it = self._find(iid)

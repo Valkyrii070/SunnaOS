@@ -95,10 +95,22 @@ OLD_STATE = STATE.parent.parent / "studio" / "state.json"     # from when Tempo 
 # debugging), next time it says what happened, and which plugin it was in. The song itself was saved as you went.
 OPEN_MARK = STATE.parent / "open.json"
 CRASH_LOG = STATE.parent / "crash.log"
+CRASH_RUNS = STATE.parent / "runs"
 
 
-def last_time(mark: Path = OPEN_MARK, log: Path = CRASH_LOG) -> str:
-    """What to say if Tempo didn't close properly last time ("" if it did)."""
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        text = Path(f"/proc/{pid}/stat").read_text(encoding="ascii", errors="replace")
+    except OSError:
+        return False
+    end = text.rfind(")")
+    rest = text[end + 2:].split() if end >= 0 else []
+    return bool(rest) and rest[0] != "Z"
+
+
+def _read_crash(mark: Path, log: Path) -> str:
     if not mark.exists():
         return ""
     try:
@@ -121,6 +133,50 @@ def last_time(mark: Path = OPEN_MARK, log: Path = CRASH_LOG) -> str:
         return (f"Tempo didn't close properly last time, with plugins in the song ({', '.join(names)}). The song was "
                 "saved as you went. If it keeps happening, try the song without them.")
     return "Tempo closed suddenly last time. The song was saved as you went." if here else ""
+
+
+def last_time(mark: Path = None, log: Path = None, *, consume: bool = False) -> str:
+    """What to say if Tempo didn't close properly last time ("" if it did).
+    Each run keeps its own mark and crash log under CRASH_RUNS so a second Tempo window never truncates the first
+    window's crash log or mistakes a still-running window for a crash."""
+    if mark is not None or log is not None:
+        return _read_crash(mark or OPEN_MARK, log or CRASH_LOG)
+    found = ""
+    runs = STATE.parent / "runs"
+    if runs.is_dir():
+        marks = sorted(runs.glob("open-*.json"), key=lambda p: p.stat().st_mtime if p.exists() else 0, reverse=True)
+        for m in marks:
+            rid = m.name[len("open-"):-len(".json")]
+            pid = 0
+            try:
+                pid = int(json.loads(m.read_text(encoding="utf-8")).get("pid") or 0)
+            except (OSError, ValueError, AttributeError, TypeError):
+                pid_s = rid.split("-", 1)[0]
+                pid = int(pid_s) if pid_s.isdigit() else 0
+            if _pid_alive(pid):
+                continue                                      # another Tempo window is still open
+            lg = runs / f"crash-{rid}.log"
+            msg = _read_crash(m, lg)
+            if msg and not found:
+                found = msg
+            if consume:
+                m.unlink(missing_ok=True)
+                lg.unlink(missing_ok=True)
+        if consume:
+            for lg in list(runs.glob("crash-*.log")):
+                rid = lg.name[len("crash-"):-len(".log")]
+                pid_s = rid.split("-", 1)[0]
+                if pid_s.isdigit() and not _pid_alive(int(pid_s)) and not (runs / f"open-{rid}.json").exists():
+                    lg.unlink(missing_ok=True)
+    legacy_mark, legacy_log = STATE.parent / "open.json", STATE.parent / "crash.log"
+    if legacy_mark.exists():
+        msg = _read_crash(legacy_mark, legacy_log)
+        if msg and not found:
+            found = msg
+        if consume:
+            legacy_mark.unlink(missing_ok=True)
+            legacy_log.unlink(missing_ok=True)
+    return found
 COLOURS = {"instrument": "#4FA3FF", "drummer": "#FFC53D", "audio": "#3DDC84", "loop": "#B57BFF", "stack": "#FF8A5B"}
 TEMPLATES = {
     "empty": ("Empty Song", "Start with one instrument.", [("instrument", "grand", "Piano")]),
@@ -3728,13 +3784,18 @@ class Tempo(QObject):
         self.changed.emit()
 
         def work():
+            import huginn_store
             try:
-                out.mkdir(parents=True, exist_ok=True)           # (in the try: a folder that can't be made is said, not stuck)
-                ok = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", v["file"], "-vf", f"fps={rate:g},scale=-2:200", "-q:v", "5", str(out / "f%05d.jpg")],
-                                    capture_output=True, timeout=7200).returncode == 0
-                if ok:
-                    import huginn_store
-                    huginn_store.write_json(out / "done", {"rate": rate, "count": len(list(out.glob("f*.jpg")))}, mode=None)
+                out.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                with huginn_store.locked(out.parent / f".{out.name}", wait=10.0):
+                    if (out / "done").is_file():
+                        ok = True
+                    else:
+                        out.mkdir(parents=True, exist_ok=True)           # (in the try: a folder that can't be made is said, not stuck)
+                        ok = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", v["file"], "-vf", f"fps={rate:g},scale=-2:200", "-q:v", "5", str(out / "f%05d.jpg")],
+                                            capture_output=True, timeout=7200).returncode == 0
+                        if ok:
+                            huginn_store.write_json(out / "done", {"rate": rate, "count": len(list(out.glob("f*.jpg")))}, mode=None)
             except (OSError, subprocess.SubprocessError):
                 ok = False
 
@@ -3778,7 +3839,16 @@ class Tempo(QObject):
             return ""
         k = max(1, min(int(info.get("count", 1)), int(at * float(info.get("rate", 10))) + 1))
         f = d / f"f{k:05d}.jpg"
-        return QUrl.fromLocalFile(str(f)).toString() if f.is_file() else ""
+        try:
+            if f.is_file() and f.stat().st_size > 2:
+                with open(f, "rb") as fh:
+                    if fh.read(2) == b"\xff\xd8":
+                        return QUrl.fromLocalFile(str(f)).toString()
+        except OSError:
+            pass
+        (d / "done").unlink(missing_ok=True)
+        self._make_pictures()
+        return ""
 
     @Slot(float)
     def setVideoOffset(self, seconds: float) -> None:
@@ -4198,19 +4268,40 @@ class Tempo(QObject):
         if dirty:
             self._write()
         self._release_lock()
-        try:
-            OPEN_MARK.unlink(missing_ok=True)                 # (closed properly: nothing to say next time)
-        except OSError:
-            pass
+        cf = getattr(self, "_crash_file", None)
+        if cf is not None:
+            try:
+                if faulthandler.is_enabled():
+                    faulthandler.disable()
+            except Exception:                                  # noqa: BLE001
+                pass
+            try:
+                cf.close()
+            except OSError:
+                pass
+            self._crash_file = None
+        for p in (getattr(self, "_open_mark", None), getattr(self, "_crash_log", None)):
+            if p is not None:
+                try:
+                    p.unlink(missing_ok=True)                 # (closed properly: nothing to say next time)
+                except OSError:
+                    pass
 
     # ---------------------------------------------------------------- after a crash
     def _watch_crashes(self) -> None:
-        said = last_time()
+        global OPEN_MARK, CRASH_LOG
+        said = last_time(consume=True)
         if said:
             QTimer.singleShot(1500, lambda: self.said.emit(said, True))
+        runs = STATE.parent / "runs"
+        self._run_id = f"{os.getpid()}-{uuid.uuid4().hex[:8]}"
+        self._open_mark = runs / f"open-{self._run_id}.json"
+        self._crash_log = runs / f"crash-{self._run_id}.log"
+        OPEN_MARK, CRASH_LOG = self._open_mark, self._crash_log
         try:
-            STATE.parent.mkdir(parents=True, exist_ok=True)
-            self._crash_file = open(CRASH_LOG, "w", encoding="utf-8")   # noqa: SIM115  (open for as long as Tempo is)
+            runs.mkdir(mode=0o700, parents=True, exist_ok=True)
+            fd = os.open(str(self._crash_log), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            self._crash_file = os.fdopen(fd, "w", encoding="utf-8")   # noqa: SIM115  (open for as long as Tempo is)
             faulthandler.enable(file=self._crash_file, all_threads=True)
         except OSError:
             self._crash_file = None
@@ -4236,7 +4327,7 @@ class Tempo(QObject):
             return
         try:
             import huginn_store
-            huginn_store.write_json(OPEN_MARK, {"plugins": names}, mode=None)
+            huginn_store.write_json(self._open_mark, {"pid": os.getpid(), "plugins": names}, mode=0o600)
             self._marked = names
         except OSError:
             pass

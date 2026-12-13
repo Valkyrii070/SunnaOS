@@ -36,6 +36,55 @@ def _fsync_file(path: Path) -> None:
     finally:
         os.close(fd)
 
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    stat_path = Path(f"/proc/{pid}/stat")
+    try:
+        text = stat_path.read_text(encoding="ascii", errors="replace")
+    except OSError:
+        return False
+    end = text.rfind(")")
+    rest = text[end + 2:].split() if end >= 0 else []
+    return bool(rest) and rest[0] != "Z"
+
+
+def _sweep_stale_work(cache_root: Path = None) -> None:
+    """Remove per-window preview and work folders/files left behind by crashed Clips windows."""
+    root = cache_root or CACHE
+    runs = root / "runs"
+    if runs.is_dir():
+        for entry in list(runs.iterdir()):
+            pid_s = entry.name.split("-", 1)[0]
+            if pid_s.isdigit() and int(pid_s) != os.getpid() and not _pid_alive(int(pid_s)):
+                shutil.rmtree(entry, ignore_errors=True)
+    for sub in ("still", "export"):
+        folder = root / sub
+        if not folder.is_dir():
+            continue
+        for entry in list(folder.iterdir()):
+            m = re.match(r"^(?:full|project)-(\d+)-[0-9a-f]+\.mlt$", entry.name)
+            if m and int(m.group(1)) != os.getpid() and not _pid_alive(int(m.group(1))):
+                entry.unlink(missing_ok=True)
+    cutoff = time.time() - 300
+    for sub in ("thumbs", "waves", "proxies", "stab", "smooth"):
+        folder = root / sub
+        if not folder.is_dir():
+            continue
+        for entry in list(folder.rglob(".*")):
+            if not entry.is_file():
+                continue
+            m = re.search(r"\.(\d+)-[0-9a-f]+\.part\.mp4$", entry.name)
+            if m and int(m.group(1)) != os.getpid() and not _pid_alive(int(m.group(1))):
+                entry.unlink(missing_ok=True)
+            elif ".saving" in entry.name:
+                try:
+                    if entry.stat().st_mtime < cutoff:
+                        entry.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
 cv2 = Lazy("cv2")          # brought in when first used (it takes half a second to import); false when it isn't installed
 cv2.warm(2.5)
 try:
@@ -2599,6 +2648,8 @@ class Clips(QObject):
     def __init__(self, demo: bool = False, target=None, provider=None):
         super().__init__()
         self._gone = False                                  # (set once the window has closed: see _post)
+        self._run_id = f"{os.getpid()}-{uuid.uuid4().hex[:8]}"
+        self._work_dir = CACHE / "runs" / self._run_id
         self._back.connect(lambda fn: fn())
         self._frame.connect(self._got_frame)
         self._demo, self._provider = demo, provider
@@ -2640,6 +2691,7 @@ class Clips(QObject):
         if demo:
             self._demo_fill()
         else:
+            _sweep_stale_work()
             self._load()
             if self._load_problem:
                 QTimer.singleShot(0, lambda: self.said.emit(self._load_problem, True))
@@ -2998,11 +3050,23 @@ class Clips(QObject):
             n = 1 if m["kind"] == "image" else 8
             for i in range(n):
                 out = folder / f"{i}.jpg"
-                if not out.exists():
+                good = False
+                try:
+                    good = out.is_file() and out.stat().st_size > 0 and not QImage(str(out)).isNull()
+                except OSError:
+                    good = False
+                if not good:
                     t = 0 if m["kind"] == "image" else m["duration"] * (i + 0.5) / n
-                    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{t:.2f}", "-i", m["path"], "-frames:v", "1", "-vf", "scale=-2:120", str(out)],
-                                   capture_output=True, timeout=60)
-                if out.exists():
+                    try:
+                        with huginn_store.staged_write(out, mode=0o600, suffix=".saving.jpg") as part:
+                            r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{t:.2f}", "-i", m["path"], "-frames:v", "1", "-vf", "scale=-2:120", str(part)],
+                                               capture_output=True, timeout=60)
+                            if r.returncode != 0 or not part.is_file() or part.stat().st_size == 0 or QImage(str(part)).isNull():
+                                raise OSError("thumbnail failed")
+                        good = True
+                    except (OSError, subprocess.SubprocessError):
+                        good = False
+                if good:
                     got.append(QUrl.fromLocalFile(str(out)).toString())
             return got
 
@@ -3026,8 +3090,7 @@ class Clips(QObject):
                     pass
             got = peaks(m["path"])
             if got:                                           # (nothing read isn't kept: it's tried again next time)
-                cache.parent.mkdir(parents=True, exist_ok=True)
-                cache.write_text(json.dumps(got))
+                huginn_store.write_text(cache, json.dumps(got), mode=0o600)
             return got
 
         def done(got):
@@ -3163,11 +3226,18 @@ class Clips(QObject):
             for m in todo:
                 target = proxy_path(m["path"])
                 target.parent.mkdir(parents=True, exist_ok=True)
-                part = target.with_suffix(".part.mp4")
-                r = subprocess.run(proxy_command(m["path"], part), capture_output=True, timeout=7200)
-                if r.returncode == 0 and part.exists():
-                    os.replace(part, target)
-                    done_ids.append((m["id"], str(target)))
+                part = target.with_name(f".{target.stem}.{os.getpid()}-{uuid.uuid4().hex[:8]}.part.mp4")
+                try:
+                    r = subprocess.run(proxy_command(m["path"], part), capture_output=True, timeout=7200)
+                    if r.returncode == 0 and part.is_file() and part.stat().st_size > 0:
+                        _fsync_file(part)
+                        os.replace(part, target)
+                        huginn_store._fsync_dir(target.parent)
+                        done_ids.append((m["id"], str(target)))
+                    else:
+                        part.unlink(missing_ok=True)
+                except (OSError, subprocess.SubprocessError):
+                    part.unlink(missing_ok=True)
             return done_ids
 
         def done(result):
@@ -3457,17 +3527,27 @@ class Clips(QObject):
             return
         size = self._preview_size()
         xml, self._melt_busy = self._xml(*size), True
-        work = CACHE / "still"
+        work = self._work_dir
 
         def make():
-            work.mkdir(parents=True, exist_ok=True)
-            (work / "p.mlt").write_text(xml, encoding="utf-8")
-            out = work / "frame.png"
-            out.unlink(missing_ok=True)
-            subprocess.run(["melt", str(work / "p.mlt"), f"in={n}", f"out={n}", "-consumer", f"avformat:{out}", "vcodec=png", "f=image2", "update=1", "an=1",
-                            f"width={size[0]}", f"height={size[1]}", "sample_aspect_num=1", "sample_aspect_den=1"],
-                           capture_output=True, timeout=60)
-            return QImage(str(out)) if out.exists() else None
+            work.mkdir(parents=True, exist_ok=True, mode=0o700)
+            tag = uuid.uuid4().hex[:8]
+            mlt_path = work / f"p-{tag}.mlt"
+            out = work / f"frame-{tag}.png"
+            try:
+                mlt_path.write_text(xml, encoding="utf-8")
+                done_r = subprocess.run(["melt", str(mlt_path), f"in={n}", f"out={n}", "-consumer", f"avformat:{out}", "vcodec=png", "f=image2", "update=1", "an=1",
+                                         f"width={size[0]}", f"height={size[1]}", "sample_aspect_num=1", "sample_aspect_den=1"],
+                                        capture_output=True, timeout=60)
+                if done_r.returncode != 0 or not out.is_file() or out.stat().st_size == 0:
+                    return None
+                img = QImage(str(out))
+                return None if img.isNull() else img
+            except (OSError, subprocess.SubprocessError):
+                return None
+            finally:
+                mlt_path.unlink(missing_ok=True)
+                out.unlink(missing_ok=True)
 
         def done(img):
             self._melt_busy = False
@@ -4411,18 +4491,23 @@ class Clips(QObject):
         if not vf or self._demo or self._provider is None or self._provider.image.isNull():
             return ""                                        # (an unknown kind is refused before anything is written)
         self._scope_n += 1
-        ask, folder = self._scope_n, CACHE / "scopes"
+        ask, folder = self._scope_n, self._work_dir / "scopes"
         src, out = folder / f"in-{ask}.png", folder / f"{kind}-{ask}.png"
         frame = self._provider.image.copy()
 
         def work():
-            folder.mkdir(parents=True, exist_ok=True)
+            folder.mkdir(parents=True, exist_ok=True, mode=0o700)
             frame.save(str(src))
             try:
-                r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-vf", vf, "-frames:v", "1", "-update", "1", str(out)], capture_output=True, timeout=30)
+                with huginn_store.staged_write(out, mode=0o600, suffix=".saving.png") as part:
+                    r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(src), "-vf", vf, "-frames:v", "1", "-update", "1", str(part)], capture_output=True, timeout=30)
+                    if r.returncode != 0 or not part.is_file() or part.stat().st_size == 0 or QImage(str(part)).isNull():
+                        raise OSError("scope failed")
+                return True
+            except (OSError, subprocess.SubprocessError):
+                return False
             finally:
                 src.unlink(missing_ok=True)
-            return r.returncode == 0 and out.exists()
 
         def done(made):
             if ask != self._scope_n:                         # (a newer one was asked for meanwhile: that one's shown)
@@ -4979,12 +5064,10 @@ class Clips(QObject):
         if not shutil.which("melt") or not self._p["clips"]:
             self.said.emit("There's nothing to listen to yet." if shutil.which("melt") else "Listening needs melt (MLT).", True)
             return
-        work = CACHE / "words"
-        work.mkdir(parents=True, exist_ok=True)
+        work = self._work_dir / f"words-{uuid.uuid4().hex[:8]}"
+        work.mkdir(parents=True, exist_ok=True, mode=0o700)
         (work / "sound.mlt").write_text(self._xml(320, 180, export=True), encoding="utf-8")
         wav, base = work / "sound.wav", work / "words"
-        for f in (wav, base.with_suffix(".srt")):
-            f.unlink(missing_ok=True)
         steps = [("Listening to the film…", ["melt", str(work / "sound.mlt"), "-consumer", f"avformat:{wav}", "vn=1", "ar=16000", "ac=1", "acodec=pcm_s16le"]),
                  ("Writing down what's said…", whisper_command(tool, str(wav), str(base), language))]
         self._words.update(busy=True, step=steps[0][0])
@@ -4993,6 +5076,7 @@ class Clips(QObject):
 
         def next_step(k):
             if gen != self._project_gen:
+                shutil.rmtree(work, ignore_errors=True)
                 return
             if k >= len(steps):
                 return finish()
@@ -5007,6 +5091,7 @@ class Clips(QObject):
             proc.start(steps[k][1][0], steps[k][1][1:])
 
         def fail(log):
+            shutil.rmtree(work, ignore_errors=True)
             if gen != self._project_gen:
                 return
             self._words.update(busy=False, step="", proc=None)
@@ -5020,6 +5105,8 @@ class Clips(QObject):
                 items = parse_captions(base.with_suffix(".srt").read_text(encoding="utf-8", errors="replace"))
             except OSError:
                 items = []
+            finally:
+                shutil.rmtree(work, ignore_errors=True)
             if not items:
                 self.said.emit("No speech was heard.", True)
                 self.changed.emit()
@@ -6134,8 +6221,8 @@ class Clips(QObject):
         if not shutil.which("ffmpeg"):
             self.said.emit("Listening needs ffmpeg.", True)
             return
-        work = CACHE / "heard-work" / m["id"]
-        work.mkdir(parents=True, exist_ok=True)
+        work = self._work_dir / f"heard-{m['id']}-{uuid.uuid4().hex[:8]}"
+        work.mkdir(parents=True, exist_ok=True, mode=0o700)
         wav, base = work / "sound.wav", work / "words"
         for f in (wav, base.with_suffix(".srt")):
             f.unlink(missing_ok=True)
@@ -6159,6 +6246,7 @@ class Clips(QObject):
         gen = self._project_gen                              # (another project opened meanwhile: nothing said there)
 
         def fail(log):
+            shutil.rmtree(work, ignore_errors=True)
             if gen != self._project_gen:
                 return
             self._hearing.discard(mid)
@@ -6173,7 +6261,8 @@ class Clips(QObject):
                 words = word_list(parse_captions(base.with_suffix(".srt").read_text(encoding="utf-8", errors="replace")))
             except OSError:
                 words = []
-            wav.unlink(missing_ok=True)
+            finally:
+                shutil.rmtree(work, ignore_errors=True)
             if not words:
                 if gen == self._project_gen:
                     self.said.emit("No speech was heard.", True)
@@ -6320,7 +6409,7 @@ class Clips(QObject):
         factor = smooth_factor(speed)
         out = smooth_path(src, factor, span)
         SMOOTH.mkdir(parents=True, exist_ok=True)
-        part = out.with_name(out.stem + ".part.mp4")
+        part = out.with_name(f".{out.stem}.{os.getpid()}-{uuid.uuid4().hex[:8]}.part.mp4")
         args = smooth_command(src, str(part), fps, factor, span)
         args[1:1] = ["-progress", "pipe:1", "-nostats"]
         self._smoothing[cid] = 0.0
@@ -6340,16 +6429,28 @@ class Clips(QObject):
         def done(code, _s):
             if gen != self._project_gen:                     # (another project opened: the pictures are kept, by footage)
                 if code == 0 and part.is_file() and part.stat().st_size > 0:
-                    os.replace(part, out)
+                    try:
+                        _fsync_file(part)
+                        os.replace(part, out)
+                        huginn_store._fsync_dir(out.parent)
+                    except OSError:
+                        part.unlink(missing_ok=True)
                 else:
                     part.unlink(missing_ok=True)
                 return
             self._smoothing.pop(cid, None)
             if code == 0 and part.is_file() and part.stat().st_size > 0:
-                os.replace(part, out)
-                self._dirty_xml = True
-                self.said.emit(f"{m.get('name', 'The clip')} is in smooth slow motion.", False)
-                self._show_frame()
+                try:
+                    _fsync_file(part)
+                    os.replace(part, out)
+                    huginn_store._fsync_dir(out.parent)
+                except OSError:
+                    part.unlink(missing_ok=True)
+                    self.said.emit("Couldn't work out the pictures in between; it plays as it was.", True)
+                else:
+                    self._dirty_xml = True
+                    self.said.emit(f"{m.get('name', 'The clip')} is in smooth slow motion.", False)
+                    self._show_frame()
             else:
                 part.unlink(missing_ok=True)
                 self.said.emit("Couldn't work out the pictures in between; it plays as it was.", True)
@@ -6484,3 +6585,4 @@ class Clips(QObject):
             self._save_soon.stop()
             self._save_file()
         self._release_lock()
+        shutil.rmtree(self._work_dir, ignore_errors=True)

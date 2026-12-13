@@ -1125,12 +1125,27 @@ class Editor(QObject):
         song_folder = Path(d.path).parent if d.path else Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "huginn" / "tempo" / "unsaved"
         stem = Path(d.path).stem if d.path else "sound"
         base = stem.split("-edit")[0]
-        target = song_folder / f"{base}-edit-{int(time.time()) % 100000:05d}.wav"
         clip = d.clip
 
         def work(job):
             song_folder.mkdir(parents=True, exist_ok=True, mode=0o700)       # (not the /tmp everyone shares)
-            ed.write_clip(str(target), clip, "wav", SR, 24, 2, progress=job.progress)
+            target = None
+            for _ in range(64):
+                cand = song_folder / f"{base}-edit-{int(time.time()) % 100000:05d}-{uuid.uuid4().hex[:8]}.wav"
+                try:
+                    fd = os.open(str(cand), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+                    os.close(fd)
+                    target = cand
+                    break
+                except FileExistsError:
+                    continue
+            if target is None:
+                raise OSError("couldn't pick a free file name for the edited region")
+            try:
+                ed.write_clip(str(target), clip, "wav", SR, 24, 2, progress=job.progress)
+            except BaseException:
+                target.unlink(missing_ok=True)
+                raise
             return str(target)
 
         def saved(path, error):

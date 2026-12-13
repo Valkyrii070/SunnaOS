@@ -31,9 +31,16 @@ class FileThumb(QQuickImageProvider):
             # keep the cache from growing for ever, and from keeping pictures of photos long gone: none not looked at for
             # 30 days (each use touches its file), and past 5000 the oldest half
             cutoff = time.time() - 30 * 86400
+            stale_tmp = time.time() - 300
             kept = []
-            for f in self._cache.glob("*.png"):
+            for f in self._cache.iterdir() if self._cache.is_dir() else ():
                 try:
+                    if f.name.startswith(".") and ".saving" in f.name:
+                        if f.stat().st_mtime < stale_tmp:
+                            f.unlink(missing_ok=True)
+                        continue
+                    if not f.name.endswith(".png"):
+                        continue
                     if f.stat().st_mtime < cutoff:
                         f.unlink()
                     else:
@@ -62,8 +69,11 @@ class FileThumb(QQuickImageProvider):
         if big and self._last[0] == kept.name:
             return self._last[1]                                   # Qt asks twice when the preview opens; don't decode twice
         if kept.exists() and not big:
-            saved = QImage(str(kept))
-            if not saved.isNull():
+            try:
+                saved = QImage(str(kept)) if kept.stat().st_size > 0 else QImage()
+            except OSError:
+                saved = QImage()
+            if not saved.isNull() and saved.width() > 0 and saved.height() > 0:
                 try:
                     os.utime(kept)                             # (in use: kept past the 30 days)
                 except OSError:
@@ -121,11 +131,13 @@ class FileThumb(QQuickImageProvider):
         painter.end()
         try:
             # pictures of your files are yours alone (the cache was readable by every account here)
+            import huginn_store
             self._cache.mkdir(mode=0o700, parents=True, exist_ok=True)
             if self._cache.stat().st_mode & 0o077:
                 os.chmod(self._cache, 0o700)
-            out.save(str(kept), "PNG")
-            os.chmod(kept, 0o600)
+            with huginn_store.staged_write(kept, mode=0o600, suffix=".saving.png") as tmp:
+                if not out.save(str(tmp), "PNG") or not tmp.is_file() or tmp.stat().st_size == 0 or QImage(str(tmp)).isNull():
+                    raise OSError("couldn't write thumbnail")
         except OSError:
             pass
         return out
