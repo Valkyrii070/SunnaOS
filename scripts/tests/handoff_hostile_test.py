@@ -17,6 +17,7 @@ import threading
 import time
 import traceback
 import zipfile
+import zlib
 from pathlib import Path
 from unittest import mock
 
@@ -421,7 +422,6 @@ def test_media_missing_readonly_file_and_enospc():
         os.chmod(media, 0o700)
 
     # 3. ENOSPC on first file (.png) -> plain error, zero files left in Media
-    # (Note: Media replaced by a regular file triggers an infinite loop in _put_away on FileExistsError; reported separately.)
     came.clear()
     said.clear()
     shutil.rmtree(media)
@@ -435,8 +435,73 @@ def test_media_missing_readonly_file_and_enospc():
         (came, said, list(media.iterdir())),
     )
 
+    # 4. Media is a file, or a link to nothing: mkdir says "it exists" for both, as a name that is taken does
+    for label, put in (
+        ("a regular file", lambda: media.write_bytes(b"MINE")),
+        ("a link to nothing", lambda: media.symlink_to(home / "gone")),
+    ):
+        came.clear()
+        said.clear()
+        shutil.rmtree(media)
+        put()
+        paint_easel(easel.file, "#446688")
+        until(lambda: said or came, 8.0)
+        check(
+            f"Media is {label}: said plainly within seconds, and left as it is",
+            not came and len(said) == 1 and said[0][1] is True and "isn't a folder" in said[0][0]
+            and (media.is_symlink() or media.read_bytes() == b"MINE"),
+            (came, said),
+        )
+        media.unlink()
+        media.mkdir()
+    came.clear()
+    said.clear()
+    paint_easel(easel.file, "#66aa22")
+    check("…and with the folder back, the next save comes in", until(lambda: came, 8.0) and not said, (came, said))
+
     easel.close()
     h.leave()
+
+
+def test_putting_away_always_ends():
+    """Every way of finding no free name comes to an end."""
+    folder, made = home / "crowded", home / "made.bin"
+    folder.mkdir()
+    made.write_bytes(b"new")
+    asked = []
+
+    def always_taken(_src, dst, **_kw):
+        asked.append(dst)
+        if len(asked) > 500:
+            raise SystemExit                                       # (it would go on for ever)
+        raise FileExistsError(17, "File exists")
+
+    with mock.patch.object(hh.huginn_store, "copy_file", side_effect=always_taken):
+        try:
+            hh._put_away("Pic", {".png": made}, folder)
+            how = "nothing"
+        except BaseException as err:                               # noqa: BLE001  (which one is what's checked)
+            how = type(err).__name__
+    check("another program takes every name first: given up after a few", how == "FileExistsError" and len(asked) <= 50, (how, len(asked)))
+
+    for n in ("", " 2", " 3"):
+        (folder / f"Pic (edited{n}).png").write_bytes(b"old")
+    with mock.patch.object(hh, "MOST_VERSIONS", 3, create=True):
+        try:
+            how = hh._put_away("Pic", {".png": made}, folder)
+        except hh.Refused as err:
+            how = str(err)
+    check("every version's name is used: said, and none is written over", "3 versions" in how
+          and all(f.read_bytes() == b"old" for f in folder.iterdir()) and len(list(folder.iterdir())) == 3, how)
+
+    # a WAV that is gigabytes of empty pieces, which take no room on the disk: 8 bytes at a time it took many minutes
+    zeros = home / "zeros.wav"
+    with open(zeros, "wb") as f:
+        f.write(b"RIFF\xff\xff\xff\xffWAVE")
+        f.truncate(200 << 20)
+    t0 = time.monotonic()
+    bad = hh._wav_cut_short(zeros)
+    check("a WAV of nothing but empty pieces is refused at once", bad and time.monotonic() - t0 < 1.0, (bad, time.monotonic() - t0))
 
 
 def test_edits_json_hostile():
@@ -566,7 +631,6 @@ def test_hostile_easel_files():
         # Valid PNG signature + IHDR claiming w x h
         sig = b"\x89PNG\r\n\x1a\n"
         ihdr_data = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
-        import zlib
         ihdr = struct.pack(">I", 13) + b"IHDR" + ihdr_data + struct.pack(">I", zlib.crc32(b"IHDR" + ihdr_data) & 0xFFFFFFFF)
         iend = struct.pack(">I", 0) + b"IEND" + struct.pack(">I", zlib.crc32(b"IEND") & 0xFFFFFFFF)
         return sig + ihdr + (b"\x00" * pad_zeros) + iend
@@ -588,10 +652,17 @@ def test_hostile_easel_files():
         "layers/l1.png": make_fake_png_header(10, 10, pad_zeros=60 * 1024 * 1024),
     })
     # 6. Path traversal in layer id (../../outside)
-    # (Note: manifest.json zip bomb and valid-PNG tEXt zip bomb are omitted until Document.load_easel caps entry reads; reported separately.)
     z_traversal = pack_easel({
         "manifest.json": json.dumps({"format": "huginn-easel", "version": 1, "w": 32, "h": 32, "layers": [{"id": "../../etc/passwd", "kind": "pixel", "name": "L1"}]}),
     })
+    # 7. A sound manifest with 60 MB of padding in it, packed to a few KB
+    sound = {"format": "huginn-easel", "version": 1, "w": 32, "h": 32, "layers": [{"id": "l1", "kind": "pixel", "name": "L1"}]}
+    png = make_png(home / "sound_layer.png", "#336699").read_bytes()
+    z_manifest_bomb = pack_easel({"manifest.json": json.dumps(dict(sound, pad="x" * (60 << 20))), "layers/l1.png": png})
+    # 8. A sound PNG with 50 MB of words in it
+    words = b"tEXt" + b"Comment\0" + b"A" * (50 << 20)
+    text = struct.pack(">I", len(words) - 4) + words + struct.pack(">I", zlib.crc32(words))
+    z_text_bomb = pack_easel({"manifest.json": json.dumps(sound), "layers/l1.png": png[:33] + text + png[33:]})
 
     for label, blob in (
         ("zero canvas 0x0", z_zero),
@@ -600,6 +671,8 @@ def test_hostile_easel_files():
         ("layer PNG claiming 20000x20000", z_huge_layer),
         ("layer PNG 60 MB zip bomb", z_layer_bomb),
         ("layer id path traversal", z_traversal),
+        ("60 MB manifest", z_manifest_bomb),
+        ("layer PNG with a 50 MB tEXt chunk", z_text_bomb),
     ):
         came.clear()
         said.clear()
@@ -661,6 +734,7 @@ try:
         test_project_closed_switched_renamed_midflight,
         test_two_projects_same_item_name,
         test_media_missing_readonly_file_and_enospc,
+        test_putting_away_always_ends,
         test_edits_json_hostile,
         test_hostile_wav_headers,
         test_hostile_easel_files,

@@ -48,6 +48,9 @@ CRASHED_KEPT = 7 * 86400                                          # seconds an e
 LEFT_BEHIND = 30 * 86400                                          # a working copy no open project knows, not saved to for this long, goes
 MOST_EDITS = 50
 MOST_FAMILY = 500
+MOST_VERSIONS = 9999                                              # of one name in one folder
+MOST_CLASHES = 20                                                 # names another program took just before, until it's given up
+MOST_WAV_PIECES = 10_000                                          # before the sound itself; a real one has a handful
 # a WAV is read as that and nothing else: ffmpeg would follow a playlist under that name to other files, or the web
 WAV = ("-protocol_whitelist", "file", "-f", "wav")
 Refused = huginn_dropin.Refused
@@ -366,7 +369,9 @@ def _wav_cut_short(file: Path) -> bool:
         head = f.read(12)
         if head[:4] not in (b"RIFF", b"RF64") or head[8:] != b"WAVE":
             return True
-        while len(part := f.read(8)) == 8:
+        for _piece in range(MOST_WAV_PIECES):                     # (gigabytes of empty ones would take many minutes)
+            if len(part := f.read(8)) < 8:
+                break
             length = struct.unpack("<I", part[4:])[0]
             if part[:4] == b"data":
                 # (all ones: too long for this number, and written elsewhere in the file)
@@ -392,11 +397,14 @@ _EDITED = re.compile(r" \(edited( \d+)?\)$")                      # what a versi
 
 def _put_away(stem: str, files: dict, folder: Path) -> str:
     """Copy files that belong together ({ending: file}) into `folder`, all under one name that is free. Returns the first."""
-    n = 1
-    while True:
+    try:
+        folder.mkdir(parents=True, exist_ok=True)                 # (first: "it exists" below is then about a name in it)
+    except (FileExistsError, NotADirectoryError):
+        raise Refused(f"“{folder}” isn't a folder. Move what is there away, then save once more.") from None
+    clashes = 0
+    for n in range(1, MOST_VERSIONS + 1):
         base = folder / (f"{stem} (edited)" if n == 1 else f"{stem} (edited {n})")
         targets = {base.with_name(base.name + ending): file for ending, file in files.items()}
-        n += 1
         if any(os.path.lexists(t) for t in targets):
             continue
         done = []
@@ -408,8 +416,10 @@ def _put_away(stem: str, files: dict, folder: Path) -> str:
         except BaseException as err:
             for target in done:
                 target.unlink(missing_ok=True)
-            if not isinstance(err, FileExistsError):              # (another program took that name this moment: the next one)
+            clashes += 1
+            if not isinstance(err, FileExistsError) or clashes == MOST_CLASHES:      # (a name taken this moment: the next one)
                 raise
+    raise Refused(f"there are {MOST_VERSIONS:,} versions of it in “{folder}” already. Move some of them away, then save once more.")
 
 
 def _forget(path: str) -> None:
