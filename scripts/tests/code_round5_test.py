@@ -206,9 +206,24 @@ ok("Git output that isn't UTF-8 doesn't break anything", fine is True, fine)
 c._files_cache = None
 c.search("alpha", True, False, False); spin(1500)
 before = len(said)
-ok("replace with a group the pattern lacks: said, nothing changed", c.replaceAll("(alpha)", r"\2", True, True, False) == 0 and len(said) > before and (proj / "s1.txt").read_text() == "alpha beta\n", said[-1:])
+
+
+def replace_all(*a):                                         # (looks, asks, then does it, all in the background: how many places)
+    ready, told = [], []
+    c.replaceReady.connect(ready.append); c.replaceDone.connect(told.append)
+    if c.replacePreview(*a) == "":
+        for _ in range(200):
+            spin(50)
+            if ready and not c.replacing["phase"] and not told:
+                c.replaceAll()
+            if told or (not c.replacing["phase"] and not ready):
+                break
+    return sum(int(r["note"].split()[0]) for r in told[-1]["rows"] if r["group"].startswith("Changed")) if told else 0
+
+
+ok("replace with a group the pattern lacks: said, nothing changed", replace_all("(alpha)", r"\2", True, True, False) == 0 and len(said) > before and (proj / "s1.txt").read_text() == "alpha beta\n", said[-1:])
 c.search("alpha", True, False, False); spin(1500)
-got = c.replaceAll("alpha", "omega", True, False, False)
+got = replace_all("alpha", "omega", True, False, False)
 ok("replace everywhere keeps each file's line endings", got >= 2 and (proj / "s2.txt").read_bytes() == b"omega\r\ngamma\r\n" and (proj / "s1.txt").read_text() == "omega beta\n", got)
 
 shutil.rmtree(home, ignore_errors=True)

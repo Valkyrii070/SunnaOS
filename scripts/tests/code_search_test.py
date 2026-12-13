@@ -117,14 +117,24 @@ if not WINDOW:
     done.clear()
     be.search("enemy", True, False, False)
     wait(lambda: not be._searching, 10)
-    pv = be.replacePreview("enemy", "boss", True, False, False)
+    ready, told = [], []
+    be.replaceReady.connect(ready.append)
+    be.replaceDone.connect(told.append)
+    be.replacePreview("enemy", "boss", True, False, False)
+    wait(lambda: ready)
+    pv = ready[-1] if ready else {"places": 0, "files": 0}
     ok("Replace All in the scope only", pv["places"] == 1 and pv["files"] == 1, pv)
     be.setSearchScope("./src", "", False, True)
     be.search("enemy", False, False, False)
     wait(lambda: not be._searching, 10)
-    n = be.replaceAll("enemy", "boss", False, False, False)
+    ready.clear()
+    be.replacePreview("enemy", "boss", False, False, False)
+    wait(lambda: ready)
+    be.replaceAll()
+    wait(lambda: told)
+    n = told[-1]["title"] if told else ""
     j = next(n for n, d in enumerate(be._docs) if d.path == str(py))
-    ok("…with Preserve Case: enemy → boss and Enemy → Boss in the same line", n == 3 and be._docs[j].text == "boss = Boss()\n" and (proj / "src/Enemy.cs").read_text() == "class Boss {}\n",
+    ok("…with Preserve Case: enemy → boss and Enemy → Boss in the same line", n == "Replaced 3 places in 2 files" and be._docs[j].text == "boss = Boss()\n" and (proj / "src/Enemy.cs").read_text() == "class Boss {}\n",
        (n, be._docs[j].text, (proj / "src/Enemy.cs").read_text()))
     be.leaving()
 

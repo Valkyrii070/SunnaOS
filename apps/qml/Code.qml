@@ -45,6 +45,7 @@ GlassWindow {
     property var trustSheet: null
     Connections { target: win
         function onSheetChanged() {
+            if (!win.sheet && win.replaceTold) Qt.callLater(win.tellReplaced)
             var old = win.trustSheet
             win.trustSheet = win.sheet && win.sheet.trust ? win.sheet : null
             if (old && old !== win.sheet) Backend.dismissTrust()
@@ -120,6 +121,16 @@ GlassWindow {
                  br2: Backend.options.brackets ? (d ? "#179FFF" : "#7B3814") : "" }
     }
     function view() { return docs.itemAt(Backend.current) }
+    // what Replace All did, file by file (waiting its turn behind another sheet)
+    property string replaceWith: ""
+    property var replaceTold: null
+    function tellReplaced() { if (replaceTold && !sheet) { var r = replaceTold; replaceTold = null; ask("replaced", { report: r }) } }
+    // Closing the window while it's still going: it can't say what it did once the window is gone, so it's asked first
+    onClosing: function (c) {
+        if (Backend.replacing.phase !== "working") return
+        c.accepted = false
+        win.sure({ title: "Forge is still replacing", text: "It has done " + Backend.replacing.done + " of " + Backend.replacing.total + " files. Stop after the file it's on, and see which were changed and which weren't?",
+                   button: "Stop", cancel: "Keep Going", act: function () { Backend.replaceStop(); return "" } }) }
     function ask(kind, extra) { var s = extra || {}; s.kind = kind; sheet = s }
     // "Are you sure?" before something that can't be taken back: { title, text, button, danger, act } (act returns
     // why it didn't work, or ""). Asked from another sheet, that sheet comes back afterwards.
@@ -511,6 +522,15 @@ GlassWindow {
             if (win.split && (win.otherTab < 0 || win.otherTab >= Backend.tabs.length || win.otherTab === Backend.current)) win.split = false }
         function onAskProgram(guess) { win.ask("debugprog", { now: guess }) }
         function onResultsShown() { win.showPanel("search") }
+        function onReplaceReady(pv) {
+            if (win.sheet) { toast.say("Press Replace All again to go on.", false); return }
+            win.sure({ title: "Replace " + pv.places + (pv.places === 1 ? " place" : " places") + " in " + pv.files + (pv.files === 1 ? " file?" : " files?"),
+                       text: "With “" + win.replaceWith + "”, in " + pv.names.join(", ") + (pv.files > pv.names.length ? "…" : "") + ". Open files change in their tab (Ctrl+Z undoes it)"
+                             + (pv.closed ? "; the " + pv.closed + " not open are saved, and what they held is kept in their earlier versions." : ".")
+                             + (pv.skipped ? " " + pv.skipped + (pv.skipped === 1 ? " other is" : " others are") + " left as they are: the list afterwards says why." : "")
+                             + (pv.capped ? " The search stopped at 2,000 matches, so there may be more files: search again afterwards." : ""),
+                       button: "Replace All", danger: true, act: function () { return Backend.replaceAll() } }) }
+        function onReplaceDone(report) { win.replaceTold = report; win.tellReplaced() }
         function onAskNetcoredbg() { win.sure({ title: "Debugging C# needs netcoredbg", button: "Fetch It",
             text: "netcoredbg is Samsung's open-source .NET debugger (MIT licence). Forge fetches it from its releases on GitHub, about 10 MB, into Sunna's tools folder. Then press F5 again.",
             act: function () { Backend.getNetcoredbg(); return "" } }) }
@@ -920,13 +940,13 @@ GlassWindow {
             Rectangle { anchors.fill: parent; radius: win.r; color: "#77000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: if (win.sheet && win.sheet.kind === "sure") win.unsure(); else if (win.sheet && win.sheet.kind !== "dirty" && win.sheet.kind !== "clash") win.sheet = null } }
             Rectangle { id: card; anchors.centerIn: parent; radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 readonly property string kind: win.sheet ? win.sheet.kind : ""
-                width: kind === "settle" ? 640 : kind === "move" ? 470 : kind === "deck" ? 580 : kind === "lfs" || kind === "locks" || kind === "reconcile" ? 540 : kind === "diff" ? win.width - 120 : kind === "settings" || kind === "keys" ? Math.min(win.width - 80, 760) : kind === "open" || kind === "langs" || kind === "branches" || kind === "history" || kind === "attach" || kind === "container" ? 560 : kind === "extensions" ? Math.min(win.width - 80, 720) : 470
-                height: kind === "settle" ? Math.min(win.height - 80, 580) : kind === "deck" ? Math.min(win.height - 60, 640) : kind === "move" ? Math.min(win.height - 80, 520) : kind === "lfs" || kind === "locks" || kind === "reconcile" ? Math.min(win.height - 80, 540) : kind === "diff" ? win.height - 100 : kind === "settings" || kind === "keys" || kind === "extensions" ? win.height - 90 : kind === "open" || kind === "langs" || kind === "branches" || kind === "history" || kind === "attach" ? Math.min(win.height - 80, 560) : kind === "container" ? Math.min(win.height - 80, 440) : kind === "dirty" || kind === "clash" || kind === "trash" || kind === "discard" ? 170 : kind === "sure" ? Math.min(win.height - 80, 116 + sureLine.implicitHeight) : kind === "remote" ? 290 : 200
+                width: kind === "settle" ? 640 : kind === "move" ? 470 : kind === "deck" ? 580 : kind === "lfs" || kind === "locks" || kind === "reconcile" || kind === "replaced" ? 540 : kind === "diff" ? win.width - 120 : kind === "settings" || kind === "keys" ? Math.min(win.width - 80, 760) : kind === "open" || kind === "langs" || kind === "branches" || kind === "history" || kind === "attach" || kind === "container" ? 560 : kind === "extensions" ? Math.min(win.width - 80, 720) : 470
+                height: kind === "settle" ? Math.min(win.height - 80, 580) : kind === "deck" ? Math.min(win.height - 60, 640) : kind === "move" ? Math.min(win.height - 80, 520) : kind === "lfs" || kind === "locks" || kind === "reconcile" || kind === "replaced" ? Math.min(win.height - 80, 540) : kind === "diff" ? win.height - 100 : kind === "settings" || kind === "keys" || kind === "extensions" ? win.height - 90 : kind === "open" || kind === "langs" || kind === "branches" || kind === "history" || kind === "attach" ? Math.min(win.height - 80, 560) : kind === "container" ? Math.min(win.height - 80, 440) : kind === "dirty" || kind === "clash" || kind === "trash" || kind === "discard" ? 170 : kind === "sure" ? Math.min(win.height - 80, 116 + sureLine.implicitHeight) : kind === "remote" ? 290 : 200
                 MouseArea { anchors.fill: parent }
                 Label { x: 24; y: 20; width: parent.width - 48; elide: Text.ElideMiddle; font.pixelSize: 17; font.weight: Font.DemiBold
                     text: ({ "open": win.sheet && win.sheet.add ? "Add a folder to the workspace" : "Open a folder", "space": "Save the workspace as a file", "dirty": "Save changes to “" + (win.sheet ? win.sheet.name : "") + "”?", "clash": "This file changed on disk",
                              "new": win.sheet && win.sheet.dir ? "New folder" : "New file", "rename": "Rename “" + (win.sheet ? win.sheet.name : "") + "”",
-                             "trash": "Move “" + (win.sheet ? win.sheet.name : "") + "” to the Trash?", "renamesym": "Rename “" + (win.sheet ? win.sheet.name : "") + "” everywhere", "debugprog": "Which program should be debugged?", "fnbreak": "Stop when which function starts?", "unreal": "Where is Unreal Engine?", "theme": "Which theme file?", "remote": "Open a folder on another computer", "attach": "Attach the debugger to a running program", "extensions": "Extensions", "container": "Open this project in its container", "aiask": win.sheet && win.sheet.mode === "write" ? "What should it write?" : "How should it change?", "run": "What Run does", "discard": "Throw away the changes to “" + (win.sheet ? win.sheet.rel : "") + "”?", "sure": win.sheet && win.sheet.title ? win.sheet.title : "",
+                             "trash": "Move “" + (win.sheet ? win.sheet.name : "") + "” to the Trash?", "renamesym": "Rename “" + (win.sheet ? win.sheet.name : "") + "” everywhere", "debugprog": "Which program should be debugged?", "fnbreak": "Stop when which function starts?", "unreal": "Where is Unreal Engine?", "theme": "Which theme file?", "remote": "Open a folder on another computer", "attach": "Attach the debugger to a running program", "extensions": "Extensions", "container": "Open this project in its container", "aiask": win.sheet && win.sheet.mode === "write" ? "What should it write?" : "How should it change?", "run": "What Run does", "discard": "Throw away the changes to “" + (win.sheet ? win.sheet.rel : "") + "”?", "sure": win.sheet && win.sheet.title ? win.sheet.title : "", "replaced": win.sheet && win.sheet.report ? win.sheet.report.title : "",
                              "langs": win.sheet && win.sheet.mode === "new" ? "New file in…" : "Languages", "branches": "Branches", "lfs": "Large files (Git LFS)", "locks": "Locks", "reconcile": "Changed without Perforce", "settings": "Settings", "keys": "Keyboard Shortcuts", "history": "History of “" + (win.sheet ? win.sheet.name : "") + "”",
                              "diff": (win.sheet ? win.sheet.rel : "") + (win.sheet && win.sheet.staged ? "  ·  staged" : ""),
                              "settle": "Settle the scene “" + (win.sheet ? win.sheet.rel : "") + "”", "move": "Move “" + (win.sheet ? win.sheet.name : "") + "” to…", "deck": "Steam Deck" })[card.kind] || "" }
@@ -1148,6 +1168,16 @@ GlassWindow {
                         readonly property string act: modelData.action.indexOf("add") >= 0 ? "added" : modelData.action.indexOf("delete") >= 0 ? "deleted" : "changed"
                         Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: win.gitLetter(parent.act); color: win.gitInk(parent.act); font.weight: Font.Bold; font.pixelSize: 11 }
                         Label { x: 30; width: parent.width - 40; elide: Text.ElideLeft; anchors.verticalCenter: parent.verticalCenter; text: modelData.path; font.pixelSize: 12 } } }
+                // ---- Replace All, afterwards: what became of each file
+                Label { visible: card.kind === "replaced"; x: 24; y: 52; width: parent.width - 48; wrapMode: Text.WordWrap; font.pixelSize: 12; secondary: true
+                    text: card.kind === "replaced" ? win.sheet.report.text : "" }
+                ListView { id: repList; objectName: "replacedList"; visible: card.kind === "replaced"; x: 24; y: 92; width: parent.width - 48; height: parent.height - 92 - 70; clip: true
+                    boundsBehavior: Flickable.StopAtBounds; model: card.kind === "replaced" ? win.sheet.report.rows : []
+                    section.property: "group"
+                    section.delegate: Label { required property string section; height: 32; verticalAlignment: Text.AlignBottom; bottomPadding: 5; text: section; font.pixelSize: 12; font.weight: Font.DemiBold }
+                    delegate: Column { required property var modelData; width: repList.width; bottomPadding: 6
+                        Label { width: parent.width; elide: Text.ElideLeft; text: modelData.name; font.pixelSize: 12 }
+                        Label { visible: text !== ""; width: parent.width; wrapMode: Text.WordWrap; text: modelData.note; font.pixelSize: 11; secondary: true } } }
                 // ---- the locks on the LFS server: yours to let go of, others' to break if you must
                 Label { visible: card.kind === "locks"; x: 24; y: 52; width: parent.width - 48; wrapMode: Text.WordWrap; font.pixelSize: 12; secondary: true
                     text: Backend.vcs.lockWhy ? "The LFS server didn't answer: " + Backend.vcs.lockWhy : Backend.vcs.locks.length ? "Locked files can only be changed by whoever locked them." : "Nobody has a file locked." }
@@ -1314,7 +1344,7 @@ GlassWindow {
                     Btn { visible: card.kind === "new" && !(win.sheet && win.sheet.dir); text: "In a Language…"; onClicked: win.ask("langs", { mode: "new" }) }
                     Btn { objectName: "settleBtn"; visible: card.kind === "settle" && !win.sheet.why; primary: true; text: "Write the Merged Scene"
                         onClicked: { var s = win.sheet; win.sheet = null; var said = Backend.scenes.settle(s.rel, s.picks || {}); toast.say(said, !/^Settled/.test(said)) } }
-                    Btn { text: card.kind === "sure" && win.sheet.cancel ? win.sheet.cancel : card.kind === "deck" || card.kind === "locks" || card.kind === "diff" || card.kind === "branches" || card.kind === "settings" || card.kind === "keys" || card.kind === "history" || card.kind === "extensions" || card.kind === "langs" && win.sheet.mode !== "new" ? "Done" : "Cancel"; onClicked: { if (card.kind === "sure") win.unsure(false, !!win.sheet.languageTrust); else win.sheet = null } }
+                    Btn { text: card.kind === "sure" && win.sheet.cancel ? win.sheet.cancel : card.kind === "deck" || card.kind === "locks" || card.kind === "replaced" || card.kind === "diff" || card.kind === "branches" || card.kind === "settings" || card.kind === "keys" || card.kind === "history" || card.kind === "extensions" || card.kind === "langs" && win.sheet.mode !== "new" ? "Done" : "Cancel"; onClicked: { if (card.kind === "sure") win.unsure(false, !!win.sheet.languageTrust); else win.sheet = null } }
                     Btn { objectName: "leaveItBtn"; visible: card.kind === "diff" && win.sheet.proposal !== undefined && (Backend.project.proposals[win.sheet.proposal] || {}).state === "waiting"
                         text: "Leave It"; onClicked: { var k = win.sheet.proposal; win.sheet = null; Backend.project.discard(k) } }
                     Btn { objectName: "putInBtn"; visible: card.kind === "diff" && win.sheet.proposal !== undefined && (Backend.project.proposals[win.sheet.proposal] || {}).state === "waiting"; primary: true
@@ -1322,7 +1352,7 @@ GlassWindow {
                     Btn { visible: card.kind === "diff" && !!win.sheet.restore; text: "Go Back to This Version"; onClicked: { var r = win.sheet.restore; win.sheet = null; if (Backend.historyRestore(r.tab, r.id)) toast.say("That version is in the editor. Save to keep it; undo brings back what was here.", false) } }
                     Btn { visible: card.kind === "diff" && !win.sheet.staged && !!win.sheet.canStage; text: "Stage"; onClicked: { Backend.stage(win.sheet.rel); win.sheet = null } }
                     Btn { visible: card.kind === "clash"; text: "Take Theirs"; onClicked: { var t = win.sheet.tab; win.sheet = null; Backend.reload(t) } }
-                    Btn { id: sheetOk; visible: card.kind !== "locks" && card.kind !== "diff" && card.kind !== "langs" && card.kind !== "branches" && card.kind !== "settings" && card.kind !== "keys" && card.kind !== "history" && card.kind !== "attach" && card.kind !== "extensions" && card.kind !== "settle" && card.kind !== "move" && card.kind !== "deck" && !(card.kind === "container" && Backend.container.problem); primary: card.kind !== "trash" && card.kind !== "discard" && !(card.kind === "sure" && win.sheet.danger); danger: card.kind === "trash" || card.kind === "discard" || (card.kind === "sure" && !!win.sheet.danger)
+                    Btn { id: sheetOk; visible: card.kind !== "locks" && card.kind !== "replaced" && card.kind !== "diff" && card.kind !== "langs" && card.kind !== "branches" && card.kind !== "settings" && card.kind !== "keys" && card.kind !== "history" && card.kind !== "attach" && card.kind !== "extensions" && card.kind !== "settle" && card.kind !== "move" && card.kind !== "deck" && !(card.kind === "container" && Backend.container.problem); primary: card.kind !== "trash" && card.kind !== "discard" && !(card.kind === "sure" && win.sheet.danger); danger: card.kind === "trash" || card.kind === "discard" || (card.kind === "sure" && !!win.sheet.danger)
                         text: ({ "reconcile": "Open Them in Perforce", "lfs": win.sheet && win.sheet.on ? "Track These" : "Set Up Git LFS", "open": win.sheet && win.sheet.add ? "Add This Folder" : "Open This Folder", "space": "Write It", "dirty": "Save", "clash": "Keep Mine", "new": "Make", "rename": "Rename", "trash": "Move to Trash", "run": "Use It", "discard": "Throw Away", "sure": win.sheet && win.sheet.button ? win.sheet.button : "OK", "renamesym": "Rename", "debugprog": "Debug", "fnbreak": "Add It", "aiask": "Ask", "unreal": "Use This Folder", "theme": "Use This Theme", "remote": "Connect", "container": "Start It" })[card.kind] || "OK"
                         onClicked: {
                             var s = win.sheet, why = ""
@@ -1417,17 +1447,16 @@ GlassWindow {
                 Row { spacing: 8
                     Label { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 11; secondary: true
                         text: Backend.resultsTitle !== "" ? Backend.resultsTitle : Backend.searching ? "Searching…" : Backend.results.length === 1 ? "1 match" : Backend.results.length ? (Backend.results.length === 1 ? "1 match" : Backend.results.length + (Backend.results.length >= 2000 ? "+" : "") + " matches") : searchBox.text ? "No matches" : "" }
-                    Btn { visible: Backend.results.length > 0 && sReplace.text !== ""; text: "Replace All"; objectName: "replaceAllBtn"
+                    Btn { visible: Backend.results.length > 0 && sReplace.text !== "" && Backend.replacing.phase === "" && !Backend.searching; text: "Replace All"; objectName: "replaceAllBtn"
                         onClicked: {
                             Backend.setSearchScope(sInclude.text, sExclude.text, sOpen.on2, sKeep.on2)
-                            var q = searchBox.text, r = sReplace.text, c = sCase.on2, re = sRe.on2, w = sWord.on2, pv = Backend.replacePreview(q, r, c, re, w)
-                            if (pv.why) { toast.say(pv.why, true); return }
-                            if (!pv.places) { toast.say("Nothing to replace.", false); return }
-                            win.sure({ title: "Replace " + pv.places + (pv.places === 1 ? " place" : " places") + " in " + pv.files + (pv.files === 1 ? " file?" : " files?"),
-                                       text: "With “" + r + "”, in " + pv.names.join(", ") + (pv.files > pv.names.length ? "…" : "") + ". Open files change in their tab (Ctrl+Z undoes it)"
-                                             + (pv.closed ? "; the " + pv.closed + " not open are saved, and what they held is kept in their earlier versions." : "."),
-                                       button: "Replace All", danger: true,
-                                       act: function () { var n = Backend.replaceAll(q, r, c, re, w); toast.say("Replaced " + n + (n === 1 ? " place." : " places."), false); return "" } }) } } } }
+                            win.replaceWith = sReplace.text
+                            var no = Backend.replacePreview(searchBox.text, sReplace.text, sCase.on2, sRe.on2, sWord.on2)
+                            if (no) toast.say(no, true) } } }
+                Row { objectName: "replaceProgress"; visible: Backend.replacing.phase !== ""; width: parent.width; spacing: 8
+                    Label { anchors.verticalCenter: parent.verticalCenter; width: parent.width - repStop.width - 8; elide: Text.ElideMiddle; font.pixelSize: 11
+                        text: (Backend.replacing.phase === "looking" ? "Looking: " : "Replacing: ") + Backend.replacing.done + " of " + Backend.replacing.total + (Backend.replacing.name ? " · " + Backend.replacing.name : "") }
+                    Btn { id: repStop; objectName: "replaceStopBtn"; text: "Cancel"; onClicked: Backend.replaceStop() } } }
             // call or type hierarchy: a tree, a level at a time (shown over the results; × goes back to them)
             Rectangle { id: hierView; objectName: "hierView"; visible: Backend.hierarchy.rows.length > 0; z: 4; anchors.fill: parent; color: "transparent"
                 readonly property var h: Backend.hierarchy

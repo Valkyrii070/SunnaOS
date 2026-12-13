@@ -192,32 +192,39 @@ if not UI:
     k = next(n for n, d in enumerate(c._docs) if d.path.endswith("one.py"))
     c.search("speed", True, False, True)
     until(lambda: not c._searching)
-    pv = c.replacePreview("speed", "velocity", True, False, True)
+    ready, told = [], []
+    c.replaceReady.connect(ready.append)
+    c.replaceDone.connect(told.append)
+
+    def look(*a):
+        ready.clear()
+        c.replacePreview(*a)
+        until(lambda: not c.replacing["phase"])
+        return ready[-1] if ready else {}
+
+    def do():
+        told.clear()
+        c.replaceAll()
+        until(lambda: told)
+        return told[-1] if told else {"title": "", "rows": []}
+    pv = look("speed", "velocity", True, False, True)
     ok("H-17 Replace All says first how many places, in how many files, how many not open", pv["places"] == 3 and pv["files"] == 2 and pv["closed"] == 1, pv)
-    ok("H-7 a replacement naming a group the pattern hasn't: nothing changes anywhere", c.replacePreview("sp(e)ed", r"\2", True, True, False)["why"] != ""
-       and c.replaceAll("sp(e)ed", r"\2", True, True, False) == 0 and (r / "two.py").read_text() == "speed = 3\n")
+    ok("H-7 a replacement naming a group the pattern hasn't: nothing changes anywhere", look("sp(e)ed", r"\2", True, True, False) == {}
+       and any("a group the pattern doesn't have" in s for s in said) and (r / "two.py").read_text() == "speed = 3\n")
     v0 = c._docs[k].version
-    n = c.replaceAll("speed", "velocity", True, False, True)
-    ok("…otherwise every place, counted as it really changed", n == 3 and (r / "two.py").read_text() == "velocity = 3\n" and c._docs[k].text == "velocity = 1\nvelocity += 2\n", n)
+    look("speed", "velocity", True, False, True)
+    n = do()["title"]
+    ok("…otherwise every place, counted as it really changed", n == "Replaced 3 places in 2 files" and (r / "two.py").read_text() == "velocity = 3\n" and c._docs[k].text == "velocity = 1\nvelocity += 2\n", n)
     ok("…an open file changes in its tab (a version on, its helper told), not on disk", c._docs[k].version > v0 and k in c._pending and (r / "one.py").read_text().startswith("speed"))
     ok("…a closed one saved, with what it held kept", any(more.history_read(str(r / "two.py"), h["id"]) == "speed = 3\n" for h in more.history_list(str(r / "two.py"))))
     c.search("velocity", True, False, True)
     until(lambda: not c._searching)
     c._docs[k].text = c._docs[k].saved
     (r / "two.py").write_text("velocity = 3  # changed elsewhere\n")
-    import huginn_code as _h
-    orig = _h.Doc.load
-
-    def stale_load(self):                                    # (read, then changed on disk before Forge writes it)
-        orig(self)
-        if self.path.endswith("two.py"):
-            self.mtime -= 5
-    _h.Doc.load = stale_load
-    said.clear()
-    n = c.replaceAll("velocity", "v", True, False, True)
-    _h.Doc.load = orig
+    n = look("velocity", "v", True, False, True) and do()
+    n = n or told[-1]
     ok("…a closed file that changed on disk meanwhile isn't written over, and isn't counted", "changed elsewhere" in (r / "two.py").read_text()
-       and any("two.py" in s for s in said), (n, said[-2:]))
+       and any(x["name"] == "two.py" and "changed on disk" in x["note"] for x in n["rows"]), n)
 
     # ---------------------------------------------------------------- H-8: saving in a folder that takes no new files
     ro = T / "rofolder"

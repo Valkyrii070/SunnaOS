@@ -639,8 +639,12 @@ got = []
 c.searchDone.connect(lambda: got.append(1))
 c.search("42", True, False, False); wait(lambda: not c.searching and got, 20)
 ok("search looks in every folder, and names where", sorted({r["path"] for r in c.results}) == ["engine/src/core.c", "game/scripts/player.py", "tools/bake.py"], c.results)
-n = c.replaceAll("42", "43", True, False, False)
-ok("replace in all reaches each folder's file", n == 3 and (tools / "bake.py").read_text() == "ANSWER = 43\n" and c.textOf(tab("player.py")) == "SPEED = 43\n" and c.textOf(tab("core.c")).count("43") == 1, n)
+ready, told = [], []
+c.replaceReady.connect(ready.append); c.replaceDone.connect(told.append)
+c.replacePreview("42", "43", True, False, False); wait(lambda: ready, 20)
+c.replaceAll(); wait(lambda: told, 20)
+n = told[-1]["title"] if told else ""
+ok("replace in all reaches each folder's file", n == "Replaced 3 places in 3 files" and (tools / "bake.py").read_text() == "ANSWER = 43\n" and c.textOf(tab("player.py")) == "SPEED = 43\n" and c.textOf(tab("core.c")).count("43") == 1, n)
 c.saveAll(); spin(100)
 c.toggle(str(tools))
 ok("a folder's heading folds it shut, and open again", not any(r["name"] == "bake.py" for r in c.tree) and (c.toggle(str(tools)), any(r["name"] == "bake.py" for r in c.tree))[1])

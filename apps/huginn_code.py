@@ -4,6 +4,7 @@ completions, live problems and go-to-definition.
 
 Opening a file when Code is already running hands it to the open window (one Code at a time)."""
 import base64
+import bisect
 import fnmatch
 import hashlib
 import itertools
@@ -1868,6 +1869,64 @@ def search_files(root: Path, query: str, case: bool, regex: bool, word: bool, ca
     return hits
 
 
+# -------------------------------------------------------------------------------- replacing in a file that isn't open
+CHANGED_SINCE = "It changed on disk after it was searched. Search again to see it as it is now."
+
+
+class LeftAlone(Exception):
+    """Why a file was deliberately not touched, in words for the person."""
+
+
+def file_stamp(st: os.stat_result) -> tuple:
+    return st.st_mtime_ns, st.st_ctime_ns, st.st_size
+
+
+def replace_in_file(path: str, stamp: tuple, edits_of, write: bool) -> int:
+    """Make `edits_of(text)` ([[start, end, text]]) in a file, whole or not at all, and return how many. Every byte outside
+    the edits stays as it was: the encoding, the byte-order mark and each line's own ending. Raises LeftAlone when it
+    shouldn't be touched (it isn't as `stamp` says any more, say) and OSError when it couldn't be saved. `write` False: only
+    look, with the same checks. `path` has no links in it (Path.resolve), so one put there since shows as a change."""
+    def same() -> None:
+        try:
+            now = os.lstat(path)
+        except FileNotFoundError as err:
+            raise LeftAlone("It isn't there any more.") from err
+        if file_stamp(now) != stamp:
+            raise LeftAlone(CHANGED_SINCE)
+    same()
+    if os.lstat(path).st_nlink > 1:
+        raise LeftAlone("It's a hard link: the same file under another name too. Open it to change it.")
+    d = Doc(path)
+    d.load()
+    if d.binary or d.read_only:
+        raise LeftAlone(d.why)
+    data = Path(path).read_bytes()
+    mark = d.wide or (b"\xef\xbb\xbf" if d.bom else b"")
+    try:
+        raw = data[len(mark):].decode(d.encoding)
+    except UnicodeDecodeError as err:                         # (not what was read a moment ago)
+        raise LeftAlone(CHANGED_SINCE) from err
+    same()
+    edits = edits_of(d.text)
+    if not edits:
+        raise LeftAlone("There's nothing to replace in it.")
+    ends = [m.start() - k for k, m in enumerate(re.finditer("\r\n", raw))]     # where d.text has one letter for the file's two
+    out, at = [], 0
+    for a, b, t in edits:
+        out += [raw[at:a + bisect.bisect_left(ends, a)], t.replace("\n", "\r\n") if d.crlf else t]
+        at = b + bisect.bisect_left(ends, b)
+    try:
+        data = mark + "".join(out + [raw[at:]]).encode(d.encoding)
+    except UnicodeEncodeError as err:
+        raise LeftAlone(f"The new text has letters this file's encoding ({d.encoding}) can't hold.") from err
+    if write:
+        if not more.history_kept(path, d.text):
+            raise LeftAlone("What it holds now couldn't be kept in its earlier versions first (it's over 2 MB, or there's no room).")
+        same()
+        huginn_store.write_bytes(path, data, mode=None, preserve_mode=True)
+    return len(edits)
+
+
 # ============================================================================================ the app
 VCS_EMPTY = {"lfs": {}, "locks": {}, "lockWhy": "", "p4": None, "p4files": [], "p4changes": [], "p4why": "", "busy": ""}
 
@@ -1882,6 +1941,9 @@ class Code(QObject):
     highlighted = Signal(int, int, "QVariantList")  # tab, the asking's number, [[offset, length]…]: each use of the name at the cursor
     hoverText = Signal(int, str)
     searchDone = Signal()
+    replaceChanged = Signal()     # how far a Replace All in the project is
+    replaceReady = Signal("QVariantMap")          # what it would do, for the window to ask first
+    replaceDone = Signal("QVariantMap")           # what it did: {title, text, rows: [{group, name, note}]}
     said = Signal(str, bool)
     shown = Signal()
     _back = Signal(object)
@@ -1902,6 +1964,10 @@ class Code(QObject):
         self._user, self._proj, self._hide, self._launch_list, self._theme = {}, {}, [], [], {}
         self._places, self._closed = {}, []                      # where the cursor was in each file; the tabs closed, latest last
         self._results, self._searching, self._query = [], False, ""
+        self._searched = {}                                      # {a file the search found: its stamp then, or None if it was changing}
+        self._asked = ()
+        self._rep = {"phase": "", "done": 0, "total": 0, "name": ""}      # Replace All: "looking", then (once agreed to) "working"
+        self._rep_plan, self._rep_thread, self._rep_stop, self._rep_told = None, None, threading.Event(), None
         self._branch, self._changes, self._git = "", [], False
         self._servers, self._server_note = {}, {}
         self._lsp_trust_wait = None
@@ -1987,6 +2053,9 @@ class Code(QObject):
         else:
             self._restore_last()
         self._bring_back()
+        told = self._state.pop("replaced", None)                 # a Replace All that Forge closing stopped: what it did
+        if isinstance(told, dict) and not self._demo:
+            QTimer.singleShot(1500, self, lambda: self.replaceDone.emit(told))
 
     # ---------------------------------------------------------------- remembering
     def _load_state(self) -> None:
@@ -3483,6 +3552,7 @@ def advice(sky: Sky) -> str:
     changes = Property("QVariantList", lambda self: self._changes, notify=changed)
     results = Property("QVariantList", lambda self: self._results, notify=searchDone)
     searching = Property(bool, lambda self: self._searching, notify=searchDone)
+    replacing = Property("QVariantMap", lambda self: self._rep, notify=replaceChanged)
     size = Property(int, lambda self: self._size, notify=changed)
     wrap = Property(bool, lambda self: self._wrap, notify=changed)
     busy = Property(str, lambda self: self._busy, notify=changed)
@@ -4479,7 +4549,8 @@ def advice(sky: Sky) -> str:
     @Slot(str, bool, bool, bool)
     def search(self, query: str, case: bool, regex: bool, word: bool) -> None:
         self._query = query
-        self._results_title = ""
+        self._asked = asking = (query, case, regex, word)
+        self._results_title, self._searched = "", {}
         if not self._root or not query.strip():
             self._results, self._searching = [], False
             self.searchDone.emit()
@@ -4514,6 +4585,7 @@ def advice(sky: Sky) -> str:
         names = {self._name_of(p): p for p in mine}
 
         def go():
+            began = time.time_ns()
             if tops:                                               # a workspace: every folder, each file named under its folder
                 hits = []
                 for name, top in tops:
@@ -4531,99 +4603,224 @@ def advice(sky: Sky) -> str:
                 for h in hits:
                     order.setdefault(h["path"], len(order))
                 hits.sort(key=lambda h: (order[h["path"]], h["line"], h["col"]))
+            stamps, at = {}, dict(tops)
+            for rel in {h["path"] for h in hits} - set(names):     # each file as it was when it was searched, for Replace All
+                head, _, rest = rel.partition("/")
+                try:
+                    st = os.stat(at[head] / rest if tops else root / rel)
+                    stamps[rel] = None if began <= st.st_ctime_ns <= time.time_ns() else file_stamp(st)      # (changed during the search)
+                except (OSError, KeyError):
+                    stamps[rel] = None
 
             def done():
-                if asked != self._query:
+                if asking is not self._asked:                 # (asked again since: the same words in another folder, say)
                     return
-                self._results, self._searching = hits, False
+                self._results, self._searching, self._searched = hits, False, stamps
                 self.searchDone.emit()
             self._back.emit(done)
         threading.Thread(target=go, daemon=True).start()
 
-    def _replace_plan(self, query: str, replacement: str, case: bool, regex: bool, word: bool):
-        """What Replace All would do, worked out before anything changes: ([(path, tab or -1, Doc, [[start, end,
-        text]])], places, why). Any problem with the pattern or the replacement stops it here, with nothing done."""
+    # ---------------------------------------------------------------- Replace All in the project
+    # Two goes in the background, one at a time: looking (every file read, the places counted), then, once the window has
+    # asked, working (each file saved whole or not at all). Stopping is between files, never inside one.
+    def _replace_at(self, phase: str, done: int = 0, total: int = 0, name: str = "") -> None:
+        self._rep = {"phase": phase, "done": done, "total": total, "name": name}
+        self.replaceChanged.emit()
+
+    def _replace_start(self, phase: str, total: int, work) -> None:
+        self._rep_stop, self._rep_said = threading.Event(), 0.0
+        self._replace_at(phase, 0, total)
+        self._rep_thread = threading.Thread(target=work, args=(self._rep_stop,), daemon=True)
+        self._rep_thread.start()
+
+    def _replace_step(self, stop, phase: str, done: int, total: int, name: str) -> None:
+        """From the worker: how far it is, a few times a second."""
+        now = time.monotonic()
+        if done and now - self._rep_said < 0.1:
+            return
+        self._rep_said = now
+        self._back.emit(lambda: self._replace_at(phase, done, total, name) if self._rep["phase"] == phase and stop is self._rep_stop else None)
+
+    @Slot(str, str, bool, bool, bool, result=str)
+    def replacePreview(self, query: str, replacement: str, case: bool, regex: bool, word: bool) -> str:
+        """Work out what replacing in every file the last search found would do, changing nothing; replaceReady has the
+        answer, for the window to ask first. Returns why it can't start, or ""."""
+        if self._rep["phase"]:
+            return "A replace is already running."
+        if self._searching:
+            return "The search is still going. Try again when it's done."
+        self._rep_plan = None
         if not self._root or not query:
-            return [], 0, ""
-        flags = 0 if case else re.I
+            return "There's nothing to replace."
         try:
-            pat = re.compile((r"\b" if word else "") + (query if regex else re.escape(query)) + (r"\b" if word else ""), flags)
+            pat = re.compile((r"\b" if word else "") + (query if regex else re.escape(query)) + (r"\b" if word else ""), 0 if case else re.I)
         except re.error:
-            return [], 0, "That pattern isn't one Forge can read."
-        plan, places, done = [], 0, set()
-        for rel in sorted({h["path"] for h in self._results if h.get("path")}):
-            try:
-                path = str(self._abs(rel).resolve())
-            except (OSError, RuntimeError):
-                continue
-            if path in done:                                  # (the same file reached twice, through a link)
-                continue
-            done.add(path)
-            open_at = next((i for i, d in enumerate(self._docs) if d.path == path), -1)
-            try:
-                d = self._docs[open_at] if open_at >= 0 else Doc(path)
-                if open_at < 0:
-                    d.load()                                  # in its own encoding and line endings, whatever they are
-            except (OSError, RuntimeError):
-                continue
-            if d.binary or d.read_only:
-                continue
+            return "That pattern isn't one Forge can read."
+        keep_case = (getattr(self, "_scope", None) or {}).get("preserve")
+        files = [(rel, self._abs(rel)) for rel in sorted({h["path"] for h in self._results if h.get("path")})]
+        tabs = {d.path: (d, d.text) for d in self._docs}
+        roots, searched, capped, asked = list(self._roots or [self._root]), self._searched, len(self._results) >= 2000, (query, case, regex, word)
+
+        def edits_of(text: str) -> list:
             edits = []
-            keep_case = (getattr(self, "_scope", None) or {}).get("preserve")
-            try:
-                for m in pat.finditer(d.text):
-                    new = m.expand(replacement) if regex else replacement
-                    edits.append([m.start(), m.end(), same_case(m.group(0), new) if keep_case else new])
-            except (re.error, IndexError):
-                return [], 0, "That replacement names a group the pattern doesn't have."
-            if edits:
-                plan.append((path, open_at, d, edits))
-                places += len(edits)
-        return plan, places, ""
+            for m in pat.finditer(text):
+                new = m.expand(replacement) if regex else replacement
+                new = same_case(m.group(0), new) if keep_case else new
+                if m.end() > m.start() and new != m.group(0):
+                    edits.append([m.start(), m.end(), new])
+            return edits
 
-    @Slot(str, str, bool, bool, bool, result="QVariantMap")
-    def replacePreview(self, query: str, replacement: str, case: bool, regex: bool, word: bool) -> dict:
-        """For the window to ask first: how many places, in how many files (how many of them not open), or why not."""
-        plan, places, why = self._replace_plan(query, replacement, case, regex, word)
-        return {"places": places, "files": len(plan), "closed": sum(1 for x in plan if x[1] < 0), "why": why,
-                "names": [Path(x[0]).name for x in plan[:6]]}
-
-    @Slot(str, str, bool, bool, bool, result=int)
-    def replaceAll(self, query: str, replacement: str, case: bool, regex: bool, word: bool) -> int:
-        """Replace in every file the last search found (the window asks first, with the count). Open files change in
-        their tab, as one step Ctrl+Z undoes, and their language server hears it; files that aren't open are saved
-        if they haven't changed on disk since they were read, with what they held kept in their earlier versions.
-        Returns how many places changed (only those that did)."""
-        plan, _places, why = self._replace_plan(query, replacement, case, regex, word)
-        if why:
-            self.said.emit(why, True)
-            return 0
-        count, failed = 0, []
-        for path, open_at, d, edits in plan:
-            if open_at >= 0:
-                if open_at < len(self._docs) and self._docs[open_at] is d:
-                    self._edit_text(open_at, edits)
-                    count += len(edits)
-                continue
-            before = d.text
-            text = before
-            for a, b, t in sorted(edits, key=lambda e: (e[0], e[1]), reverse=True):
-                text = text[:a] + t + text[b:]
-            d.text = text
+        def look(stop):
+            plan, skipped, seen, why = [], [], set(), ""
             try:
-                more.history_keep(path, before)
-                if d.save(False) == "":
-                    count += len(edits)
+                tops = [r.resolve() for r in roots]
+                for n, (rel, path) in enumerate(files):
+                    if stop.is_set():
+                        break
+                    self._replace_step(stop, "looking", n, len(files), rel)
+                    try:
+                        real = path.resolve()
+                        if str(real) in seen:                 # (the same file reached twice, through a link)
+                            continue
+                        seen.add(str(real))
+                        item = {"name": rel, "path": str(real), "doc": None}
+                        if str(real) in tabs:
+                            d, text = tabs[str(real)]
+                            if d.binary or d.read_only:
+                                raise LeftAlone(d.why or "It can't be changed here.")
+                            item.update(doc=d, text=text, edits=edits_of(text))
+                            if not item["edits"]:
+                                raise LeftAlone("There's nothing to replace in it.")
+                            item["places"] = len(item["edits"])
+                        else:
+                            if not any(real.is_relative_to(t) for t in tops):
+                                raise LeftAlone("It's outside the open folder" + (", through a link." if path.is_relative_to(roots[0]) else "."))
+                            item["stamp"] = searched[rel] if rel in searched else file_stamp(os.lstat(real))
+                            item["places"] = replace_in_file(str(real), item["stamp"], edits_of, False)
+                        plan.append(item)
+                    except (re.error, IndexError):
+                        why = "That replacement names a group the pattern doesn't have."
+                        break
+                    except LeftAlone as err:
+                        skipped.append((rel, str(err)))
+                    except Exception as err:                  # noqa: BLE001  (one file's trouble is told, and the rest go on)
+                        skipped.append((rel, f"It couldn't be read: {getattr(err, 'strerror', None) or err}."))
+            except Exception as err:                          # noqa: BLE001  (the window is always told it ended)
+                why = f"Couldn't look through the files: {err}"
+
+            def done():
+                self._replace_at("")
+                if why or stop.is_set():
+                    self.said.emit(why or "Stopped. Nothing was changed.", bool(why))
+                elif not plan:
+                    if skipped:
+                        self.replaceDone.emit(self._replace_report([], [], skipped, [], False))
+                    else:
+                        self.said.emit("Nothing to replace.", False)
                 else:
-                    failed.append(Path(path).name)
-            except OSError:
-                failed.append(Path(path).name)
-        if failed:
-            self.said.emit(f"Not changed, because {'it' if len(failed) == 1 else 'they'} changed on disk or couldn't be written: "
-                           + ", ".join(failed[:5]) + ("…" if len(failed) > 5 else "") + ".", True)
-        self._changed()
-        self.search(query, case, regex, word)
-        return count
+                    self._rep_plan = (plan, skipped, edits_of, asked, self._root)
+                    self.replaceReady.emit({"places": sum(x["places"] for x in plan), "files": len(plan), "closed": sum(1 for x in plan if x["doc"] is None),
+                                            "skipped": len(skipped), "capped": capped, "names": [Path(x["path"]).name for x in plan[:6]]})
+            self._back.emit(done)
+        self._replace_start("looking", len(files), look)
+        return ""
+
+    @Slot(result=str)
+    def replaceAll(self) -> str:
+        """Do what replaceReady told of. Open files change in their tab, as one step Ctrl+Z undoes, and their language server
+        hears it; the others are saved, with what they held kept in their earlier versions. A file that isn't as it was
+        when it was searched is left alone. replaceDone says what became of each. Returns why it can't start, or ""."""
+        if self._rep["phase"]:
+            return "A replace is already running."
+        if self._rep_plan is None:
+            return "There's nothing to replace."
+        (plan, skipped, edits_of, asked, root), self._rep_plan = self._rep_plan, None
+
+        def in_tab(item: dict, stop) -> bool:
+            """Change an open file in its tab, on the window's own thread. False: stopped before it was done."""
+            why, ready = ["It couldn't be changed in its tab."], threading.Event()
+
+            def edit():
+                if stop.is_set():                             # (only the window's thread sets it: never half way through this)
+                    return
+                try:
+                    i = next((n for n, d in enumerate(self._docs) if d is item["doc"]), -1)
+                    if i < 0 or self._docs[i].text != item["text"]:
+                        why[0] = "Its tab was closed." if i < 0 else "It changed in its tab meanwhile."
+                    else:
+                        self._edit_text(i, item["edits"])
+                        why.clear()
+                finally:
+                    ready.set()
+            self._back.emit(edit)
+            while not ready.wait(0.05):
+                if stop.is_set() and not ready.is_set():
+                    return False
+            if why:
+                raise LeftAlone(why[0])
+            return True
+
+        def work(stop):
+            changed, failed, left, rest = [], [], list(skipped), []
+            for n, item in enumerate(plan):
+                if not stop.is_set():
+                    self._replace_step(stop, "working", n, len(plan), item["name"])
+                    try:
+                        if item["doc"] is not None:
+                            if in_tab(item, stop):
+                                changed.append((item["name"], item["places"], True))
+                                continue
+                        elif any(d.path == item["path"] for d in list(self._docs)):
+                            raise LeftAlone("It was opened in a tab meanwhile.")
+                        else:
+                            changed.append((item["name"], replace_in_file(item["path"], item["stamp"], edits_of, True), False))
+                            continue
+                    except LeftAlone as err:
+                        left.append((item["name"], str(err)))
+                        continue
+                    except PermissionError:
+                        failed.append((item["name"], "It couldn't be saved: you don't have permission to make files in its folder."))
+                        continue
+                    except Exception as err:                  # noqa: BLE001  (one file's trouble is told, and the rest go on)
+                        failed.append((item["name"], f"It couldn't be saved: {getattr(err, 'strerror', None) or err}."))
+                        continue
+                rest.append((item["name"], ""))
+            report = self._replace_report(changed, failed, left, rest, stop.is_set())
+            self._rep_told = report                           # (until the window has it: leaving() keeps it for next time)
+
+            def done():
+                self._rep_told = None
+                self._replace_at("")
+                self._changed()
+                self._soon.start()                            # (a file opened just as it was saved is read again)
+                if self._asked == asked and self._root == root and not self._searching:
+                    self.search(*asked)
+                self.replaceDone.emit(report)
+            self._back.emit(done)
+        self._replace_start("working", len(plan), work)
+        return ""
+
+    @Slot()
+    def replaceStop(self) -> None:
+        """Stop after the file it's on."""
+        self._rep_stop.set()
+
+    @staticmethod
+    def _replace_report(changed: list, failed: list, skipped: list, rest: list, stopped: bool) -> dict:
+        def some(n, what):
+            return f"{n:,} {what}{'' if n == 1 else 's'}"
+        rows = []
+        for group, files in (("Not changed: something went wrong", failed), ("Left as they were", skipped), ("Not reached", rest),
+                             ("Changed in their tab, not saved yet", [(n, some(k, "place")) for n, k, tab in changed if tab]),
+                             ("Changed and saved", [(n, some(k, "place")) for n, k, tab in changed if not tab])):
+            rows += [{"group": f"{group} ({len(files)})", "name": name, "note": note} for name, note in files]
+        title = f"Replaced {some(sum(k for _n, k, _t in changed), 'place')} in {some(len(changed), 'file')}" if changed else "Nothing was replaced"
+        text = ("It was stopped part-way. " if stopped and rest else "") + (
+            "Every file is exactly as it was." if not changed else "Every file was changed." if not (failed or skipped or rest) else
+            "The files under the other headings are exactly as they were.")
+        if any(not tab for _n, _k, tab in changed):
+            text += " What the saved files held before is in their earlier versions."
+        return {"title": title, "text": text, "rows": rows}
 
     SYMBOL_SHAPES = {"Python": r"^\s*(?:async\s+)?(def|class)\s+(\w+)", "JavaScript": r"^\s*(?:export\s+)?(?:async\s+)?(function|class)\s+(\w+)",
                      "TypeScript": r"^\s*(?:export\s+)?(?:async\s+)?(function|class|interface|type|enum)\s+(\w+)", "Go": r"^(func|type)\s+(?:\([^)]*\)\s*)?(\w+)",
@@ -7493,7 +7690,7 @@ def advice(sky: Sky) -> str:
                     h["path"] = str(Path(h["path"]).relative_to(self._root)) if Path(h["path"]).is_absolute() else h["path"]
                 except ValueError:
                     pass
-        self._results, self._searching = hits, False
+        self._results, self._searching, self._searched, self._asked = hits, False, {}, ()
         n = len(hits)
         self._results_title = f"{n} reference{'' if n == 1 else 's'} to “{name}”" + ("" if exact else " (by name)")
         self.searchDone.emit()
@@ -8422,6 +8619,15 @@ def advice(sky: Sky) -> str:
         return True
 
     def leaving(self) -> None:
+        if self._rep_thread is not None and self._rep_thread.is_alive():      # a Replace All: the file it's on is finished, and no other begun
+            self._rep_stop.set()
+            self._rep_thread.join(30)
+            if self._rep_thread.is_alive() and self._rep["phase"] == "working":      # (a disk or a server that doesn't answer)
+                self._state["replaced"] = {"title": "Forge closed while it was replacing", "rows": [], "text": f"It was on file {self._rep['done'] + 1} of "
+                                           f"{self._rep['total']} ({self._rep['name']}) and the disk didn't answer. Each file holds either all of its "
+                                           "changes or none: search again to see which."}
+        if self._rep_told is not None:                        # (nobody has been told yet: said at the next start)
+            self._state["replaced"] = dict(self._rep_told, title="When Forge closed: " + self._rep_told["title"][:1].lower() + self._rep_told["title"][1:])
         self._dbg.stop(quiet=True)
         self._keep()
         for s in list(self._servers.values()):          # (a helper stopping takes itself off the list)
