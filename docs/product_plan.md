@@ -39,8 +39,8 @@ Who does what, so that no two agents need the same file:
 
 | Lane | Work | Files |
 |---|---|---|
-| Claude | Drag and drop, then the colour panel, then the "Edit in" buttons | A new shared part in `apps/qml/`, `GlassWindow.qml`, the Pro apps' pages |
-| Codex | What "Edit in" runs on, then finding projects | New modules in `apps/`, `shell/huginn_search.py` |
+| Claude | Drag and drop, the colour panel (both done 2026-12-13), then "Edit in": the buttons and what they run on | A new shared part in `apps/qml/`, `GlassWindow.qml`, the Pro apps' pages |
+| Codex | Finding projects | `apps/huginn_projects.py`, `shell/huginn_search.py` |
 | Antigravity | Tests that try to break each finished step, and stray second copies of the shared services | `scripts/tests/` |
 
 Limits that hold for every step:

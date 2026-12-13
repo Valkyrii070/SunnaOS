@@ -6433,3 +6433,21 @@ The Save window's own "Replace it?" could be answered after the name or folder h
 was asked about. The question goes away now when either changes, and Replace only takes the file it asked about.
 
 Tested offscreen in WSL (`picker_save_test`, `replace_ask_test`). Not tested: a real session with the portal running.
+
+## Integration wave: dragging out of Clips and Tempo, and one colour panel (2026-12-13)
+
+A film can be dragged out of Clips' library, and a song or one region's sound out of Tempo, to a folder or another app, or
+copied with Ctrl+C. Clips hands over its own file, to be copied only. Tempo makes a WAV in the private shelf of
+`huginn_dragout`, which is emptied of anything older than a day, and nothing is left in Music.
+
+Easel, Clips' titles, Flipbook, Writer, Sheets and Slides share one colour panel (`ColourPanel.qml`, `huginn_colour_panel`):
+mix a colour, type one, take one off the screen, or use one that was used lately in any of them. Each app keeps its own
+swatches, and Slides' theme colours still follow the theme. The recent colours are one small file, changed under
+`huginn_store`'s lock; if it's damaged it starts afresh. The portal has the person click and answers with one colour, never a
+picture of the screen. An answer that comes after the panel closed, or when something else is selected, is dropped.
+
+Forge's own folder browser and its typed paths are gone: it uses `Picker`. A folder on another computer is still typed, as the
+portal can't see it. Folders opened before are commands now ("Open Recent: …").
+
+Tested offscreen in WSL. Not tested: a drag between two real windows, a colour taken off a real screen, and two apps adding a
+recent colour at the same moment. `easel_round6_test` hung once and not again in 300 runs: backlog 160.

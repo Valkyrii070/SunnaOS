@@ -64,6 +64,9 @@ code_round7_test
 code_round8_test
 code_safe_apply_test
 code_search_test
+code_picker_test
+colour_panel_apps_test
+colour_panel_test
 colour_round_test
 compositor_hw_colour_test
 compositor_round3_test
@@ -109,6 +112,7 @@ look_safe_save_test
 mail_search_test
 maps_books_save_test
 maps_locate_test
+media_drag_test
 media_export_safe_test
 messages_services_test
 moves_backup_durable_test
