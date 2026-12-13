@@ -577,7 +577,6 @@ class Portal:
         self.conn = conn
         self.queue = []
         self.current = None
-        self.request_reg = None
         node = Gio.DBusNodeInfo.new_for_xml(XML)
         for iface in node.interfaces:
             conn.register_object(OBJECT, iface, self._call, self._get, None)
@@ -613,33 +612,46 @@ class Portal:
         else:
             inv.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method)
             return
-        self.queue.append((inv, handle, job))
+        self.queue.append((inv, handle, job, self._listen_for_close(handle)))
         if self.current is None:
             self._next()
 
+    def _listen_for_close(self, handle: str):
+        """The portal may close a question (the app gave up, or has gone). Heard from the moment it's asked, so one that is
+        still waiting its turn never opens a window for nobody, which would keep every other question waiting."""
+        try:
+            return self.conn.register_object(handle, Gio.DBusNodeInfo.new_for_xml(REQUEST_XML).interfaces[0], self._close, None, None)
+        except GLib.Error:
+            return None
+
+    def _close(self, _conn, _sender, handle, _iface, _method, _params, inv) -> None:
+        inv.return_value(None)
+        if self.current and self.current[1] == handle:
+            self.helpers[self.current[2][0]].cancel()          # (it answers through _done)
+            return
+        for job in [job for job in self.queue if job[1] == handle]:
+            self.queue.remove(job)
+            self._answer(job, CANCELLED, {})
+
     def _next(self) -> None:
-        if not self.queue:
+        if self.current is not None or not self.queue:         # (a question that came just now may have gone first)
             return
         self.current = self.queue.pop(0)
-        _inv, handle, (helper, start) = self.current
-        try:                                           # the portal may close the request (the app gave up)
-            node = Gio.DBusNodeInfo.new_for_xml(REQUEST_XML)
-            self.request_reg = self.conn.register_object(handle, node.interfaces[0],
-                                                         lambda *a: (a[-1].return_value(None), self.helpers[helper].cancel()), None, None)
-        except GLib.Error:
-            self.request_reg = None
+        _helper, start = self.current[2]
         start()
 
     def _done(self, code: int, results: dict) -> None:
         if self.current is None:
             return
-        inv = self.current[0]
-        self.current = None
-        if self.request_reg:
-            self.conn.unregister_object(self.request_reg)
-            self.request_reg = None
-        inv.return_value(GLib.Variant("(ua{sv})", (code, results)))
+        job, self.current = self.current, None
+        self._answer(job, code, results)
         QTimer.singleShot(0, self._next)
+
+    def _answer(self, job: tuple, code: int, results: dict) -> None:
+        inv, _handle, _question, closing = job
+        if closing:
+            self.conn.unregister_object(closing)
+        inv.return_value(GLib.Variant("(ua{sv})", (code, results)))
 
 
 def wait_for_display(limit: float = 120.0) -> None:

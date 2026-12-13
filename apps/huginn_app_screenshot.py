@@ -6,12 +6,12 @@ It never imports huginn_app.
 import datetime as dt
 import math
 import os
+import secrets
 import signal
 import subprocess
 import sys
 import threading
 import time
-import uuid
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QSize, QStandardPaths, QTimer, QUrl, Signal, Slot
@@ -21,6 +21,8 @@ import huginn_dragout
 from huginn_app_core import said_place
 
 HERE = Path(__file__).resolve().parent
+PORTAL = ("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Screenshot")
+PORTAL_GAVE, PORTAL_CANCELLED = 0, 1                          # the portal's answers; anything else is a failure
 
 
 class Capture(QObject):
@@ -178,11 +180,12 @@ class Capture(QObject):
         QTimer.singleShot(max(0, min(60, delay)) * 1000 + 250, lambda: self._grab(choose))
 
     def _grab(self, choose: bool) -> None:
-        if os.environ.get("WAYLAND_DISPLAY"):
-            if self._portal(choose):
-                return
-            if self._direct():
-                return
+        if not (os.environ.get("WAYLAND_DISPLAY") and self._portal(choose)):
+            self._without_portal("no session bus")
+
+    def _without_portal(self, why: str) -> None:
+        if os.environ.get("WAYLAND_DISPLAY") and self._direct(why):
+            return
         screen = QGuiApplication.primaryScreen()
         shot = screen.grabWindow(0) if screen else None
         if shot is None or shot.isNull() or not shot.save(str(self._tmp)):
@@ -191,21 +194,38 @@ class Capture(QObject):
             self._done(str(self._tmp))
 
     def _portal(self, choose: bool) -> bool:
+        """Ask the desktop portal. The answer comes later, to _portal_said. False when there's no bus to ask on.
+        Through GLib, as Picker does: Qt gives the answer's details in a form Python can't read."""
         try:
-            from PySide6.QtDBus import QDBusConnection, QDBusInterface, QDBusMessage
-        except ImportError:
+            from gi.repository import Gio, GLib
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        except Exception as err:                                  # noqa: BLE001 (no GLib or no bus: nothing to ask)
+            print("screenshot:", err, file=sys.stderr)
             return False
-        bus = QDBusConnection.sessionBus()
-        iface = QDBusInterface("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Screenshot", bus)
-        if not iface.isValid():
-            return False
-        token = f"huginn{uuid.uuid4().hex[:8]}"
-        sender = bus.baseService().lstrip(":").replace(".", "_")
-        path = f"/org/freedesktop/portal/desktop/request/{sender}/{token}"
-        bus.connect("org.freedesktop.portal.Desktop", path, "org.freedesktop.portal.Request", "Response", self, "1portalReply(QDBusMessage)")
-        reply = iface.call("Screenshot", "", {"handle_token": token, "interactive": choose, "modal": False})
-        if reply.type() == QDBusMessage.ErrorMessage:
-            return False
+        token = "huginn" + secrets.token_hex(6)
+        handle = f"/org/freedesktop/portal/desktop/request/{bus.get_unique_name().lstrip(':').replace('.', '_')}/{token}"
+        waiting = []                                              # the subscription, until it's answered
+
+        def stop_waiting() -> bool:
+            if not waiting:
+                return False
+            bus.signal_unsubscribe(waiting.pop())
+            return True
+
+        def answered(_bus, _sender, _path, _interface, _signal, params) -> None:
+            if stop_waiting():
+                self._portal_said(*params.unpack())
+
+        def asked(source, result) -> None:
+            try:
+                source.call_finish(result)
+            except GLib.Error as err:
+                if stop_waiting():
+                    self._without_portal(err.message)
+        waiting.append(bus.signal_subscribe(PORTAL[0], "org.freedesktop.portal.Request", "Response", handle, None,
+                                            Gio.DBusSignalFlags.NONE, answered))
+        options = {"handle_token": GLib.Variant("s", token), "interactive": GLib.Variant("b", choose), "modal": GLib.Variant("b", False)}
+        bus.call(*PORTAL, "Screenshot", GLib.Variant("(sa{sv})", ("", options)), None, Gio.DBusCallFlags.NONE, -1, None, asked)
         return True
 
     def _direct(self, why: str = "") -> bool:
@@ -221,15 +241,13 @@ class Capture(QObject):
             self._done(str(self._tmp))
         return True
 
-    @Slot("QDBusMessage")
-    def portalReply(self, message) -> None:
-        args = message.arguments() if message is not None else []
-        code = args[0] if args else 2
-        uri = args[1].get("uri", "") if len(args) > 1 and code == 0 and isinstance(args[1], dict) else ""
-        if uri:
-            self._done(QUrl(uri).toLocalFile())
-        elif code == 1:
-            self._done("")                                   # you cancelled: nothing to say
+    def _portal_said(self, code: int, results: dict) -> None:
+        uri = results.get("uri") if code == PORTAL_GAVE else None
+        path = QUrl(uri).toLocalFile() if isinstance(uri, str) else ""
+        if path:
+            self._done(path)
+        elif code == PORTAL_CANCELLED:
+            self._done("")                                        # you cancelled: nothing to say
         elif not self._direct(f"answered {code}"):
             self._done("", "No screenshot was taken.")
 
