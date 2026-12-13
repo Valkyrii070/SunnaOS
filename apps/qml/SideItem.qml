@@ -8,9 +8,9 @@ Pressable {
     property string trailing: ""
     property bool selected: false
     readonly property color fg: selected ? Theme.t.onAccent : Theme.t.text
-    width: parent ? parent.width : 190; height: 32; radius: 11
+    width: parent ? parent.width : 190; height: 32; radius: Theme.t.radiusChip
     color: selected ? Theme.t.accent : (hovered ? Theme.t.hover : "transparent")
     Glyph { x: 10; anchors.verticalCenter: parent.verticalCenter; name: item.icon; size: 16; ink: item.selected ? Theme.t.onAccent : Theme.t.icon }
     Label { x: 36; anchors.verticalCenter: parent.verticalCenter; text: item.text; color: item.fg; font.weight: item.selected ? Font.DemiBold : Font.Normal; elide: Text.ElideRight; width: parent.width - (item.trailing !== "" ? 86 : 46) }
-    Label { anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } text: item.trailing; font.pixelSize: 11; color: item.selected ? Theme.t.onAccent : Theme.t.text_secondary }
+    Label { anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } text: item.trailing; font.pixelSize: Theme.t.sizeCaption; color: item.selected ? Theme.t.onAccent : Theme.t.text_secondary }
 }

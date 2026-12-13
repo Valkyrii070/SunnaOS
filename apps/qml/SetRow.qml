@@ -27,7 +27,7 @@ Item {
     width: parent ? parent.width : 400
     height: Math.max(sub !== "" ? 58 : 48, texts.height + 20)
     Rectangle { visible: r.y > 1; x: 16; width: parent.width - 16; height: 1; color: Theme.t.separator }
-    Rectangle { anchors.fill: parent; anchors.margins: 1; radius: 10; visible: r.chevron && area.containsMouse; color: Theme.t.hover }
+    Rectangle { anchors.fill: parent; anchors.margins: 1; radius: Theme.t.radiusCard; visible: r.chevron && area.containsMouse; color: Theme.t.hover }
     MouseArea { id: area; anchors.fill: parent; enabled: r.chevron; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: r.clicked() }
     // a row that opens something is a button to the keyboard (Tab, Return) and the screen reader
     activeFocusOnTab: chevron
@@ -36,15 +36,15 @@ Item {
     Accessible.description: sub
     Accessible.onPressAction: if (r.chevron) r.clicked()
     Keys.onPressed: function (e) { if (r.chevron && (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space)) { r.clicked(); e.accepted = true } }
-    Rectangle { visible: r.chevron && r.activeFocus; anchors.fill: parent; anchors.margins: 1; radius: 10; color: "transparent"; border.width: 2; border.color: Theme.t.accent; z: 9 }
+    Rectangle { visible: r.chevron && r.activeFocus; anchors.fill: parent; anchors.margins: 1; radius: Theme.t.radiusCard; color: "transparent"; border.width: 2; border.color: Theme.t.accent; z: 9 }
     readonly property int lead: (glyph !== "" || picture !== "") ? 52 : 16
     Rectangle { visible: r.glyph !== "" && (r.picture === "" || pic.status === Image.Error); x: 14; width: 28; height: 28; radius: 8; anchors.verticalCenter: parent.verticalCenter
         color: r.tile; Glyph { anchors.centerIn: parent; name: r.glyph; size: 16; ink: r.tile.a > 0 ? "#FFFFFF" : (r.danger ? Theme.t.danger : Theme.t.icon) } }
     Rectangle { visible: r.picture !== "" && pic.status !== Image.Error; x: 14; width: 28; height: 28; radius: r.round ? 14 : 7; anchors.verticalCenter: parent.verticalCenter; clip: true; color: "transparent"
         Image { id: pic; anchors.fill: parent; source: r.picture; sourceSize: Qt.size(56, 56); fillMode: Image.PreserveAspectCrop; asynchronous: true } }
-    Column { id: texts; x: r.lead; width: parent.width - r.lead - slot.width - (r.chevron ? 40 : 24); anchors.verticalCenter: parent.verticalCenter; spacing: 2
+    Column { id: texts; x: r.lead; width: parent.width - r.lead - slot.width - (r.chevron ? 40 : 24); anchors.verticalCenter: parent.verticalCenter; spacing: Theme.t.spaceHair
         Label { width: parent.width; text: r.title; elide: Text.ElideRight; color: r.danger ? Theme.t.danger : Theme.t.text }
-        Label { visible: r.sub !== ""; width: parent.width; text: r.sub; secondary: true; font.pixelSize: 11; wrapMode: Text.WordWrap; maximumLineCount: 3; elide: Text.ElideRight } }
+        Label { visible: r.sub !== ""; width: parent.width; text: r.sub; secondary: true; font.pixelSize: Theme.t.sizeCaption; wrapMode: Text.WordWrap; maximumLineCount: 3; elide: Text.ElideRight } }
     Item { id: slot; anchors { right: parent.right; rightMargin: r.chevron ? 34 : 16; verticalCenter: parent.verticalCenter } width: childrenRect.width; height: childrenRect.height }
     Glyph { visible: r.chevron; anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter } name: "forward"; size: 14; ink: Theme.t.text_secondary }
 }

@@ -5,7 +5,7 @@ Rectangle {
     id: rail
     default property alias items: col.data
     property int maxHeight: 400
-    width: 220; height: Math.min(col.height + 10, maxHeight); radius: 16
+    width: 220; height: Math.min(col.height + 10, maxHeight); radius: Theme.t.radiusIsland
     color: Theme.t.island; border.width: 1; border.color: Theme.t.islandLine
     // scroll so an item in it shows (the page that's open, say)
     property Item wanted: null
@@ -21,6 +21,6 @@ Rectangle {
     MouseArea { anchors.fill: parent }
     Flickable { id: fl; anchors { fill: parent; margins: 5; rightMargin: bar.needed ? 12 : 5 } contentHeight: col.height; clip: true; interactive: col.height > height
         boundsBehavior: Flickable.StopAtBounds
-        Column { id: col; width: parent.width; spacing: 2 } }
+        Column { id: col; width: parent.width; spacing: Theme.t.spaceHair } }
     ScrollRail { id: bar; flick: fl }                 // a scrollbar, when the list is longer than its room
 }

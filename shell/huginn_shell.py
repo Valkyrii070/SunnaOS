@@ -241,6 +241,8 @@ class Theme(QObject):
 
     values = property(lambda self: dict(self._values))
 
+    _signals = (("caution", "caution"), ("cautionText", "caution_text"), ("success", "success"),
+                ("successText", "success_text"), ("onDanger", "on_danger"))
     _dark = property(lambda self: self._settings.dark)
     _realm = property(lambda self: self._settings.realm)
 
@@ -316,6 +318,13 @@ class Theme(QObject):
         t["sunrise"], t["sunset"] = theme_sun(self._settings)    # the painted scenes follow the sun (SceneWallpaper.qml)
         t.update({"radius" + k.title(): v for k, v in tk["radius"].items()})
         t.update({"space" + k.title(): v for k, v in tk["space"].items()})
+        t.update({"size" + k.title().replace("_", ""): v for k, v in tk["font"]["size_px"].items()})     # sizeBody, sizeSheetTitle…
+        # a warning and good news (cautionText and successText: as words), what's written on a danger fill, and the dark behind a sheet
+        t.update({name: tk[key][mode] for name, key in self._signals})
+        t["scrim"] = qml_colour(tk["scrim"]["colour"])
+        # Settings' coloured tiles (tileTeal, tileBlue…): brighter in the dark, deeper in the light and with high contrast
+        t.update({"tile" + k.title(): v[0 if self._dark and not self._settings.contrast else 1] for k, v in tk["tiles"].items() if k != "_note"})
+        t["onTile"] = tk["on_tile"]
         t.update({"panelOpacity": tk["glass"]["panel_opacity"], "popupOpacity": tk["glass"]["popup_opacity"],
                   "hoverMs": tk["motion"]["hover_ms"], "pressScale": tk["motion"]["press_scale"],
                   "openMs": tk["motion"].get("open_ms", 220), "closeMs": tk["motion"].get("close_ms", 150), "moveMs": tk["motion"].get("move_ms", 260),
@@ -355,6 +364,7 @@ class Theme(QObject):
                 t["island"] = "#FF1A1E23" if self._dark else "#FFFFFFFF"
                 t["glowStrength"] = 0.0
             t["panelOpacity"] = t["popupOpacity"] = 1.0
+            t["scrim"] = qml_colour(tk["scrim"]["solid"])
         if s.contrast:
             ink = "#FFFFFF" if self._dark else "#000000"
             t["text"] = ink
@@ -364,6 +374,7 @@ class Theme(QObject):
                 t["islandLine"] = "#CCFFFFFF" if self._dark else "#CC000000"
                 t["group"] = "#1FFFFFFF" if self._dark else "#FFFFFFFF"
             t["icon"] = ink
+            t.update({name: tk[key]["contrast_" + mode] for name, key in self._signals})
         if s.reduceMotion:
             t["hoverMs"], t["pressScale"], t["openMs"], t["closeMs"], t["moveMs"] = 0, 1.0, 0, 0, 0
         return t

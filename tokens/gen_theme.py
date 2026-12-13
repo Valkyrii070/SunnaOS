@@ -168,6 +168,8 @@ def qml_tokens(t: dict) -> str:
         out.append(f"    readonly property int radius{k.title()}: {v}")
     for k, v in t["space"].items():
         out.append(f"    readonly property int space{k.title()}: {v}")
+    for k, v in t["font"]["size_px"].items():
+        out.append(f"    readonly property int size{k.title().replace('_', '')}: {v}")
     out.append(f"    readonly property int hoverMs: {t['motion']['hover_ms']}")
     out.append(f"    readonly property int pressMs: {t['motion']['press_ms']}")
     out.append(f"    readonly property real pressScale: {t['motion']['press_scale']}")
