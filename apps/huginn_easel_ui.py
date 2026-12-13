@@ -21,6 +21,7 @@ from PySide6.QtQuick import QQuickImageProvider, QQuickPaintedItem
 
 import huginn_easel as ez
 import huginn_colour as hcolour
+import huginn_colour_panel
 from huginn_dragout import Shelf
 import huginn_easel_drop as drop
 import huginn_easel_more as more
@@ -179,12 +180,14 @@ class Easel(QObject):
         self._load_brushes()
         self._load_gradients()
         self._swatches = prefs.get("swatches") or ["#14171C", "#FFFFFF", "#E5484D", "#F76B15", "#FFC53D", "#30A46C", "#12A594", "#0090FF", "#3E63DD", "#8E4EC6", "#D6409F", "#8D8D8D"]
+        self._colours = huginn_colour_panel.Colours(self, demo, lambda seen: _hex(drop.colour_from_screen(self, seen)))
         if demo:
             self._demo_doc()
         elif target and Path(target).is_file():
             self.open(target)
 
     # ------------------------------------------------------------------ what the panels read
+    colours = Property(QObject, lambda self: self._colours, constant=True)
     dragShelf = Property(QObject, lambda self: self.drag_shelf, constant=True)
     hasDoc = Property(bool, lambda self: self.doc is not None, notify=changed)
     docName = Property(str, lambda self: (Path(self.doc.path).name if self.doc and self.doc.path else "Untitled") if self.doc else "", notify=changed)
@@ -295,7 +298,7 @@ class Easel(QObject):
         if not shapes:
             return {"count": 0}
         s = shapes[-1]
-        return {"count": len(shapes), "type": s["type"], "fill": s.get("fill", ""), "stroke": s.get("stroke", ""), "width": float(s.get("width", 0)),
+        return {"count": len(shapes), "which": " ".join(str(sh.get("id")) for sh in shapes), "type": s["type"], "fill": s.get("fill", ""), "stroke": s.get("stroke", ""), "width": float(s.get("width", 0)),
                 "opacity": float(s.get("opacity", 1)), "radius": float(s.get("radius", 0)), "points": int(s.get("points", 5)), "inner": float(s.get("inner", 0.5)),
                 "text": s.get("text", ""), "font": s.get("font", ""), "size": float(s.get("size", 0)), "weight": int(s.get("weight", 400)), "rot": float(s.get("rot", 0)),
                 "fill2": s.get("fill2", ""), "gangle": float(s.get("gangle", 90)), "gkind": s.get("gkind", "linear"),

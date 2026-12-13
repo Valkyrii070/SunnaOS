@@ -654,7 +654,7 @@ GlassWindow {
                 readonly property string kind: win.sheet
                 readonly property bool browsing: kind === "open" || kind === "save" || kind === "export" || kind === "merge" || kind === "batch"
                 width: browsing ? 620 : kind === "colour" ? 340 : kind === "new" ? 640 : kind === "styles" ? 460 : ["history", "brushes", "gradients", "blend", "fonts", "adjust", "layer", "arrange", "combine"].indexOf(kind) >= 0 ? 360 : 440
-                height: browsing ? Math.min(win.height - 80, 560) : kind === "actions" ? Math.min(win.height - 80, 130 + Math.max(1, Backend.actions.length) * 70) : kind === "styles" ? Math.min(win.height - 130, 620) : kind === "history" ? Math.min(win.height - 130, histList.contentHeight + 156) : kind === "colour" ? 400 : kind === "new" ? 300 : kind === "fonts" || kind === "blend" ? Math.min(win.height - 100, 520)
+                height: browsing ? Math.min(win.height - 80, 560) : kind === "actions" ? Math.min(win.height - 80, 130 + Math.max(1, Backend.actions.length) * 70) : kind === "styles" ? Math.min(win.height - 130, 620) : kind === "history" ? Math.min(win.height - 130, histList.contentHeight + 156) : kind === "colour" ? colourPanel.height + 128 : kind === "new" ? 300 : kind === "fonts" || kind === "blend" ? Math.min(win.height - 100, 520)
                       : ["brushes", "gradients", "adjust", "layer", "arrange", "combine"].indexOf(kind) >= 0 ? Math.min(win.height - 70, sheetList.contentHeight + 110) : kind === "canvas" ? 300 : kind === "profile" ? Math.min(win.height - 80, 520) : kind === "gradedit" ? 400 : kind === "range" ? 306 : kind === "strokesel" ? 264 : 220
                 MouseArea { anchors.fill: parent }
                 Label { x: 24; y: 20; font.pixelSize: 17; font.weight: Font.DemiBold
@@ -879,34 +879,15 @@ GlassWindow {
                                                     Label { id: blendName; anchors.centerIn: parent; text: parent.modelData[1]; font.pixelSize: 11
                                                         color: parent.chosen ? Theme.t.onAccent : Theme.t.text } } } } } } } } } }
                 // --- a colour
-                Item { visible: card.kind === "colour"; x: 24; y: 58; width: parent.width - 48; height: 280
-                    id: picker
-                    property real hue: 0.6
-                    property real sat: 0.8
-                    property real val: 0.9
-                    readonly property string current: card.kind !== "colour" ? "" : win.colourFor === "fg" ? Backend.fgColour : win.colourFor === "bg" ? Backend.bgColour
-                                                      : win.colourFor === "fill2" ? win.fill2
-                                                      : (win.p.count ? (win.colourFor === "fill" ? win.p.fill : win.p.stroke) : (win.colourFor === "fill" ? Backend.shapeStyle.fill : Backend.shapeStyle.stroke))
-                    onCurrentChanged: if (current) { var c = Qt.color(current); hue = Math.max(0, c.hsvHue); sat = c.hsvSaturation; val = c.hsvValue; hex.text = current }
-                    function send() { var c = Qt.hsva(hue, sat, val, 1); var s = c.toString(); hex.text = s
-                        if (win.colourFor === "fg" || win.colourFor === "bg") Backend.setColour(win.colourFor, s); else Backend.setStyle(win.colourFor, s) }
-                    Rectangle { id: sv; width: parent.width - 40; height: 200; radius: 8; color: Qt.hsva(picker.hue, 1, 1, 1)
-                        Rectangle { anchors.fill: parent; radius: 8; gradient: Gradient { orientation: Gradient.Horizontal; GradientStop { position: 0; color: "#FFFFFFFF" } GradientStop { position: 1; color: "#00FFFFFF" } } }
-                        Rectangle { anchors.fill: parent; radius: 8; gradient: Gradient { GradientStop { position: 0; color: "#00000000" } GradientStop { position: 1; color: "#FF000000" } } }
-                        Rectangle { x: picker.sat * parent.width - 8; y: (1 - picker.val) * parent.height - 8; width: 16; height: 16; radius: 8; color: "transparent"; border.width: 2; border.color: "#FFFFFF" }
-                        MouseArea { anchors.fill: parent
-                            function at(m) { picker.sat = Math.max(0, Math.min(1, m.x / width)); picker.val = 1 - Math.max(0, Math.min(1, m.y / height)); picker.send() }
-                            onPressed: function (m) { at(m) } onPositionChanged: function (m) { at(m) } } }
-                    Rectangle { x: sv.width + 14; width: 26; height: 200; radius: 8
-                        gradient: Gradient { GradientStop { position: 0; color: "#FF0000" } GradientStop { position: 0.17; color: "#FFFF00" } GradientStop { position: 0.33; color: "#00FF00" }
-                                             GradientStop { position: 0.5; color: "#00FFFF" } GradientStop { position: 0.67; color: "#0000FF" } GradientStop { position: 0.83; color: "#FF00FF" } GradientStop { position: 1; color: "#FF0000" } }
-                        Rectangle { y: picker.hue * parent.height - 3; width: parent.width; height: 6; radius: 3; color: "transparent"; border.width: 2; border.color: "#FFFFFF" }
-                        MouseArea { anchors.fill: parent; function at(m) { picker.hue = Math.max(0, Math.min(0.999, m.y / height)); picker.send() }
-                            onPressed: function (m) { at(m) } onPositionChanged: function (m) { at(m) } } }
-                    Row { y: 216; spacing: 10
-                        Rectangle { width: 36; height: 30; radius: 8; color: picker.current || "transparent"; border.width: 1; border.color: Theme.t.islandLine }
-                        TextBox { id: hex; width: 120; mono: true; onAccepted: { if (win.colourFor === "fg" || win.colourFor === "bg") Backend.setColour(win.colourFor, text); else Backend.setStyle(win.colourFor, text) } }
-                        Btn { visible: win.colourFor === "fill" || win.colourFor === "stroke"; text: "None"; onClicked: Backend.setStyle(win.colourFor, "") } } }
+                ColourPanel { id: colourPanel; visible: card.kind === "colour"; x: 24; y: 58; width: parent.width - 48; colours: Backend.colours
+                    readonly property bool paint: win.colourFor === "fg" || win.colourFor === "bg"
+                    subject: [win.colourFor, Backend.docName, paint ? "" : win.p.which || ""].join(" ")       // (another shape picked is another thing)
+                    current: card.kind !== "colour" ? "" : win.colourFor === "fg" ? Backend.fgColour : win.colourFor === "bg" ? Backend.bgColour : win.colourFor === "fill2" ? win.fill2
+                           : (win.p.count ? win.p : Backend.shapeStyle)[win.colourFor]
+                    own: Backend.swatches; ownTitle: "YOUR COLOURS"; canBeNone: win.colourFor === "fill" || win.colourFor === "stroke"
+                    onBegan: if (!paint) Backend.markStyle()                // the picked shapes: one step of Undo, however long it's dragged
+                    onSettled: Backend.unmarkStyle()
+                    onChosen: function (c) { if (paint) Backend.setColour(win.colourFor, c); else Backend.setStyle(win.colourFor, c) } }
                 // --- a size, an amount, a name
                 Column { visible: ["custom", "canvas", "imagesize", "filter", "feather", "grow", "strokesel", "smoothsel", "refinesel", "bordersel", "rename", "range", "keepaction"].indexOf(card.kind) >= 0; x: 24; y: 58; width: parent.width - 48; spacing: 12
                     Row { visible: ["custom", "canvas", "imagesize"].indexOf(card.kind) >= 0; spacing: 10

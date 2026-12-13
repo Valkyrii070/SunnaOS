@@ -1,8 +1,9 @@
 """Pictures coming into Easel from other apps, and Easel's going out to them.
 
-In: dropped on the window, pasted as files, or placed. Each becomes a smart object (a layer that keeps the picture as it was, however small it's shown), in the colours of the
-picture it joins. All that come at once are one step of Undo. They're read by huginn_dropin, which says what a file from
-anywhere has to be, on a thread: a big photo takes a second, and the window stays free meanwhile.
+In: dropped on the window, pasted as files, or placed. Each becomes a smart object (a layer that keeps the picture as it
+was, however small it's shown), in the colours of the picture it joins. All that come at once are one step of Undo.
+They're read by huginn_dropin, which says what a file from anywhere has to be, on a thread: a big photo takes a second,
+and the window stays free meanwhile.
 
 Out: dragged by the Drag button, as a PNG of the whole picture, or copied whole.
 
@@ -10,7 +11,7 @@ These are functions on the Easel object (huginn_easel_ui), which is big enough a
 """
 import threading
 
-from PySide6.QtGui import QGuiApplication, QImage
+from PySide6.QtGui import QColor, QGuiApplication, QImage
 
 import huginn_colour
 import huginn_dropin
@@ -70,6 +71,16 @@ def in_colours_of(image, own: bytes, wanted: bytes):
     if own == wanted or (huginn_colour.same_as_srgb(own) and huginn_colour.same_as_srgb(wanted)):
         return image
     return huginn_colour.convert_qimage(image, own, wanted, "relative").convertToFormat(ez.FMT)
+
+
+def colour_from_screen(easel, seen: QColor) -> QColor:
+    """A colour taken from the screen, which is in sRGB, as the open picture writes it."""
+    icc = (easel.doc.icc if easel.doc else None) or b""
+    if huginn_colour.same_as_srgb(icc):
+        return seen
+    dot = QImage(1, 1, ez.FMT)
+    dot.fill(seen)
+    return in_colours_of(dot, b"", icc).pixelColor(0, 0)
 
 
 def _took(easel, doc, pictures: list, problems: list) -> None:
