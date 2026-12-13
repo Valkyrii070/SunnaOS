@@ -12,6 +12,7 @@ delete it in the history, or turn history off. Copied files are skipped (Files k
     python3 huginn_clipboard.py store     one change, the clipboard's content on stdin (wl-paste runs it)
     python3 huginn_clipboard.py clear     forget everything but the pinned
 """
+import contextlib
 import hashlib
 import json
 import os
@@ -44,36 +45,161 @@ def set_enabled(on: bool) -> None:
         clear(keep_pinned=False)
 
 
-def _index() -> list:
+PAYLOAD = re.compile(r"(\d{10,})-([0-9a-f]{16})\.(png|txt)")      # what add() calls what it keeps: when, its hash, which kind
+MOST_DAYS = 30                       # an unpinned thing copied longer ago than this goes (it stayed for ever)
+LOCK_WAIT = 5.0                      # seconds for another program's change to finish (each takes a few milliseconds)
+
+
+def _good(rows) -> list:
+    """The entries whose file is there. A file of the store's own, by its bare name: "../../Documents/x" in a changed
+    index can't be removed through it."""
+    return [r for r in rows if isinstance(r, dict) and isinstance(r.get("file"), str) and Path(r["file"]).name == r["file"]
+            and not r["file"].startswith(".") and not r["file"].startswith(("index.json", "pinned.json")) and (DIR / r["file"]).exists()]
+
+
+def _at(row: dict) -> float:
     try:
-        rows = json.loads((DIR / "index.json").read_text(encoding="utf-8"))
-        # a file of the store's own, by its bare name: "../../Documents/x" in a changed index can't be removed through it
-        return [r for r in rows if isinstance(r, dict) and isinstance(r.get("file"), str) and Path(r["file"]).name == r["file"]
-                and not r["file"].startswith(".") and (DIR / r["file"]).exists()]
+        return float(row.get("when") or row.get("at") or time.time())
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _row(name: str, data: bytes, at: float, size: tuple = (0, 0)) -> dict:
+    """The entry for one file of the store."""
+    row = {"id": name.split(".")[0], "kind": "image" if name.endswith(".png") else "text", "file": name, "hash": name.split(".")[0].split("-")[1],
+           "at": at, "pinned": False}
+    if row["kind"] == "text":
+        text = data.decode("utf-8", errors="replace")
+        row.update(preview=text[:400], lines=text.count("\n") + 1, chars=len(text))
+    else:
+        row["w"], row["h"] = size
+    return row
+
+
+def _pins():
+    """The pinned entries as last written beside the index (None when that was never done, or can't be read)."""
+    try:
+        rows = json.loads((DIR / "pinned.json").read_text(encoding="utf-8"))
+        return _good(rows) if isinstance(rows, list) else None
     except (OSError, ValueError):
+        return None
+
+
+def _rebuilt(raw: bytes) -> list:
+    """The history again from a damaged index: the entries still whole in it, the pinned ones from their own list, and
+    what's left from the files themselves. When nothing says what was pinned, what's only known from its file counts as
+    pinned: better one to unpin than one lost."""
+    text, rows, pos = raw.decode("utf-8", errors="replace"), {}, 0
+    reader = json.JSONDecoder()
+    while (pos := text.find("{", pos)) >= 0:
+        try:
+            row, pos = reader.raw_decode(text, pos)
+        except (ValueError, RecursionError):
+            pos += 1
+            continue
+        for good in _good([row]):
+            if PAYLOAD.fullmatch(good["file"]) and good.get("id") == good["file"].split(".")[0] and good.get("kind") in ("text", "image"):
+                rows.setdefault(good["file"], good)
+    pins = _pins()
+    for row in pins or []:
+        rows.setdefault(row["file"], row)["pinned"] = True
+    for path in DIR.iterdir() if DIR.is_dir() else ():
+        m = PAYLOAD.fullmatch(path.name)
+        if m and path.name not in rows:
+            try:
+                data = path.read_bytes()
+            except OSError:
+                continue
+            rows[path.name] = dict(_row(path.name, data, int(m[1]) / 1000, _png_size(data)), pinned=pins is None)
+    return sorted(rows.values(), key=_at, reverse=True)
+
+
+def _index() -> list:
+    """The history to look at. Nothing is written or moved: only a change (_change) does that, under the lock."""
+    try:
+        raw = (DIR / "index.json").read_bytes()
+    except OSError:
         return []
+    try:
+        rows = json.loads(raw.decode("utf-8"))
+        return _good(rows) if isinstance(rows, list) else _rebuilt(raw)
+    except ValueError:
+        return _rebuilt(raw)
 
 
-def _save(rows: list) -> None:
+def _change(edit, forget: bool = False) -> list:
+    """One change to the history at a time, across every program that makes them (a process for each copy, the panel,
+    Settings): read what's there now, `edit(rows)` gives what should be, write it, and only then take away the files
+    nothing points to any more. A damaged index is kept aside, said, and the history goes on from what can be read of it.
+    With `forget`, what's left over from before (files nobody points to, damaged indexes) goes as well.
+    Raises OSError when it couldn't be done; the history is then as it was."""
     import huginn_store
     DIR.mkdir(parents=True, exist_ok=True)
-    os.chmod(DIR, 0o700)
-    huginn_store.write_json(DIR / "index.json", rows, mode=None)
+    with contextlib.suppress(OSError):
+        os.chmod(DIR, 0o700)
+    index = DIR / "index.json"
+    with huginn_store.locked(index, LOCK_WAIT):
+        try:
+            raw = index.read_bytes()
+        except FileNotFoundError:
+            raw = b"[]"
+        kept = None
+        try:
+            there = huginn_store.read_json(index, [], kind=list)
+            before = _good(there)
+        except huginn_store.Damaged as err:
+            there, before, kept = None, _rebuilt(raw), err.kept
+            if kept:
+                with contextlib.suppress(OSError):
+                    os.chmod(kept, 0o600)
+        files = {r["file"] for r in before}
+        try:
+            rows = edit([dict(r) for r in before])
+            if rows != there:
+                huginn_store.write_json(index, rows)
+        except BaseException:
+            if kept and not index.exists():
+                with contextlib.suppress(OSError):             # (couldn't go on from it: back where it was, for the next try)
+                    os.replace(kept, index)
+            raise
+        pinned = [r for r in rows if r.get("pinned")]
+        if pinned != _pins():
+            with contextlib.suppress(OSError):                     # (a second copy, only for a damaged index: the next change tries again)
+                huginn_store.write_json(DIR / "pinned.json", pinned)
+        mine = {r["file"] for r in rows}
+        gone = files - mine
+        for p in DIR.iterdir():
+            if p.name.startswith("index.json.damaged-"):            # (what was copied is in it too: it goes when that would)
+                with contextlib.suppress(OSError):
+                    if forget or p.stat().st_ctime < time.time() - MOST_DAYS * 86400:
+                        gone.add(p.name)
+            elif forget and PAYLOAD.fullmatch(p.name) and p.name not in mine:
+                gone.add(p.name)
+        for name in gone:
+            with contextlib.suppress(OSError):
+                (DIR / name).unlink()
+    if kept is not None:
+        _tell("Clipboard history was damaged", "What could still be read, with what you pinned, was put back."
+              + ("" if forget or not kept else " The damaged list was kept in its folder until you clear the history."))
+    return rows
 
 
-MOST_DAYS = 30                       # an unpinned thing copied longer ago than this goes (it stayed for ever)
+def _tell(title: str, text: str) -> None:
+    """Say it on the screen; never what was copied."""
+    print(f"{title}. {text}", file=sys.stderr)
+    with contextlib.suppress(OSError):
+        subprocess.Popen(["notify-send", "-a", "Sunna OS", "-i", "edit-paste", title, text], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
 
 
 def _trim(rows: list) -> list:
-    """The newest KEEP, and none older than MOST_DAYS (pinned ones always stay); the files of the rest go."""
+    """The newest KEEP, and none older than MOST_DAYS (pinned ones always stay). _change takes away the others' files."""
     kept, n = [], 0
     cutoff = time.time() - MOST_DAYS * 86400
     for r in rows:
-        if r.get("pinned") or (n < KEEP and float(r.get("when") or r.get("at") or time.time()) >= cutoff):
+        if r.get("pinned") or (n < KEEP and _at(r) >= cutoff):
             kept.append(r)
             n += 0 if r.get("pinned") else 1
-        else:
-            (DIR / r["file"]).unlink(missing_ok=True)
     return kept
 
 
@@ -81,34 +207,34 @@ def entries() -> list:
     return _index()
 
 
-def add(data: bytes, kind: str, size: tuple = (0, 0)) -> dict:
-    """One copied thing into the history (the same thing again just moves to the top)."""
+def add(data: bytes, kind: str, size: tuple = (0, 0), wanted=None) -> dict:
+    """One copied thing into the history (the same thing again just moves to the top). `wanted()` is asked once it's
+    this change's turn: history may have been turned off, and emptied, meanwhile ({} then)."""
+    import huginn_store
     digest = hashlib.sha1(data).hexdigest()[:16]
-    rows = _index()
-    same = next((r for r in rows if r.get("hash") == digest), None)
-    if same is not None:
-        rows.remove(same)
-        same["at"] = time.time()
-        rows.insert(0, same)
-        _save(rows)
-        return same
-    DIR.mkdir(parents=True, exist_ok=True)
-    os.chmod(DIR, 0o700)
-    name = f"{int(time.time() * 1000)}-{digest}.{'png' if kind == 'image' else 'txt'}"
-    path = DIR / name
-    path.write_bytes(data)
-    os.chmod(path, 0o600)
-    row = {"id": name.split(".")[0], "kind": kind, "file": name, "hash": digest, "at": time.time(), "pinned": False}
-    if kind == "text":
-        text = data.decode("utf-8", errors="replace")
-        row["preview"] = text[:400]
-        row["lines"] = text.count("\n") + 1
-        row["chars"] = len(text)
-    else:
-        row["w"], row["h"] = size
-    rows.insert(0, row)
-    _save(_trim(rows))
-    return row
+    done = {}
+
+    def edit(rows):
+        if wanted is not None and not wanted():
+            return rows
+        row = next((r for r in rows if r.get("hash") == digest), None)
+        if row is not None:
+            rows.remove(row)
+            row["at"] = time.time()
+        else:
+            name = f"{int(time.time() * 1000)}-{digest}.{'png' if kind == 'image' else 'txt'}"
+            huginn_store.write_bytes(DIR / name, data)
+            row = _row(name, data, time.time(), size)
+            done["file"] = DIR / name
+        done["row"] = row
+        return _trim([row, *rows])
+    try:
+        _change(edit)
+    except BaseException:
+        if "file" in done:
+            done["file"].unlink(missing_ok=True)
+        raise
+    return done.get("row", {})
 
 
 def find(ident: str) -> dict:
@@ -116,29 +242,16 @@ def find(ident: str) -> dict:
 
 
 def pin(ident: str, on: bool) -> None:
-    rows = _index()
-    for r in rows:
-        if r.get("id") == ident:
-            r["pinned"] = bool(on)
-    _save(_trim(rows))
+    _change(lambda rows: _trim([dict(r, pinned=bool(on)) if r.get("id") == ident else r for r in rows]))
 
 
 def remove(ident: str) -> None:
-    rows = _index()
-    for r in [r for r in rows if r.get("id") == ident]:
-        (DIR / r["file"]).unlink(missing_ok=True)
-        rows.remove(r)
-    _save(rows)
+    _change(lambda rows: [r for r in rows if r.get("id") != ident])
 
 
 def clear(keep_pinned: bool = True) -> None:
-    rows = _index()
-    kept = [r for r in rows if keep_pinned and r.get("pinned")]
-    for r in rows:
-        if r not in kept:
-            (DIR / r["file"]).unlink(missing_ok=True)
     if DIR.exists():
-        _save(kept)
+        _change(lambda rows: [r for r in rows if keep_pinned and r.get("pinned")], forget=True)
 
 
 def copy_back(ident: str, wait: bool = False) -> bool:
@@ -231,10 +344,13 @@ def when_text(t: float) -> str:
 
 def qt_history():
     """The history as the shell's Super+V panel shows it (Qt is only needed here, not by the watcher)."""
+    from concurrent.futures import ThreadPoolExecutor
+
     from PySide6.QtCore import Property, QFileSystemWatcher, QObject, QTimer, QUrl, Signal, Slot
 
     class ClipHistory(QObject):
         changed = Signal()
+        _done = Signal()
 
         def __init__(self):
             super().__init__()
@@ -242,8 +358,21 @@ def qt_history():
             self._watch = QFileSystemWatcher(self)
             self._watch.directoryChanged.connect(lambda *_: self._soon.start())
             self._watch.fileChanged.connect(lambda *_: self._soon.start())
+            self._done.connect(self.refresh)
+            self._work = ThreadPoolExecutor(max_workers=1, thread_name_prefix="clipboard-history")
             self._soon = QTimer(self, singleShot=True, interval=120, timeout=self.refresh)
             self.refresh()
+
+        def _do(self, change, *args) -> None:
+            """A change to the history, off the shell's thread (it may have to wait its turn), one after the other."""
+            def go():
+                try:
+                    change(*args)
+                except OSError as err:
+                    _tell("Clipboard history couldn't be changed", f"{err.strerror or type(err).__name__}. It's as it was before.")
+                with contextlib.suppress(RuntimeError):          # (the shell is closing)
+                    self._done.emit()
+            self._work.submit(go)
 
         def _rewatch(self) -> None:
             for p in (DIR, DIR / "index.json", FLAG.parent):
@@ -263,8 +392,7 @@ def qt_history():
 
         @Slot(bool)
         def setOn(self, on: bool) -> None:
-            set_enabled(on)
-            self.refresh()
+            self._do(set_enabled, on)
 
         @Slot(str, result=bool)
         def pick(self, ident: str) -> bool:
@@ -289,18 +417,15 @@ def qt_history():
 
         @Slot(str, bool)
         def pin(self, ident: str, on: bool) -> None:
-            pin(ident, on)
-            self.refresh()
+            self._do(pin, ident, on)
 
         @Slot(str)
         def remove(self, ident: str) -> None:
-            remove(ident)
-            self.refresh()
+            self._do(remove, ident)
 
         @Slot()
         def clearAll(self) -> None:
-            clear()
-            self.refresh()
+            self._do(clear)
 
         @Slot(str, result=str)
         def fullText(self, ident: str) -> str:
@@ -347,7 +472,7 @@ def store_from_stdin() -> int:
     if any(t.startswith(SKIP_TYPES) for t in types):
         return 0
     if data[:8] == b"\x89PNG\r\n\x1a\n":
-        add(data, "image", _png_size(data))
+        add(data, "image", _png_size(data), wanted=enabled)
         return 0
     if any(t.startswith("image/") for t in types) and not any(t.startswith("text/") for t in types):
         try:                                                          # a picture offered in another format: ask for PNG
@@ -355,7 +480,7 @@ def store_from_stdin() -> int:
         except (OSError, subprocess.TimeoutExpired):
             png = b""
         if png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) <= IMAGE_MAX:
-            add(png, "image", _png_size(png))
+            add(png, "image", _png_size(png), wanted=enabled)
         return 0
     if len(data) > TEXT_MAX:
         return 0
@@ -371,7 +496,7 @@ def store_from_stdin() -> int:
         now = None
     if now is not None and now.rstrip(b"\n") != data.rstrip(b"\n"):
         return 0                                                      # it changed while being looked at: not kept
-    add(text.encode("utf-8"), "text")
+    add(text.encode("utf-8"), "text", wanted=enabled)
     return 0
 
 
@@ -404,7 +529,10 @@ def watch() -> int:
 if __name__ == "__main__":
     what = sys.argv[1] if len(sys.argv) > 1 else ""
     if what == "store":
-        sys.exit(store_from_stdin())
+        try:
+            sys.exit(store_from_stdin())
+        except OSError as err:
+            sys.exit(f"Clipboard history couldn't keep the last thing copied: {err.strerror or type(err).__name__}")
     if what == "watch":
         sys.exit(watch())
     if what == "clear":

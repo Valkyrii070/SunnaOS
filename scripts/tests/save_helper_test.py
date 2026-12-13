@@ -373,6 +373,7 @@ try:
         ("apps/huginn_app_files.py", "Files.compress"): "streaming zipfile/tarfile archive creation",
         ("apps/huginn_app_files.py", "Files._transfer"): "chunked file copy with progress + file move",
         ("apps/huginn_bugcapture.py", "zip_folder"): "streaming zipfile creation",
+        ("apps/huginn_clipboard.py", "_change"): "puts a damaged index back when the rebuilt one could not be written",
         ("apps/huginn_clips.py", "Clips.makeProxies"): "ffmpeg proxy transcode",
         ("apps/huginn_clips.py", "Clips.stabilise"): "ffmpeg vidstab render",
         ("apps/huginn_clips.py", "Clips._make_video"): "MLT/ffmpeg video export",
