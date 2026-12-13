@@ -4516,12 +4516,22 @@ class Clips(QObject):
                 self._save_file()
                 self.changed.emit()
             return ""
-        why = self.renameProject(str(folder), name)
+        why = self.renameProject(str(folder), name) if folder.exists() else self._name_new_film(want)
         if why:
             self._root["name"] = folder.name[:-len(".clips")]
             self._save_file()
             self.changed.emit()
         return why
+
+    def _name_new_film(self, name: str) -> str:
+        """A film named before anything was put in it has no folder to rename yet: its first save makes one with
+        that name. "" when done, else why not."""
+        if (projects_root() / f"{name}.clips").exists():
+            return self._refuse("There's a project with that name already.")
+        self._root["name"] = name
+        self._save_file()
+        self.changed.emit()
+        return ""
 
     def _tell_missing(self) -> None:
         n = sum(1 for m in self._root.get("media", []) if missing(m))

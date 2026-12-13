@@ -271,6 +271,22 @@ said.clear()
 a.openProject(str(X))
 check("…and nothing is said when it's all there", not any("isn't where" in m or "aren't where" in m for m in said), said)
 
+# ================================================================ a film named before anything is in it
+new = hc.Clips()
+for folder in root.glob("*.clips"):
+    shutil.rmtree(folder)
+(store / "state.json").unlink(missing_ok=True)
+new._release_lock()
+new = hc.Clips()
+check("a new film has no folder until it's saved", not new._file.parent.exists() and not list(root.glob("*.clips")), new._file)
+check("…named first thing: its folder is made with that name", new.renameOpen("Northern lights") == ""
+      and new._file == root / "Northern lights.clips" / "project.json" and new._file.is_file() and new._root["name"] == "Northern lights", new._file)
+check("…and it's the only one", [p.name for p in root.glob("*.clips")] == ["Northern lights.clips"])
+new.deleteProject(str(new._file.parent))
+(root / "Taken.clips").mkdir()
+check("…a name that's taken is refused, and that folder is left alone", new.renameOpen("Taken") != "" and new._root["name"] != "Taken"
+      and not list((root / "Taken.clips").iterdir()))
+
 # ================================================================ the demo never touches disk
 before = sorted(str(p) for p in root.rglob("*")) + sorted(str(p) for p in store.rglob("*"))
 d = hc.Clips(demo=True)
