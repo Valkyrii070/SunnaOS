@@ -57,7 +57,7 @@ def file_filters(kinds) -> list:
 def plain_ending(globs: list) -> str:
     """The ending a kind's first simple pattern asks for ("*.png" gives ".png"), or "" when none is that simple."""
     for _type, glob in globs:
-        if re.fullmatch(r"\*(\.[A-Za-z0-9]+)+", glob):
+        if re.fullmatch(r"\*(\.[A-Za-z0-9_-]+)+", glob):
             return glob[1:]
     return ""
 

@@ -197,6 +197,9 @@ try:
     check("one of the kinds' endings is kept, capitals or not", page.ask() == [str(PICTURES / "Photo.JPG"), ""], page.told()[-1:])
     desk.answer = at_window("v1.2")
     check("a dot in the name isn't taken for an ending", page.ask() == [str(PICTURES / "v1.2.png"), ""], page.told()[-1:])
+    desk.answer = at_window("Team")
+    check("an ending with a dash in it is added too", page.ask(kinds=[["VS Code workspace", "*.code-workspace"]]) == [str(PICTURES / "Team.code-workspace"), ""],
+          page.told()[-1:])
 
     def picks_jpeg(chooser):
         chooser.open(str(PICTURES))
