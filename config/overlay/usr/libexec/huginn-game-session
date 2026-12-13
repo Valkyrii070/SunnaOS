@@ -124,6 +124,8 @@ if [ -x "$decky" ] && [ -f "$HOME/homebrew/huginn-decky-on" ]; then
 fi
 
 started=$SECONDS
+# (A message bus of its own, unlike the desktop, which is on the account's: everything Game Mode starts ends with it, and
+# Steam keeps its sign-in itself, not in the keyring. The desktop has cleared up after itself before this runs.)
 dbus-run-session -- gamescope "${args[@]}" -- "${steam[@]}" -gamepadui -steamos3
 code=$?
 

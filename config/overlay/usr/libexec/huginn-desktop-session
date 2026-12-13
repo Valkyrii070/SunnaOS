@@ -54,5 +54,81 @@ if [ -n "$fmt" ] && have_locale "$fmt"; then
     export LC_NUMERIC="$fmt" LC_TIME="$fmt" LC_MONETARY="$fmt" LC_MEASUREMENT="$fmt" LC_PAPER="$fmt" LC_ADDRESS="$fmt" LC_TELEPHONE="$fmt" LC_NAME="$fmt"
 fi
 unset lang first fmt size theme
+
+inside=$HUGINN_SESSION_ENV
+# What of all this the programs started by the message bus or systemd get too (huginn-session-apps hands it over, and it's
+# taken back below). It is also the mark in its environment by which a program this desktop started is known.
+export HUGINN_SESSION_ENV="WAYLAND_DISPLAY DISPLAY PATH XDG_DATA_DIRS XDG_CONFIG_DIRS XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE \
+XDG_SESSION_ID QT_QPA_PLATFORM QT_QPA_PLATFORMTHEME GTK_USE_PORTAL GDK_DEBUG GTK_MODULES SDL_VIDEODRIVER SDL_VIDEO_DRIVER \
+MESA_SHADER_CACHE_MAX_SIZE XCURSOR_THEME XCURSOR_SIZE LANG LANGUAGE LC_NUMERIC LC_TIME LC_MONETARY LC_MEASUREMENT LC_PAPER \
+LC_ADDRESS LC_TELEPHONE LC_NAME HUGINN_SESSION_ENV"
+
+# The account's own message bus, the one the sign-in opened the keyring on (passwords of Mail, Sync, Git, Discord…): is it
+# there, and does it and the service manager behind it answer? A dead or silent one must never keep anyone from signing
+# in: not answering within a few seconds is a no. (So is a desktop already there: this one was started inside it, by hand.)
+bus="$XDG_RUNTIME_DIR/bus"
+bus_answers() {
+    [ -z "$inside" ] || return 1
+    [ -n "$XDG_RUNTIME_DIR" ] && [ -S "$bus" ] || return 1
+    for try in 1 2 3; do
+        DBUS_SESSION_BUS_ADDRESS="unix:path=$bus" timeout -k 1 6 busctl --user --timeout=5 call \
+            org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.DBus.Peer Ping >/dev/null 2>&1
+        case $? in 0) return 0 ;; 124|137) return 1 ;; esac
+        sleep 0.3
+    done
+    return 1
+}
+
+# That bus outlives the desktop (for ten seconds or so; for good while the person is signed in on a text console or over
+# SSH too), so nothing ends by itself with it as it did with a bus of the desktop's own. These end what would: an old
+# session daemon, phone link or portal left running would answer in the next desktop's place.
+# started_here: the programs on the bus that a desktop started, also through the bus. Not systemd's services (they are
+# stopped as such), not the keyring (the sign-in's own), and not what isn't on the bus (a tmux or a server left going).
+started_here() {
+    timeout 5 busctl --user --unique --no-legend --no-pager list 2>/dev/null | while read -r _ pid _; do
+        grep -qsz '^HUGINN_SESSION_ENV=' "/proc/$pid/environ" || continue
+        case "$(cat "/proc/$pid/cgroup" 2>/dev/null)" in */dbus.service) ;; *.service) continue ;; esac
+        case "$(cat "/proc/$pid/comm" 2>/dev/null)" in gnome-keyring*) continue ;; esac
+        echo "$pid"
+    done | sort -u
+}
+end_them() {
+    for sig in TERM TERM KILL; do
+        pids=$(started_here)
+        [ -n "$pids" ] || return
+        kill -s "$sig" $pids 2>/dev/null
+        for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+            left=0
+            for pid in $pids; do [ -d "/proc/$pid" ] && left=1; done
+            [ "$left" -eq 0 ] && break
+            sleep 0.1
+        done
+    done
+}
+clear_up() {
+    # the session's script first: it would start again what is stopped here
+    for f in $(grep -lsz '^HUGINN_SESSION_ENV=' /proc/[0-9]*/environ); do
+        pid=${f#/proc/} pid=${pid%/environ}
+        tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q '/huginn-session-apps ' && kill "$pid" 2>/dev/null
+    done
+    end_them
+    # systemd's services that belong to a desktop (portals, accessibility, network folders: PartOf=graphical-session.target)
+    units=$(timeout 5 systemctl --user show --property=ConsistsOf --value graphical-session.target 2>/dev/null)
+    [ -n "$units" ] && timeout 10 systemctl --user stop $units 2>/dev/null
+    end_them
+    timeout 5 systemctl --user unset-environment $HUGINN_SESSION_ENV 2>/dev/null
+}
+
 # The compositor starts the session (services, then the shell) once it's listening, and ends when the shell does.
+# (In braces: read whole before it runs, so an update that replaces this file meanwhile changes nothing here.)
+if bus_answers; then {
+    export DBUS_SESSION_BUS_ADDRESS="unix:path=$bus"
+    trap : TERM HUP INT                          # told to end, as the compositor is: it saves and leaves, then this clears up
+    clear_up                                     # whatever a desktop that was cut short left behind
+    huginn-compositor -- /usr/libexec/huginn-session-apps
+    code=$?
+    clear_up
+    exit "$code"
+}; fi
+echo "huginn-desktop-session: the account's message bus doesn't answer: a bus of the desktop's own instead (apps can't reach the keyring)" >&2
 exec dbus-run-session -- huginn-compositor -- /usr/libexec/huginn-session-apps
