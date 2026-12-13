@@ -31,6 +31,7 @@ import hashlib
 import shutil
 import subprocess
 
+import huginn_dropin
 import huginn_tempo_engine as se
 import huginn_tempo_game as tg
 
@@ -2044,11 +2045,21 @@ class Tempo(QObject):
             self.said.emit(f"{Path(path).name} isn't a sound Tempo can read.", True)
             return "", None
         if self._folder is None:
-            return path, a
+            path = self._lasting(path)
+            return path, a if path else None
         (self._folder / "audio").mkdir(parents=True, exist_ok=True)
         fname = f"{re.sub(r'[^A-Za-z0-9]+', '-', Path(path).stem).strip('-')[:30] or 'sound'}-{uuid.uuid4().hex[:6]}.wav"
         se.write_wav(str(self._folder / "audio" / fname), a, 24)
         return f"audio/{fname}", a
+
+    def _lasting(self, path: str) -> str:
+        """Where this file will still be tomorrow: what another app only lent for a drag is copied among the songs. "" when
+        that couldn't be done (and it's said)."""
+        try:
+            return huginn_dropin.lasting(path, str(self._root() / "Media"))
+        except OSError as e:
+            self.said.emit(f"“{Path(path).name}” couldn't be kept: {e.strerror or e}", True)
+            return ""
 
     @Slot(str, "QVariant", result=str)
     def makeSampler(self, tid: str, url) -> str:
@@ -3757,6 +3768,9 @@ class Tempo(QObject):
         info = probe_video(path)
         if not info:
             self.said.emit("Tempo can't read that film (it needs ffmpeg).", True)
+            return
+        path = self._lasting(path)
+        if not path:
             return
         if self._p is None:
             self.newProject("empty", Path(path).stem)

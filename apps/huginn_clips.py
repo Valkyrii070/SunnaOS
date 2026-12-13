@@ -26,6 +26,7 @@ from PySide6.QtCore import Property, QFile, QObject, QProcess, QStandardPaths, Q
 from PySide6.QtGui import QImage
 
 from huginn_lazy import Lazy
+import huginn_dropin
 import huginn_store
 
 
@@ -2540,6 +2541,12 @@ def clips_folder() -> Path:
     return Path(QStandardPaths.writableLocation(QStandardPaths.MoviesLocation) or Path.home() / "Videos") / "Clips"
 
 
+def lent_media_folder() -> Path:
+    """Where Clips keeps its own copy of what another app only lent it for a drag (Easel's picture that was never saved). Not
+    in the project's folder: a project's copies are told where the files are, and go on working when it's renamed or deleted."""
+    return clips_folder() / "Media"
+
+
 def projects_root() -> Path:
     return clips_folder() / "Projects"
 
@@ -3102,10 +3109,11 @@ class Clips(QObject):
                 found += sorted(files_under(path, VIDEO + AUDIO + IMAGE, 2000, deep=False))
             elif path.is_file():
                 found.append(path)
+        lent = {f for f in found if huginn_dropin.on_shelf(str(f))}
         lost = {Path(m["path"]).name.lower(): m for m in self._root.get("media", []) if missing(m)}
         # (a file of the same name is the missing one only if it's the same size, when that's known: another shoot's
         # clip001.mp4 is brought in as itself, not put in its place)
-        back = {lost[f.name.lower()]["id"]: str(f) for f in found if f.name.lower() in lost and same_size(lost[f.name.lower()], f)}
+        back = {lost[f.name.lower()]["id"]: str(f) for f in found if f not in lent and f.name.lower() in lost and same_size(lost[f.name.lower()], f)}
         if back:                                              # these are the files that had gone missing
             self._before()
             n = self._relink(back)
@@ -3123,9 +3131,14 @@ class Clips(QObject):
             out = []
             for f in found:
                 try:
-                    out.append((f, probe(str(f))))
+                    info = probe(str(f))
+                    if f in lent:
+                        f = Path(huginn_dropin.lasting(str(f), str(lent_media_folder())))
+                    out.append((f, info))
                 except ValueError as e:
                     out.append((f, str(e)))
+                except OSError as e:
+                    out.append((f, f"“{f.name}” couldn't be kept: {e.strerror or e}"))
             return out
 
         def done(result):
