@@ -261,3 +261,9 @@ The 18 Medium and 10 Low ones stay in the report until these are done. Nothing s
 | 149 | U12: the coloured tiles in Settings have one shade for light and dark. | Each tile keeps its colour, with a light and a dark version, and its icon is readable. | in progress (Queue 9, Claude) |
 | 150 | U13: Forge's notebooks and Tempo's export list ask for a colour and a font that don't exist. | Both use real ones, and a test catches such names. | in progress (Queue 9, Claude) |
 | 151 | U14: in Lookout, Music and Archives a second click area covers the shared button, so mouse and keyboard can behave differently. | One click path; click, double-click and right-click work as before. | in progress (Queue 9, Claude) |
+
+## Found while fixing the password store (2026-12-13)
+
+| # | What's wrong (plain English) | How I'll know it works | Status |
+|---|---|---|---|
+| 152 | The lock screen may refuse the right password. When the installation image is packed, every file is given to the administrator's group (`-all-root`, scripts/build.sh:735), and the small program that checks a password for the lock screen (`unix_chkpwd`) loses the group it needs to read the password file. Seen in a virtual machine from the 6 December image, with an account made after start-up: signing in worked, unlocking didn't. The installer copies the same files and makes the account the same way, so installed computers may have it too. Other programs that rely on a group of their own lose it as well. | On an installed computer, locking the screen and typing the right password unlocks it, and `stat -c %G /usr/sbin/unix_chkpwd` prints `shadow`. New images keep each file's own group, and computers already installed are repaired. | open, high priority. Not checked on an installed computer. The repair for installed computers would go through Software Update, which is parked (61). |
