@@ -505,6 +505,75 @@ try:
     win_mgd.close()
     del eng_mg, eng_mgd
     QCoreApplication.processEvents()
+
+    # ====================================================================================== 6. Mail
+    import huginn_mail as hmail
+    hmail.DATA_HOME = home / "d" / "huginn"
+    hmail.MAIL_HOME = hmail.DATA_HOME / "mail"
+
+    check("mail: old attachChoices() backend helper is removed", not hasattr(hmail.Mail, "attachChoices"))
+    mail_qml = (ROOT / "apps" / "qml" / "Mail.qml").read_text(encoding="utf-8")
+    check("mail: QML uses Picker.openMany and has no attachChoices popup",
+          "Picker.openMany(" in mail_qml and "attachChoices" not in mail_qml)
+
+    mlb = hmail.Mail(demo=False)
+    eng_ml, win_ml, picker_ml, warns_ml = load_page("Mail.qml", mlb, demo=False)
+    check("mail: Mail.qml loads cleanly", win_ml is not None and not warns_ml, warns_ml)
+
+    def js_list(value):
+        """Convert a QML JS array property (QJSValue or list) into a Python list."""
+        raw = value.toVariant() if hasattr(value, "toVariant") else value
+        return list(raw) if raw else []
+
+    # Cancel (empty paths) attaches nothing
+    picker_ml.next_paths = []
+    win_ml.chooseAttachments()
+    QCoreApplication.processEvents()
+    check("mail: chooseAttachments opens Picker.openMany and cancel changes nothing",
+          len(picker_ml.calls) == 1 and picker_ml.calls[0][0] == "openMany"
+          and len(js_list(win_ml.property("files"))) == 0,
+          (picker_ml.calls, js_list(win_ml.property("files"))))
+
+    # --demo works without portal
+    mlb_demo = hmail.Mail(demo=True)
+    eng_mld, win_mld, picker_mld, warns_mld = load_page("Mail.qml", mlb_demo, demo=True)
+    win_mld.chooseAttachments()
+    QCoreApplication.processEvents()
+    check("mail: --demo chooseAttachments works without calling Picker",
+          win_mld is not None and not warns_mld and len(picker_mld.calls) == 0,
+          (warns_mld, picker_mld.calls))
+
+    # Choosing valid files via Picker attaches them
+    att1 = tmp / "report.pdf"
+    att1.write_bytes(b"%PDF-1.4\nhello\n")
+    picker_ml.next_paths = [str(att1)]
+    win_ml.chooseAttachments()
+    QCoreApplication.processEvents()
+    attached_now = js_list(win_ml.property("files"))
+    check("mail: choosing a file via Picker attaches it to compose files",
+          len(attached_now) == 1 and attached_now[0]["name"] == "report.pdf", attached_now)
+
+    # Hostile files rejected cleanly by fileInfo() and do not get attached
+    huge_mail = tmp / "huge_mail.bin"
+    with open(huge_mail, "wb") as fh:
+        os.truncate(fh.fileno(), hmail.MAX_ATTACH_BYTES + 4096)
+    for label, candidate in (
+        ("missing", str(tmp / "nope.pdf")),
+        ("directory", str(bad_dir)),
+        ("over 25 MB", str(huge_mail)),
+    ):
+        info = mlb.fileInfo(candidate)
+        win_ml.attach(candidate)
+        QCoreApplication.processEvents()
+        now_files = js_list(win_ml.property("files"))
+        check(f"mail: rejects {label} with plain error and leaves attachments unchanged",
+              bool(info.get("error")) and not info.get("name") and len(now_files) == 1,
+              (label, info, now_files))
+
+    win_ml.close()
+    win_mld.close()
+    del eng_ml, eng_mld
+    QCoreApplication.processEvents()
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

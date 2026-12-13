@@ -45,7 +45,33 @@ GlassWindow {
                                                cBody.many = t + now[1] } })
     }
     function form() { return { to: cTo.text, cc: cCc.text, subject: cSubject.text, body: cBody.many, files: files.map(function (f) { return f.path }), replyId: reply.replyId || "", refs: reply.refs || "", replyTo: reply.replyTo || "", title: reply.title || "New message", event: reply.event || null } }
-    function attach(path) { var f = Backend.fileInfo(path); if (f.name && !files.some(function (x) { return x.path === f.path })) files = files.concat([f]) }
+    function attach(path) {
+        var f = Backend.fileInfo(path)
+        if (f.error) {
+            toast.say(f.error, true)
+            return
+        }
+        if (!f.name || files.some(function (x) { return x.path === f.path }))
+            return
+        var total = f.bytes || 0
+        for (var i = 0; i < files.length; i++)
+            total += files[i].bytes || 0
+        if (total > 25 * 1024 * 1024) {
+            toast.say("The attachments add up to more than 25 MB, which most mail servers refuse.", true)
+            return
+        }
+        files = files.concat([f])
+    }
+    function chooseAttachments() {
+        if (demo) {
+            toast.say("Attaching files isn't available in the preview.", false)
+            return
+        }
+        Picker.openMany("Attach files", [], function (paths) {
+            for (var i = 0; i < paths.length; i++)
+                win.attach(paths[i])
+        })
+    }
     function step(by) { var m = Backend.messages; if (!m.length) return; var at = -1; for (var i = 0; i < m.length; i++) if (m[i].id === Backend.openId) at = i
         var to = Math.max(0, Math.min(m.length - 1, at + by)); Backend.read(m[to].id); list.positionViewAtIndex(to, ListView.Contain) }
     function signIn(window) { signWhy = ""; Backend.signIn({ email: sEmail.text, password: sPass.text, name: sName.text, user: sUser.text, imap_host: sImap.text, imap_port: sImapPort.text, smtp_host: sSmtp.text, smtp_port: sSmtpPort.text,
@@ -186,18 +212,10 @@ GlassWindow {
                 Label { id: cWhy; x: 22; anchors { bottom: parent.bottom; bottomMargin: 26 } width: parent.width - 330; elide: Text.ElideRight; color: Theme.t.danger; font.pixelSize: 12 }
                 Row { anchors { right: parent.right; rightMargin: 22; bottom: parent.bottom; bottomMargin: 18 } spacing: 8
                     Btn { visible: aiPanel.on("mail"); text: "Improve"; onClicked: win.improve() }
-                    Btn { text: "Attach"; onClicked: picker.visible = !picker.visible }
+                    Btn { text: "Attach"; onClicked: win.chooseAttachments() }
                     Btn { text: "Discard"; onClicked: { win.composing = false; win.files = []; Backend.clearDraft() } }
                     Btn { text: "Later"; onClicked: { Backend.keepDraft(win.form()); win.composing = false; toast.say("Kept. It comes back when you open Mail or press New Message.", false) } }
-                    Btn { objectName: "sendBtn"; primary: true; text: Backend.syncing ? "Sending…" : "Send"; onClicked: { cWhy.text = ""; Backend.send(win.form()) } } }
-                Rectangle { id: picker; visible: false; anchors { right: parent.right; rightMargin: 22; bottom: parent.bottom; bottomMargin: 58 } width: 380; height: 58 + pickCol.height; radius: 14; color: Theme.t.island; border.width: 1; border.color: Theme.t.islandLine
-                    property var choices: visible ? Backend.attachChoices() : []
-                    Label { x: 14; y: 10; width: parent.width - 28; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11; text: "Lately saved files. Any other file: drag it here from Files." }
-                    Column { id: pickCol; x: 6; y: 46; width: parent.width - 12
-                        Repeater { model: picker.choices
-                            Pressable { required property var modelData; width: parent.width; height: 30; radius: 8; onClicked: { win.attach(modelData.path); picker.visible = false }
-                                Label { x: 8; width: parent.width - 130; elide: Text.ElideMiddle; anchors.verticalCenter: parent.verticalCenter; text: modelData.name; font.pixelSize: 12 }
-                                Label { anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } text: modelData.where + " · " + modelData.size; secondary: true; font.pixelSize: 10 } } } } } } },
+                    Btn { objectName: "sendBtn"; primary: true; text: Backend.syncing ? "Sending…" : "Send"; onClicked: { cWhy.text = ""; Backend.send(win.form()) } } } } },
         AiMenu { id: mailAi; z: 25; anchors { right: parent.right; rightMargin: 14; bottom: parent.bottom; bottomMargin: 62 }
             items: [["summarise", "Summarise this message", ""], ["", "", ""], ["reply", "Draft a reply", ""], ["reply:yes", "Draft a reply saying yes", ""],
                     ["reply:no", "Draft a reply saying no", ""], ["reply:later", "Draft a reply asking for time", ""]]

@@ -30,6 +30,7 @@ import smtplib
 import socket
 import sqlite3
 import ssl
+import stat
 import subprocess
 import sys
 import threading
@@ -48,6 +49,7 @@ DATA_HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share"
 MAIL_HOME = DATA_HOME / "mail"
 WINDOW = 400                                                      # how many of the newest messages each mailbox keeps listed
 SEARCH_LIMIT = 200
+MAX_ATTACH_BYTES = 25 * 1024 * 1024                               # match typical mail server attachment limit
 PREFETCH = 25                                                     # how many of the newest are read ahead, for the preview line
 APP_PW = {"google": "Or use an app password: Google Account → Security → 2-Step Verification → App passwords.",
           "apple": "Apple needs an app-specific password: account.apple.com → Sign-In and Security.",
@@ -2374,11 +2376,18 @@ class Mail(QObject):
         if bad:
             self.wasSent.emit(False, f"“{bad}” doesn't look like an email address.")
             return
-        missing = next((f for f in files if not Path(f).is_file()), "")
-        if missing:
-            self.wasSent.emit(False, f"The attachment “{Path(missing).name}” is no longer there.")
-            return
-        if sum(Path(f).stat().st_size for f in files) > 25 * 1024 * 1024:
+        total_bytes = 0
+        for f in files:
+            try:
+                st = Path(f).stat()
+            except OSError:
+                self.wasSent.emit(False, f"The attachment “{Path(f).name}” is no longer there.")
+                return
+            if not stat.S_ISREG(st.st_mode):
+                self.wasSent.emit(False, f"The attachment “{Path(f).name}” isn't a regular file.")
+                return
+            total_bytes += st.st_size
+        if total_bytes > MAX_ATTACH_BYTES:
             self.wasSent.emit(False, "The attachments add up to more than 25 MB, which most mail servers refuse.")
             return
         if self._demo or not self._line():
@@ -2483,34 +2492,21 @@ class Mail(QObject):
     def clearDraft(self) -> None:
         (MAIL_HOME / "unsent.json").unlink(missing_ok=True)
 
-    @Slot(result="QVariantList")
-    def attachChoices(self):
-        """Files lately saved in Downloads, Documents or on the Desktop: the likeliest things to attach."""
-        rows = []
-        for where in (QStandardPaths.DownloadLocation, QStandardPaths.DocumentsLocation, QStandardPaths.DesktopLocation):
-            folder = Path(QStandardPaths.writableLocation(where) or "")
-            try:
-                names = os.listdir(folder) if str(folder) not in ("", ".") else []
-            except OSError:
-                continue
-            for name in names:
-                full = folder / name
-                try:
-                    if name.startswith(".") or not full.is_file():
-                        continue
-                    st = full.stat()
-                except OSError:
-                    continue
-                rows.append({"name": name, "path": str(full), "where": folder.name, "size": _size(st.st_size), "stamp": st.st_mtime})
-        return sorted(rows, key=lambda r: -r["stamp"])[:8]
-
     @Slot(str, result="QVariantMap")
     def fileInfo(self, path: str):
-        path = QUrl(path).toLocalFile() if path.startswith("file:") else path
+        text_path = QUrl(path).toLocalFile() if path.startswith("file:") else path
+        if not text_path:
+            return {"error": "That file isn't there any more."}
+        p = Path(text_path).expanduser()
         try:
-            return {"name": Path(path).name, "path": path, "size": _size(Path(path).stat().st_size)} if Path(path).is_file() else {}
+            st = p.stat()
         except OSError:
-            return {}
+            return {"error": "That file isn't there any more."}
+        if not stat.S_ISREG(st.st_mode):
+            return {"error": "That isn't a regular file."}
+        if st.st_size > MAX_ATTACH_BYTES:
+            return {"error": "That file is over 25 MB, which most mail servers refuse."}
+        return {"name": p.name, "path": str(p), "size": _size(st.st_size), "bytes": st.st_size}
 
     def stop(self) -> None:
         self._badge(gone=True)
