@@ -3617,20 +3617,24 @@ class SystemSettings(QObject):
 
 def clear_history() -> str:
     """Forget which files were opened lately (the list apps show under Recent), and nothing else."""
-    gone = 0
-    for f in (DATA / "recently-used.xbel",):
-        try:
-            f.write_text('<?xml version="1.0" encoding="UTF-8"?>\n<xbel version="1.0" xmlns:bookmark="http://www.freedesktop.org/standards/desktop-bookmarks" '
-                         'xmlns:mime="http://www.freedesktop.org/standards/shared-mime-info">\n</xbel>\n', encoding="utf-8")
-            gone += 1
-        except OSError:
-            pass
-    db = DATA / "kactivitymanagerd" / "resources" / "database"
-    for f in (db, db.with_name("database-wal"), db.with_name("database-shm")):
-        try:
-            f.unlink()
-        except OSError:
-            pass
+    from huginn_store import write_text
+    failures = []
+    try:
+        write_text(DATA / "recently-used.xbel",
+                   '<?xml version="1.0" encoding="UTF-8"?>\n<xbel version="1.0" xmlns:bookmark="http://www.freedesktop.org/standards/desktop-bookmarks" '
+                   'xmlns:mime="http://www.freedesktop.org/standards/shared-mime-info">\n</xbel>\n', preserve_mode=True)
+    except OSError as err:
+        failures.append(f"The recent-files list couldn't be cleared: {err.strerror or err}.")
+
+    # Plasma's ResourcesScoring uses an empty activity for all activities and ignores the count for "everything".
+    code, _out, _err = RUN(["busctl", "--user", "--timeout=10s", "call", "org.kde.ActivityManager",
+                           "/ActivityManager/Resources/Scoring", "org.kde.ActivityManager.ResourcesScoring",
+                           "DeleteRecentStats", "sis", "", "0", "everything"], None, 12)
+    db = DATA / "kactivitymanagerd" / "resources"
+    if code and any((db / name).exists() for name in ("database", "database-wal", "database-shm")):
+        failures.append("KDE's activity service couldn't clear its history. Its history was left in place.")
+    if failures:
+        raise Failed(" ".join(failures))
     return "Recent files are forgotten."
 
 
