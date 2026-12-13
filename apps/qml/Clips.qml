@@ -326,7 +326,8 @@ GlassWindow {
             }
         }
     }
-    // one of a title's colours (its letters, band or outline): the swatches, or any other as #RRGGBB
+    // one of a title's colours (its letters, band or outline): typed as #RRGGBB, or chosen in the panel its dot opens
+    property string colouring: ""                  // the one whose panel is open (style.colour…)
     component Swatches: Column {
         id: sw
         property string key: "colour"                 // style.colour, style.boxColour, style.outlineColour
@@ -337,21 +338,19 @@ GlassWindow {
         width: parent ? parent.width : 280; spacing: 8
         Row { width: parent.width; spacing: 8
             Label { width: 54; anchors.verticalCenter: parent.verticalCenter; text: sw.what; font.pixelSize: 12 }
-            ChipColour { anchors.verticalCenter: parent.verticalCenter; sample: sw.current }
+            Pressable { objectName: sw.key + "Dot"; width: 26; height: 26; radius: 13; anchors.verticalCenter: parent.verticalCenter
+                name: sw.what + " colour: choose another"; Accessible.checkable: true; Accessible.checked: win.colouring === sw.key
+                onClicked: win.colouring = win.colouring === sw.key ? "" : sw.key
+                ChipColour { sample: sw.current } }
             TextBox { id: hexF; objectName: sw.key + "Hex"; width: Math.min(126, parent.width - 96); height: 30
                 name: sw.what + " colour in hexadecimal"; placeholder: "#RRGGBB"; mono: true; text: sw.current
                 onAccepted: {
                     Backend.set(win.clip.id, "style." + sw.key, text)
                     text = sw.current
                 } } }
-        Flow { width: parent.width; spacing: 8; leftPadding: 4; bottomPadding: 4
-            Repeater { model: Backend.titleColours
-                Pressable { required property string modelData; width: 26; height: 26; radius: width / 2
-                    color: sw.current === modelData ? Theme.t.accent : Theme.t.group
-                    Accessible.name: sw.what + " colour " + modelData
-                    Accessible.checkable: true; Accessible.checked: sw.current === modelData
-                    ChipColour { anchors.centerIn: parent; width: 22; height: 22; sample: parent.modelData }
-                    onClicked: Backend.set(win.clip.id, "style." + sw.key, modelData) } } } }
+        ColourPanel { objectName: sw.key + "Panel"; visible: win.colouring === sw.key; width: parent.width; fieldHeight: 120; colours: Backend.colours
+            current: sw.current; subject: (win.clip ? win.clip.id : "") + " " + sw.key; own: Backend.titleColours
+            onChosen: function (c) { if (win.clip && win.clip.id) Backend.set(win.clip.id, "style." + sw.key, c) } } }
     component ChipColour: Rectangle {
         property color sample
         width: 26; height: 26; radius: width / 2; color: Theme.t.text

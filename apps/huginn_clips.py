@@ -27,6 +27,7 @@ from PySide6.QtGui import QImage
 
 from huginn_lazy import Lazy
 import huginn_clips_drag
+import huginn_colour_panel
 import huginn_dragout
 import huginn_dropin
 import huginn_store
@@ -2655,6 +2656,7 @@ class Clips(QObject):
         self._frame.connect(self._got_frame)
         self._demo, self._provider = demo, provider
         self.drag_shelf = huginn_dragout.Shelf(self, demo)
+        self._colours = huginn_colour_panel.Colours(self, demo)
         self._file = STORE / "project.json"                 # (the open project's file: set when it's opened)
         self._lock_fd, self._opened_elsewhere, self._seen, self._unsaved_new = -1, False, None, False
         self._backed_at = 0.0
@@ -3373,6 +3375,7 @@ class Clips(QObject):
     tracks = Property("QVariantList", _get_tracks, notify=changed)
     media = Property("QVariantList", _get_media, notify=changed)
     dragShelf = Property(QObject, lambda self: self.drag_shelf, constant=True)
+    colours = Property(QObject, lambda self: self._colours, constant=True)
 
     @Slot(int, str)
     def dragOut(self, ticket: int, media_id: str) -> None:

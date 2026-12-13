@@ -78,6 +78,23 @@ def checks(engine):
     settle()
     check("a colour typed there colours the letters", st()["colour"] == "#FF8800", st()["colour"])
 
+    dot, panel = root.findChild(QObject, "colourDot"), root.findChild(QObject, "colourPanel")
+    check("the panel of any colour is away until its dot is pressed", panel is not None and panel.property("visible") is False)
+    dot.clicked.emit()
+    settle()
+    check("…and then there, with the colours titles come in", panel.property("visible") is True and panel.property("current") == "#FF8800")
+    b._setting = None
+    steps = len(b._undo)
+    for colour in ("#102030", "#112233", "#223344"):
+        panel.chosen.emit(colour)
+    panel.settled.emit("#223344")
+    settle()
+    check("dragging in it colours the letters, as one step of Undo", st()["colour"] == "#223344" and len(b._undo) == steps + 1, (st()["colour"], len(b._undo) - steps))
+    b.undo()
+    settle()
+    check("…taken back at once", st()["colour"] == "#FF8800", st()["colour"])
+    dot.clicked.emit()
+
     tog = root.findChild(QObject, "outlineToggle")
     out_hex = root.findChild(QObject, "outlineColourHex")
     check("an Outline switch, off for a new title; its colour row hidden", tog is not None and tog.property("on") is False
