@@ -84,7 +84,6 @@ GlassWindow {
     property int curCol: 1
     property var menuFor: null
     property bool bpEditing: false                       // a breakpoint's condition is being typed (Escape closes that first)
-    property string browseAt: Backend.home
     readonly property int sideW: !side ? 0 : panel === "ai" ? Math.max(300, Math.min(440, width * 0.3)) : panel === "game" || panel === "bugs" ? 300 : 240
     readonly property int foot: zen ? 12 : 52              // room under the panels: the status islands
     // ---- the glass: the panels are Code's own tinted glass and the code sits on a deeper pane of it, with the window's
@@ -122,6 +121,9 @@ GlassWindow {
                  br0: Backend.options.brackets ? (d ? "#FFD700" : "#0431FA") : "", br1: Backend.options.brackets ? (d ? "#DA70D6" : "#319331") : "",
                  br2: Backend.options.brackets ? (d ? "#179FFF" : "#7B3814") : "" }
     }
+    CodePlaces { id: places                     // the desktop's windows, whenever a folder or a file is asked for
+        onSaid: function (words, bad) { toast.say(words, bad) }
+        onUnrealChosen: win.showBuild() }
     function view() { return docs.itemAt(Backend.current) }
     // what Replace All did, file by file (waiting its turn behind another sheet)
     property string replaceWith: ""
@@ -285,8 +287,8 @@ GlassWindow {
         { name: "Toggle the Minimap", key: "", run: function () { Backend.setMinimap(!Backend.minimap) } },
         { name: "Show the Debug Console", key: "", run: function () { win.bottom = "debug"; win.term = true } },
         { name: "Extensions…", key: "", run: function () { win.ask("extensions") } },
-        { name: "Workspace: Add a Folder…", key: "", run: function () { win.browseAt = Backend.root ? Backend.root.replace(/\/[^\/]+\/?$/, "") || "/" : Backend.home; win.ask("open", { add: true }) } },
-        { name: "Workspace: Save as a .code-workspace File…", key: "", run: function () { if (Backend.folders.length) win.ask("space", { now: Backend.workspaceFile || (Backend.folders[0].path + ".code-workspace") }); else toast.say("One folder isn't a workspace: add another first.", true) } },
+        { name: "Workspace: Add a Folder…", key: "", run: function () { places.addFolder() } },
+        { name: "Workspace: Save as a .code-workspace File…", key: "", run: function () { places.saveWorkspace() } },
         { name: "Debug: Attach to a Running Program…", key: "", run: function () { win.attachAsk("") } },
         { name: "Debug: The Game in Godot (main scene)", key: "", run: function () { win.bottom = "debug"; win.term = true; Backend.debugGame("godot") }, when: function () { return Backend.gameDebug.godot } },
         { name: "Debug: The Scene Open in Godot's Editor", key: "", run: function () { win.bottom = "debug"; win.term = true; Backend.debugGame("godot-current") }, when: function () { return Backend.gameDebug.godot } },
@@ -317,7 +319,7 @@ GlassWindow {
         { name: "Settings…", key: "Ctrl+,", run: function () { win.ask("settings") } },
         { name: "Keyboard Shortcuts…", key: "", run: function () { win.ask("keys") } },
         { name: "Settings: Open settings.json", key: "", run: function () { Backend.openSettingsFile() } },
-        { name: "Colour Theme: Import a VS Code Theme…", key: "", run: function () { win.ask("theme", { now: "" }) } },
+        { name: "Colour Theme: Import a VS Code Theme…", key: "", run: function () { places.importTheme() } },
         { name: "Colour Theme: Use the System's Colours", key: "", run: function () { Backend.clearTheme() } },
         { name: "VS Code: Bring My Snippets, Settings and Keys", key: "", run: function () { win.saidImport(Backend.importFromVSCode()) } },
         { name: "Build", key: "Ctrl+Shift+B", run: function () { win.buildIt() } },
@@ -326,7 +328,7 @@ GlassWindow {
         { name: "Build: Stop", key: "", run: function () { win.bld.stop() } },
         { name: "Build: Next Error", key: "F8", run: function () { win.bld.step(1) } },
         { name: "Build: Previous Error", key: "Shift+F8", run: function () { win.bld.step(-1) } },
-        { name: "Build: Choose Unreal Engine's Folder…", key: "", run: function () { win.ask("unreal", { now: win.bld.unrealRoot || (Backend.home + "/UnrealEngine") }) } },
+        { name: "Build: Choose Unreal Engine's Folder…", key: "", run: function () { places.chooseUnreal() } },
         { name: "Set the Run Command…", key: "", run: function () { win.ask("run", { now: Backend.runCommand() }) } },
         { name: "Format Document", key: "Ctrl+Shift+I", run: function () { if (Backend.current >= 0) Backend.format(Backend.current) } },
         { name: "Quick Fix…", key: "Ctrl+.", run: function () { var v = win.view(); if (v) v.fixHere() } },
@@ -379,7 +381,7 @@ GlassWindow {
         { name: "Languages: Add Support…", key: "", run: function () { win.ask("langs", { mode: "manage" }) } },
         { name: "Languages: Change Folder Trust…", key: "", run: function () { Backend.changeLanguageTrust() } },
         { name: "New Folder", key: "", run: function () { win.ask("new", { folder: Backend.root, dir: true }) } },
-        { name: "Open Folder…", key: "Ctrl+O", run: function () { win.browseAt = Backend.root || Backend.home; win.ask("open") } },
+        { name: "Open Folder…", key: "Ctrl+O", run: function () { places.openFolder() } },
         { name: "Close Folder", key: "", run: function () { Backend.closeFolder() } },
         { name: "Reload This File from Disk", key: "", run: function () { if (Backend.current >= 0) Backend.reload(Backend.current) } },
         { name: "Show This File in Files", key: "", run: function () { if (win.tab) Backend.reveal(win.tab.path) } },
@@ -537,7 +539,7 @@ GlassWindow {
             text: "netcoredbg is Samsung's open-source .NET debugger (MIT licence). Forge fetches it from its releases on GitHub, about 10 MB, into Sunna's tools folder. Then press F5 again.",
             act: function () { Backend.getNetcoredbg(); return "" } }) }
         function onAskAttach(config) { win.attachAsk(config) }
-        function onAskUnreal() { win.ask("unreal", { now: Backend.build.unrealRoot || (Backend.home + "/UnrealEngine") }) }
+        function onAskUnreal() { places.chooseUnreal() }
         function onAskShip() { win.shipping = true }
         function onAskDeck() { win.ask("deck", {}) }
         function onAskStudio() { win.studioOpen = true }
@@ -633,6 +635,8 @@ GlassWindow {
             for (i = 0; i < commands.length; i++) if (commands[i].name.toLowerCase().indexOf(q) >= 0 && (!commands[i].ai || win.aiOn) && (!commands[i].when || commands[i].when())) out.push({ label: commands[i].name, detail: win.keyOf(commands[i]), act: "cmd", n: i })
             var ls = Backend.launches, ts = win.bld.tasks
             for (i = 0; i < ls.length; i++) if (("debug: " + ls[i].name).toLowerCase().indexOf(q) >= 0) out.push({ label: "Debug: " + ls[i].name, detail: ls[i].ok ? "launch.json" : "can't start here", act: "launch", name: ls[i].name })
+            var before = Backend.recent.filter(function (folder) { return folder.path !== Backend.root })
+            for (i = 0; i < before.length; i++) if (("open recent: " + before[i].name).toLowerCase().indexOf(q) >= 0) out.push({ label: "Open Recent: " + before[i].name, detail: before[i].where, act: "recent", path: before[i].path })
             var xs = Backend.extensionCommands
             for (i = 0; i < xs.length; i++) if (xs[i].title.toLowerCase().indexOf(q) >= 0) out.push({ label: xs[i].title, detail: "from " + xs[i].from, act: "ext", n: i })
             for (i = 0; i < ts.length; i++) if (("task: " + ts[i].name).toLowerCase().indexOf(q) >= 0) out.push({ label: "Task: " + ts[i].name, detail: ts[i].detail, act: "task", id: ts[i].id })
@@ -665,6 +669,7 @@ GlassWindow {
         else if (row.act === "ext") { bottom = "terminal"; term = true; Backend.runExtensionCommand(row.n) }
         else if (row.act === "launch") { bottom = "debug"; term = true; Backend.startLaunch(row.name) }
         else if (row.act === "task") runTask(row.id)
+        else if (row.act === "recent") Backend.openFolder(row.path)
         else if (row.act === "file") Backend.openRel(row.rel, -1, 0)
         else if (row.act === "line" && row.n > 0) { var v = view(); if (v) v.goTo(row.n - 1, 0) }
         else if (row.act === "sym") { var w = view(); if (w) w.goTo(row.n, 0) }
@@ -750,7 +755,7 @@ GlassWindow {
     Shortcut { sequence: "Shift+F11"; enabled: win.free("Shift+F11"); onActivated: win.dbg.stepOut() }
     Shortcut { sequence: "Ctrl+\\"; enabled: win.free("Ctrl+\\"); onActivated: win.toggleSplit() }
     Shortcut { sequence: "Ctrl+N"; enabled: win.free("Ctrl+N"); onActivated: win.newFile() }
-    Shortcut { sequence: "Ctrl+O"; enabled: win.free("Ctrl+O"); onActivated: { win.browseAt = Backend.root || Backend.home; win.ask("open") } }
+    Shortcut { sequence: "Ctrl+O"; enabled: win.free("Ctrl+O"); onActivated: places.openFolder() }
     Shortcut { sequence: "Ctrl+Shift+I"; enabled: win.free("Ctrl+Shift+I"); onActivated: if (Backend.current >= 0) Backend.format(Backend.current) }
     Shortcut { sequence: "Ctrl+Shift+V"; enabled: win.free("Ctrl+Shift+V"); onActivated: win.togglePreview() }
     Shortcut { sequence: "Alt+Z"; enabled: win.free("Alt+Z"); onActivated: Backend.setWrap(!Backend.wrap) }
@@ -923,7 +928,7 @@ GlassWindow {
                             // with it modelData, win and Backend here), so every item used to do nothing
                             onClicked: { var f = win.menuFor, what = modelData
                                 if (item) { var act = item.act; win.menuFor = null; act(); return }
-                                if (what === "Add a Folder to the Workspace…") { win.menuFor = null; win.browseAt = f.path.replace(/\/[^\/]+\/?$/, "") || "/"; win.ask("open", { add: true }); return }
+                                if (what === "Add a Folder to the Workspace…") { places.addFolder(); win.menuFor = null; return }
                                 if (what === "Remove from the Workspace") { win.menuFor = null; var no = Backend.removeFolder(f.path); if (no) toast.say(no, true); return }
                                 if (what === "Open") Backend.openFile(f.path)
                                 else if (what === "New File Here") win.ask("new", { folder: f.path, dir: false })
@@ -942,13 +947,13 @@ GlassWindow {
             Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: if (win.sheet && win.sheet.kind === "sure") win.unsure(); else if (win.sheet && win.sheet.kind !== "dirty" && win.sheet.kind !== "clash") win.sheet = null } }
             Rectangle { id: card; anchors.centerIn: parent; radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 readonly property string kind: win.sheet ? win.sheet.kind : ""
-                width: kind === "settle" ? 640 : kind === "move" ? 470 : kind === "deck" ? 580 : kind === "lfs" || kind === "locks" || kind === "reconcile" || kind === "replaced" ? 540 : kind === "diff" ? win.width - 120 : kind === "settings" || kind === "keys" ? Math.min(win.width - 80, 760) : kind === "open" || kind === "langs" || kind === "branches" || kind === "history" || kind === "attach" || kind === "container" ? 560 : kind === "extensions" ? Math.min(win.width - 80, 720) : 470
-                height: kind === "settle" ? Math.min(win.height - 80, 580) : kind === "deck" ? Math.min(win.height - 60, 640) : kind === "move" ? Math.min(win.height - 80, 520) : kind === "lfs" || kind === "locks" || kind === "reconcile" || kind === "replaced" ? Math.min(win.height - 80, 540) : kind === "diff" ? win.height - 100 : kind === "settings" || kind === "keys" || kind === "extensions" ? win.height - 90 : kind === "open" || kind === "langs" || kind === "branches" || kind === "history" || kind === "attach" ? Math.min(win.height - 80, 560) : kind === "container" ? Math.min(win.height - 80, 440) : kind === "dirty" || kind === "clash" || kind === "trash" || kind === "discard" ? 170 : kind === "sure" ? Math.min(win.height - 80, 116 + sureLine.implicitHeight) : kind === "remote" ? 290 : 200
+                width: kind === "settle" ? 640 : kind === "move" ? 470 : kind === "deck" ? 580 : kind === "lfs" || kind === "locks" || kind === "reconcile" || kind === "replaced" ? 540 : kind === "diff" ? win.width - 120 : kind === "settings" || kind === "keys" ? Math.min(win.width - 80, 760) : kind === "langs" || kind === "branches" || kind === "history" || kind === "attach" || kind === "container" ? 560 : kind === "extensions" ? Math.min(win.width - 80, 720) : 470
+                height: kind === "settle" ? Math.min(win.height - 80, 580) : kind === "deck" ? Math.min(win.height - 60, 640) : kind === "move" ? Math.min(win.height - 80, 520) : kind === "lfs" || kind === "locks" || kind === "reconcile" || kind === "replaced" ? Math.min(win.height - 80, 540) : kind === "diff" ? win.height - 100 : kind === "settings" || kind === "keys" || kind === "extensions" ? win.height - 90 : kind === "langs" || kind === "branches" || kind === "history" || kind === "attach" ? Math.min(win.height - 80, 560) : kind === "container" ? Math.min(win.height - 80, 440) : kind === "dirty" || kind === "clash" || kind === "trash" || kind === "discard" ? 170 : kind === "sure" ? Math.min(win.height - 80, 116 + sureLine.implicitHeight) : kind === "remote" ? 290 : 200
                 MouseArea { anchors.fill: parent }
                 Label { x: 24; y: 20; width: parent.width - 48; elide: Text.ElideMiddle; font.pixelSize: 17; font.weight: Font.DemiBold
-                    text: ({ "open": win.sheet && win.sheet.add ? "Add a folder to the workspace" : "Open a folder", "space": "Save the workspace as a file", "dirty": "Save changes to “" + (win.sheet ? win.sheet.name : "") + "”?", "clash": "This file changed on disk",
+                    text: ({ "dirty": "Save changes to “" + (win.sheet ? win.sheet.name : "") + "”?", "clash": "This file changed on disk",
                              "new": win.sheet && win.sheet.dir ? "New folder" : "New file", "rename": "Rename “" + (win.sheet ? win.sheet.name : "") + "”",
-                             "trash": "Move “" + (win.sheet ? win.sheet.name : "") + "” to the Trash?", "renamesym": "Rename “" + (win.sheet ? win.sheet.name : "") + "” everywhere", "debugprog": "Which program should be debugged?", "fnbreak": "Stop when which function starts?", "unreal": "Where is Unreal Engine?", "theme": "Which theme file?", "remote": "Open a folder on another computer", "attach": "Attach the debugger to a running program", "extensions": "Extensions", "container": "Open this project in its container", "aiask": win.sheet && win.sheet.mode === "write" ? "What should it write?" : "How should it change?", "run": "What Run does", "discard": "Throw away the changes to “" + (win.sheet ? win.sheet.rel : "") + "”?", "sure": win.sheet && win.sheet.title ? win.sheet.title : "", "replaced": win.sheet && win.sheet.report ? win.sheet.report.title : "",
+                             "trash": "Move “" + (win.sheet ? win.sheet.name : "") + "” to the Trash?", "renamesym": "Rename “" + (win.sheet ? win.sheet.name : "") + "” everywhere", "debugprog": "Which program should be debugged?", "fnbreak": "Stop when which function starts?", "remote": "Open a folder on another computer", "attach": "Attach the debugger to a running program", "extensions": "Extensions", "container": "Open this project in its container", "aiask": win.sheet && win.sheet.mode === "write" ? "What should it write?" : "How should it change?", "run": "What Run does", "discard": "Throw away the changes to “" + (win.sheet ? win.sheet.rel : "") + "”?", "sure": win.sheet && win.sheet.title ? win.sheet.title : "", "replaced": win.sheet && win.sheet.report ? win.sheet.report.title : "",
                              "langs": win.sheet && win.sheet.mode === "new" ? "New file in…" : "Languages", "branches": "Branches", "lfs": "Large files (Git LFS)", "locks": "Locks", "reconcile": "Changed without Perforce", "settings": "Settings", "keys": "Keyboard Shortcuts", "history": "History of “" + (win.sheet ? win.sheet.name : "") + "”",
                              "diff": (win.sheet ? win.sheet.rel : "") + (win.sheet && win.sheet.staged ? "  ·  staged" : ""),
                              "settle": "Settle the scene “" + (win.sheet ? win.sheet.rel : "") + "”", "move": "Move “" + (win.sheet ? win.sheet.name : "") + "” to…", "deck": "Steam Deck" })[card.kind] || "" }
@@ -985,7 +990,7 @@ GlassWindow {
                 Row { visible: card.kind === "settings"; anchors { left: parent.left; leftMargin: 20; bottom: parent.bottom; bottomMargin: 18 } spacing: 4
                     Seg { text: "Keyboard Shortcuts…"; onClicked: win.ask("keys") }
                     Seg { text: "settings.json"; tip: "Open Forge's settings file to edit by hand"; tipAbove: true; onClicked: { win.sheet = null; Backend.openSettingsFile() } }
-                    Seg { text: "Import a Theme…"; onClicked: win.ask("theme", { now: "" }) }
+                    Seg { text: "Import a Theme…"; onClicked: places.importTheme() }
                     Seg { text: "Extensions…"; onClicked: win.ask("extensions") }
                     Seg { visible: Backend.vscodeFolder !== ""; text: "Bring from VS Code"; tip: "Your snippets, settings and key bindings, from " + Backend.vscodeFolder; tipAbove: true; onClicked: win.saidImport(Backend.importFromVSCode()) } }
                 // the computers you've opened before, and the ones ~/.ssh/config names
@@ -1001,16 +1006,15 @@ GlassWindow {
                     onVisibleChanged: if (visible) { store = false; found = []; why = ""; extFind.text = "" }
                     Connections { target: Backend
                         function onExtensionsFound(rows, why) { extPage.found = rows; extPage.why = why; extPage.looking = false }
-                        function onExtensionInstalled() { extFind.text = "" }
                     }
                     Row { id: extTop; width: parent.width; height: 30; spacing: 6
                         Seg { text: "Installed"; on: !extPage.store; onClicked: extPage.store = false }
                         Seg { text: "Open VSX"; on: extPage.store; tip: "The open registry of VS Code extensions (open-vsx.org)"; onClicked: { extPage.store = true; if (!extPage.found.length && !extPage.looking) { extPage.looking = true; Backend.searchExtensions("") } } }
-                        Field { id: extFind; objectName: "extFind"; width: parent.width - 240; placeholder: extPage.store ? "Search Open VSX: a theme, a language, snippets…" : "A .vsix file to install: /home/you/Downloads/theme.vsix"
+                        Field { id: extFind; objectName: "extFind"; visible: extPage.store; width: parent.width - 240; placeholder: "Search Open VSX: a theme, a language, snippets…"
                             onAccepted: extPage.go() }
-                        Seg { text: extPage.store ? "Search" : "Install"; onClicked: extPage.go() } }
-                    function go() { if (store) { looking = true; why = ""; Backend.searchExtensions(extFind.text) }
-                        else Backend.installExtensionInBackground(extFind.text) }
+                        Seg { visible: extPage.store; text: "Search"; onClicked: extPage.go() }
+                        Seg { objectName: "extFromFile"; visible: !extPage.store; text: "Install from a File…"; tip: "A .vsix file you downloaded"; onClicked: places.installExtension() } }
+                    function go() { looking = true; why = ""; Backend.searchExtensions(extFind.text) }
                     Label { id: extIntro; y: 38; width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
                         text: "Forge uses the parts of a VS Code extension that are data: colour themes, snippets, file types, key bindings. An extension's program runs only inside VS Code itself, so Code leaves that part out and says so." }
                     Label { id: extWarning; y: extIntro.y + extIntro.height + 6; width: parent.width; wrapMode: Text.WordWrap
@@ -1218,31 +1222,16 @@ GlassWindow {
                     maximumLineCount: 18; elide: Text.ElideRight
                     text: card.kind === "sure" ? (win.sheet.text || "") : card.kind === "dirty" ? "If you don't save, your changes are lost." : card.kind === "clash" ? "Something else changed it since you opened it. Keep yours (overwrite) or take what's on disk?"
                         : card.kind === "trash" ? "You can put it back from the Trash in Files." : "The file goes back to how it was at the last commit. What it held is kept in its earlier versions (File History)." }
-                TextBox { id: nameBox; objectName: "nameBox"; visible: ["new", "rename", "run", "renamesym", "debugprog", "fnbreak", "aiask", "unreal", "theme", "remote", "space"].indexOf(card.kind) >= 0; x: 24; y: 58; width: parent.width - 48; mono: card.kind === "run" || card.kind === "renamesym" || card.kind === "debugprog" || card.kind === "fnbreak" || card.kind === "unreal" || card.kind === "remote"
-                    placeholder: card.kind === "remote" ? "astrid@build-box:/srv/game" : card.kind === "theme" ? "for example: /home/you/Downloads/monokai-color-theme.json" : card.kind === "unreal" ? "for example: /home/you/UnrealEngine" : card.kind === "run" ? "for example: python3 -m aurora" : card.kind === "renamesym" ? "new name" : card.kind === "debugprog" ? "build/myprogram" : card.kind === "fnbreak" ? "for example: Player::take_damage, or _on_hit" : card.kind === "aiask" ? (win.sheet && win.sheet.mode === "write" ? "for example: a function that reads a CSV file into a list of dicts" : "for example: add error handling") : card.kind === "new" ? (win.sheet && win.sheet.dir ? "folder name" : "name.py, or folder/name.py") : ""
+                TextBox { id: nameBox; objectName: "nameBox"; visible: ["new", "rename", "run", "renamesym", "debugprog", "fnbreak", "aiask", "remote"].indexOf(card.kind) >= 0; x: 24; y: 58; width: parent.width - 48; mono: card.kind === "run" || card.kind === "renamesym" || card.kind === "debugprog" || card.kind === "fnbreak" || card.kind === "remote"
+                    placeholder: card.kind === "remote" ? "astrid@build-box:/srv/game" : card.kind === "run" ? "for example: python3 -m aurora" : card.kind === "renamesym" ? "new name" : card.kind === "debugprog" ? "build/myprogram" : card.kind === "fnbreak" ? "for example: Player::take_damage, or _on_hit" : card.kind === "aiask" ? (win.sheet && win.sheet.mode === "write" ? "for example: a function that reads a CSV file into a list of dicts" : "for example: add error handling") : card.kind === "new" ? (win.sheet && win.sheet.dir ? "folder name" : "name.py, or folder/name.py") : ""
                     onAccepted: sheetOk.clicked() }
                 Label { visible: card.kind === "aiask"; x: 24; y: 100; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
                     text: (win.sheet && win.sheet.mode === "write" ? "Written in " + (win.tab && win.tab.lang ? win.tab.lang : "this file's language") + ", at the cursor"
                            : "On what's selected, or the whole file") + ". Sunna AI shows it first; nothing changes until you say so." }
-                Label { visible: card.kind === "run" || card.kind === "debugprog" || card.kind === "fnbreak" || card.kind === "renamesym" || card.kind === "unreal" || card.kind === "theme" || card.kind === "remote" || card.kind === "space"; x: 24; y: 100; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
-                    text: card.kind === "space" ? "Where to write the .code-workspace file. It is VS Code's own format: opening it there, or here, opens these folders together."
-                        : card.kind === "fnbreak" ? "The program stops as soon as a function by this name starts, wherever it's called from (where the debugger can: GDB, LLDB, debugpy, netcoredbg)."
-                        : card.kind === "remote" ? "Who, which computer, and the folder there (over SSH; the other computer needs nothing installed). Its files open here as if they were on this one; Run and Build happen there. If ssh needs a password, it asks in the terminal: Forge never sees it." : card.kind === "theme" ? "A VS Code colour theme is a .json file (inside a theme extension, in its themes folder). Forge takes its editor and syntax colours; the rest of the window keeps the system's look." : card.kind === "unreal" ? "The folder that holds Engine/ and Setup.sh: the one Epic's download unpacks to, or your clone of its source after Setup.sh and make. Forge remembers it for every project." : card.kind === "run" ? "Kept in the project as .huginn-run, so it travels with it." : card.kind === "debugprog" ? "The program you built, with debugging information (gcc -g, cargo build). Kept in the project as .huginn-debug."
+                Label { visible: card.kind === "run" || card.kind === "debugprog" || card.kind === "fnbreak" || card.kind === "renamesym" || card.kind === "remote"; x: 24; y: 100; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
+                    text: card.kind === "fnbreak" ? "The program stops as soon as a function by this name starts, wherever it's called from (where the debugger can: GDB, LLDB, debugpy, netcoredbg)."
+                        : card.kind === "remote" ? "Who, which computer, and the folder there (over SSH; the other computer needs nothing installed). Its files open here as if they were on this one; Run and Build happen there. If ssh needs a password, it asks in the terminal: Forge never sees it." : card.kind === "run" ? "Kept in the project as .huginn-run, so it travels with it." : card.kind === "debugprog" ? "The program you built, with debugging information (gcc -g, cargo build). Kept in the project as .huginn-debug."
                         : "Every place it's used changes, in every file (the language helper finds them). Open files change but aren't saved." }
-                // the folder picker
-                Item { visible: card.kind === "open"; x: 16; y: 54; width: parent.width - 32; height: parent.height - 120
-                    Row { id: crumbs; x: 8; spacing: 6; height: 30
-                        Seg { icon: "up"; tip: "Up a folder"; onClicked: { var p = win.browseAt.replace(/\/[^\/]+\/?$/, ""); win.browseAt = p || "/" } }
-                        Label { anchors.verticalCenter: parent.verticalCenter; text: win.browseAt.replace(Backend.home, "~"); width: card.width - 120; elide: Text.ElideLeft; font.family: win.mono; font.pixelSize: 12 } }
-                    ListView { id: folders; y: 36; width: parent.width; height: parent.height - 36; clip: true; boundsBehavior: Flickable.StopAtBounds
-                        model: card.kind === "open" ? (Backend.recent.length && win.browseAt === Backend.home ? Backend.recent.map(function (r) { return { name: r.name, path: r.path, git: false, recent: r.where } }).concat(Backend.browse(win.browseAt)) : Backend.browse(win.browseAt)) : []
-                        delegate: Pressable { required property var modelData; width: folders.width; height: 38; radius: 9; color: hovered ? Theme.t.hover : "transparent"
-                            onClicked: win.browseAt = modelData.path
-                            onDoubleClicked: { var p = modelData.path; var be = Backend; win.sheet = null; be.openFolder(p) }
-                            Glyph { x: 10; anchors.verticalCenter: parent.verticalCenter; name: modelData.recent ? "history" : "folder"; size: 15; ink: modelData.recent ? Theme.t.accent : Theme.t.icon }
-                            Label { x: 36; width: parent.width - 180; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter; text: modelData.name }
-                            Label { anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } font.pixelSize: 11; secondary: true
-                                text: modelData.recent ? "recent · " + modelData.recent : modelData.git ? "Git" : "" } } } }
                 // a diff
                 Row { objectName: "diffWords"; visible: card.kind === "diff" && !!win.sheet.scene && win.sheet.scene.length > 0; anchors { right: parent.right; rightMargin: 20; top: parent.top; topMargin: 16 } spacing: 2
                     Seg { objectName: "inWords"; text: "In words"; on: !!win.sheet && win.sheet.words !== false; onClicked: { var s = Object.assign({}, win.sheet); s.words = true; win.sheet = s } }
@@ -1355,13 +1344,10 @@ GlassWindow {
                     Btn { visible: card.kind === "diff" && !win.sheet.staged && !!win.sheet.canStage; text: "Stage"; onClicked: { Backend.stage(win.sheet.rel); win.sheet = null } }
                     Btn { visible: card.kind === "clash"; text: "Take Theirs"; onClicked: { var t = win.sheet.tab; win.sheet = null; Backend.reload(t) } }
                     Btn { id: sheetOk; visible: card.kind !== "locks" && card.kind !== "replaced" && card.kind !== "diff" && card.kind !== "langs" && card.kind !== "branches" && card.kind !== "settings" && card.kind !== "keys" && card.kind !== "history" && card.kind !== "attach" && card.kind !== "extensions" && card.kind !== "settle" && card.kind !== "move" && card.kind !== "deck" && !(card.kind === "container" && Backend.container.problem); primary: card.kind !== "trash" && card.kind !== "discard" && !(card.kind === "sure" && win.sheet.danger); danger: card.kind === "trash" || card.kind === "discard" || (card.kind === "sure" && !!win.sheet.danger)
-                        text: ({ "reconcile": "Open Them in Perforce", "lfs": win.sheet && win.sheet.on ? "Track These" : "Set Up Git LFS", "open": win.sheet && win.sheet.add ? "Add This Folder" : "Open This Folder", "space": "Write It", "dirty": "Save", "clash": "Keep Mine", "new": "Make", "rename": "Rename", "trash": "Move to Trash", "run": "Use It", "discard": "Throw Away", "sure": win.sheet && win.sheet.button ? win.sheet.button : "OK", "renamesym": "Rename", "debugprog": "Debug", "fnbreak": "Add It", "aiask": "Ask", "unreal": "Use This Folder", "theme": "Use This Theme", "remote": "Connect", "container": "Start It" })[card.kind] || "OK"
+                        text: ({ "reconcile": "Open Them in Perforce", "lfs": win.sheet && win.sheet.on ? "Track These" : "Set Up Git LFS", "dirty": "Save", "clash": "Keep Mine", "new": "Make", "rename": "Rename", "trash": "Move to Trash", "run": "Use It", "discard": "Throw Away", "sure": win.sheet && win.sheet.button ? win.sheet.button : "OK", "renamesym": "Rename", "debugprog": "Debug", "fnbreak": "Add It", "aiask": "Ask", "remote": "Connect", "container": "Start It" })[card.kind] || "OK"
                         onClicked: {
                             var s = win.sheet, why = ""
                             if (s.kind === "sure") { win.unsure(true); var no = s.act ? s.act() : ""; if (no) toast.say(no, true); return }
-                            if (s.kind === "open" && s.add) { var why = Backend.addFolder(win.browseAt); if (why) { toast.say(why, true); return } win.sheet = null; return }
-                            if (s.kind === "space") { var bad = Backend.saveWorkspace(nameBox.text); if (bad) { toast.say(bad, true); return } win.sheet = null; toast.say("The workspace was written to " + Backend.workspaceFile + ".", false); return }
-                            if (s.kind === "open") { win.sheet = null; Backend.openFolder(win.browseAt); return }
                             if (s.kind === "reconcile") { win.sheet = null; if (s.rows.length) Backend.p4Reconcile(true); return }
                             if (s.kind === "lfs") { var no = Backend.setUpLfs(s.rows.filter(function (r) { return r.on })); if (no) { toast.say(no, true); return } win.sheet = null; return }
                             if (s.kind === "dirty") { if (Backend.save(s.tab, false) === "") { win.sheet = null; Backend.close(s.tab, true) } return }
@@ -1373,16 +1359,14 @@ GlassWindow {
                             else if (s.kind === "run") { Backend.setRun(nameBox.text); win.sheet = null; return }
                             else if (s.kind === "renamesym") { win.sheet = null; Backend.renameSymbol(s.tab, s.line, s.col, nameBox.text); return }
                             else if (s.kind === "remote") { var bad = Backend.remoteConnect(nameBox.text); if (bad) { toast.say(bad, true); return } win.sheet = null; win.bottom = "terminal"; win.term = true; return }
-                            else if (s.kind === "theme") { var no = Backend.importTheme(nameBox.text); if (no) { toast.say(no, true); return } win.sheet = null; return }
-                            else if (s.kind === "unreal") { var why = Backend.build.setUnreal(nameBox.text); if (why) { toast.say(why, true); return } win.sheet = null; win.showBuild(); return }
                             else if (s.kind === "container") { var no = Backend.containerOpen(); if (no) { toast.say(no, true); return } win.sheet = null; win.bottom = "terminal"; win.term = true; return }
                             else if (s.kind === "debugprog") { win.sheet = null; win.bottom = "debug"; win.term = true; Backend.startDebug(nameBox.text); return }
                             else if (s.kind === "fnbreak") { win.sheet = null; win.dbg.addFunction(nameBox.text); Backend.keepDebug(); win.bottom = "debug"; win.term = true; return }
                             else if (s.kind === "aiask") { var said = nameBox.text.trim(); if (!said) return; win.sheet = null; win.aiCode(s.mode, said); return }
                             if (why) toast.say(why, true); else win.sheet = null } } } } }
     ]
-    onSheetChanged: if (sheet && ["new", "rename", "run", "renamesym", "debugprog", "fnbreak", "aiask", "unreal", "theme", "remote"].indexOf(sheet.kind) >= 0) {
-        nameBox.text = sheet.kind === "rename" || sheet.kind === "renamesym" ? sheet.name : sheet.kind === "run" || sheet.kind === "debugprog" || sheet.kind === "unreal" || sheet.kind === "theme" || sheet.kind === "remote" || sheet.kind === "space" ? (sheet.now || "") : ""; nameBox.focusIn(); nameBox.input.selectAll() }
+    onSheetChanged: if (sheet && ["new", "rename", "run", "renamesym", "debugprog", "fnbreak", "aiask", "remote"].indexOf(sheet.kind) >= 0) {
+        nameBox.text = sheet.kind === "rename" || sheet.kind === "renamesym" ? sheet.name : sheet.kind === "run" || sheet.kind === "debugprog" || sheet.kind === "remote" ? (sheet.now || "") : ""; nameBox.focusIn(); nameBox.input.selectAll() }
 
     // ================================================================ the rail, and the panel it opens
     // The rail stays when the panel is put away (Ctrl+B, or a click on the tool that's showing); zen hides both.
@@ -1428,7 +1412,7 @@ GlassWindow {
                     Label { anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } text: win.gitLetter(row.modelData.git); font.pixelSize: 11; font.weight: Font.Bold; color: win.gitInk(row.modelData.git) } }
                 Column { visible: !Backend.root; anchors.centerIn: parent; spacing: 10; width: parent.width - 40
                     Label { width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; secondary: true; text: "Open a folder to see its files here." }
-                    Btn { anchors.horizontalCenter: parent.horizontalCenter; primary: true; text: "Open Folder…"; onClicked: { win.browseAt = Backend.home; win.ask("open") } } } } }
+                    Btn { anchors.horizontalCenter: parent.horizontalCenter; primary: true; text: "Open Folder…"; onClicked: places.openFolder() } } } }
 
         // ---- search
         Item { visible: win.panel === "search"; x: 12; y: 12; width: parent.width - 24; height: parent.height - 12
@@ -3162,7 +3146,7 @@ GlassWindow {
             Label { width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; secondary: true
                 text: Backend.root ? "Pick a file on the left, or press Ctrl+P and type part of its name." : "Open a project folder to start. Forge reads its files, its Git history and speaks to your language's tools." }
             Row { anchors.horizontalCenter: parent.horizontalCenter; spacing: 8
-                Btn { visible: !Backend.root; primary: true; text: "Open Folder…"; onClicked: { win.browseAt = Backend.home; win.ask("open") } }
+                Btn { visible: !Backend.root; primary: true; text: "Open Folder…"; onClicked: places.openFolder() }
                 Btn { text: "New File"; onClicked: win.newFile() }
                 Btn { text: "Languages…"; onClicked: win.ask("langs", { mode: "manage" }) } }
             Column { visible: !Backend.root && Backend.recent.length > 0; width: parent.width; spacing: 2; topPadding: 8
@@ -3177,7 +3161,8 @@ GlassWindow {
                         color: index % 2 === 0 ? Theme.t.accent : Theme.t.text_secondary } } } }
 
         // ---- the studio's first day: a checklist on the start page (Backend.studio, huginn_code_studio.py)
-        Rectangle { id: studioView; objectName: "studioView"; anchors.fill: parent; z: 6; radius: 12; color: Theme.t.dark ? "#0B0D12" : "#F6F7F9"
+        Rectangle { id: studioView; objectName: "studioView"; property string into: "~/Games"     // where a cloned or new project goes
+            anchors.fill: parent; z: 6; radius: 12; color: Theme.t.dark ? "#0B0D12" : "#F6F7F9"
             visible: (Backend.tabs.length === 0 && studioView.st.showing) || win.studioOpen
             readonly property var st: Backend.studio.state
             readonly property var steps: st.steps || []
@@ -3234,7 +3219,7 @@ GlassWindow {
                                         Label { width: 70; anchors.verticalCenter: parent.verticalCenter; text: "Unreal"; font.weight: Font.DemiBold; font.pixelSize: 12 }
                                         Label { width: parent.width - 80 - uBtn.width - 10; anchors.verticalCenter: parent.verticalCenter; wrapMode: Text.WordWrap; font.pixelSize: 12; secondary: true
                                             text: srow.modelData.unreal ? "Unreal Engine " + srow.modelData.unreal + " is here." : "Built from Epic's source, or the Linux build: choose its folder (the one holding Engine/)." }
-                                        Btn { id: uBtn; text: "Choose Folder…"; onClicked: win.ask("unreal", { now: Backend.build.unrealRoot || (Backend.home + "/UnrealEngine") }) } } }
+                                        Btn { id: uBtn; text: "Choose Folder…"; onClicked: places.chooseUnreal() } } }
                                 // 2: Git
                                 Column { visible: srow.cur && srow.modelData.id === "git"; width: parent.width; spacing: 8
                                     Row { spacing: 8; width: parent.width
@@ -3253,7 +3238,7 @@ GlassWindow {
                                         Seg { text: "Open a Folder"; on: studioView.projTab === "open"; onClicked: win.studioTab = "open" } }
                                     Row { visible: studioView.projTab === "clone"; spacing: 8; width: parent.width
                                         Field { id: cloneUrl; objectName: "cloneUrl"; width: parent.width - 168; icon: "link"; placeholder: "https://git.your-studio…/game.git, or git@host:team/game.git"; onAccepted: cloneBtn.clicked() }
-                                        Field { id: cloneInto; width: 160; icon: "folder"; placeholder: "~/Games"; text: "~/Games" } }
+                                        CodeFolderBtn { objectName: "cloneInto"; folder: studioView.into; home: Backend.home; onClicked: places.chooseProjectsFolder(function (folder) { studioView.into = folder }) } }
                                     Row { visible: studioView.projTab === "clone"; spacing: 8; width: parent.width
                                         Column { width: parent.width - cloneBtn.width - termBtn.width - 16; spacing: 6; anchors.verticalCenter: parent.verticalCenter
                                             Rectangle { visible: !!studioView.st.clone.url && !studioView.st.clone.failed && studioView.st.clone.progress < 100; width: parent.width; height: 4; radius: 2; color: win.glassLine
@@ -3263,16 +3248,16 @@ GlassWindow {
                                         Btn { id: termBtn; visible: !!studioView.st.clone.auth || !!studioView.st.clone.there; text: studioView.st.clone.there ? "Open It" : "Clone in the Terminal"
                                             onClicked: studioView.st.clone.there ? Backend.studio.openCloned() : Backend.studio.cloneInTerminal() }
                                         Btn { id: cloneBtn; objectName: "cloneBtn"; primary: true; text: !!studioView.st.clone.url && !studioView.st.clone.failed && studioView.st.clone.progress < 100 && !studioView.st.clone.there ? "Cancel" : "Clone"
-                                            onClicked: { if (text === "Cancel") { Backend.studio.cancelClone(); return } var why = Backend.studio.clone(cloneUrl.text, cloneInto.text); if (why) toast.say(why, true) } } }
+                                            onClicked: { if (text === "Cancel") { Backend.studio.cancelClone(); return } var why = Backend.studio.clone(cloneUrl.text, studioView.into); if (why) toast.say(why, true) } } }
                                     Row { visible: studioView.projTab === "new"; spacing: 8; width: parent.width
                                         Field { id: newName; objectName: "newName"; width: parent.width - 168; icon: "gamepad"; placeholder: "The game's name"; onAccepted: newBtn.clicked() }
-                                        Field { id: newInto; width: 160; icon: "folder"; placeholder: "~/Games"; text: "~/Games" } }
+                                        CodeFolderBtn { objectName: "newInto"; folder: studioView.into; home: Backend.home; onClicked: places.chooseProjectsFolder(function (folder) { studioView.into = folder }) } }
                                     Row { visible: studioView.projTab === "new"; spacing: 8; width: parent.width
                                         Label { width: parent.width - newBtn.width - 8; anchors.verticalCenter: parent.verticalCenter; wrapMode: Text.WordWrap; font.pixelSize: 12; secondary: true
                                             text: "A Godot " + (studioView.steps.length && studioView.steps[0].godot ? studioView.steps[0].godot + " " : "") + "project with a 1280×800 window (the Steam Deck's), a main scene, and Git with LFS for art and sound." }
-                                        Btn { id: newBtn; objectName: "newBtn"; primary: true; text: "Make It"; onClicked: { var why = Backend.studio.newProject(newName.text, newInto.text); if (why) toast.say(why, true) } } }
+                                        Btn { id: newBtn; objectName: "newBtn"; primary: true; text: "Make It"; onClicked: { var why = Backend.studio.newProject(newName.text, studioView.into); if (why) toast.say(why, true) } } }
                                     Column { visible: studioView.projTab === "open"; spacing: 6; width: parent.width
-                                        Btn { primary: true; text: "Open Folder…"; onClicked: { win.browseAt = Backend.home; win.ask("open") } }
+                                        Btn { primary: true; text: "Open Folder…"; onClicked: places.openFolder() }
                                         Repeater { model: Backend.recent.slice(0, 4)
                                             Pressable { required property var modelData; width: parent.width; height: 30; radius: 8; color: hovered ? Theme.t.hover : "transparent"; name: "Open " + modelData.name
                                                 onClicked: Backend.openFolder(modelData.path)

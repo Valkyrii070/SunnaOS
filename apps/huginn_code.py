@@ -2739,16 +2739,6 @@ def advice(sky: Sky) -> str:
         self._build_tree()
         self._keep()
 
-    @Slot(str, result="QVariantList")
-    def browse(self, path: str) -> list:
-        """Folders inside `path`, for picking a project."""
-        base = Path(path or Path.home()).expanduser()
-        try:
-            return [{"name": e.name, "path": e.path, "git": os.path.isdir(os.path.join(e.path, ".git"))}
-                    for e in sorted(os.scandir(base), key=lambda e: e.name.lower()) if e.is_dir() and not e.name.startswith(".")][:400]
-        except OSError:
-            return []
-
     @Slot(str, str, bool, result=str)
     def create(self, folder: str, name: str, is_dir: bool) -> str:
         name = name.strip()
@@ -3822,7 +3812,7 @@ def advice(sky: Sky) -> str:
         """Add a folder beside the open one: the two (or more) are a workspace. "" when added, else why not."""
         if not path.strip():
             return ""
-        folder = Path(path.replace("file://", "").strip()).expanduser()
+        folder = Path(path)                                   # (exactly as chosen: a name can end in a space)
         try:
             folder = folder.resolve()
         except (OSError, RuntimeError):
@@ -3875,16 +3865,13 @@ def advice(sky: Sky) -> str:
     @Slot(str, result=str)
     def saveWorkspace(self, path: str) -> str:
         """Write the workspace as a .code-workspace file (VS Code's own), folders named from where the file is when
-        they are beside or under it. "" when written, else why not."""
+        they are beside or under it. "" when written, else why not. The path is the Save window's: that very file was
+        asked about, so a name Forge couldn't open again is refused, never changed into another file's."""
         if len(self._roots) < 2:
             return "One folder isn't a workspace: add another first."
-        target = Path(path.replace("file://", "").strip()).expanduser()
-        if not path.strip():
-            return ""
-        if target.is_dir():
-            target = target / (self._roots[0].name + ".code-workspace")
+        target = Path(path)
         if target.suffix != ".code-workspace":
-            target = target.with_name(target.name + ".code-workspace")
+            return "A workspace file's name ends in .code-workspace. Save it again with that ending."
         rows = []
         for r in self._roots:
             try:

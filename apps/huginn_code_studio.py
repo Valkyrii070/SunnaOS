@@ -343,7 +343,7 @@ class StudioSetup(QObject):
             return "A clone is going already."
         if not URL.match(url):
             return "That doesn't look like a repository's address (https://…, ssh://… or git@host:path)."
-        base = Path(os.path.expanduser(into.strip() or "~/Games"))
+        base = Path(os.path.expanduser(into or "~/Games"))
         dest = base / repo_name(url)
         if dest.exists() and any(dest.iterdir()):
             self._clone = {"url": url, "dest": str(dest), "progress": 100, "text": f"{short(dest)} is there already.", "failed": False, "auth": False, "there": True}
@@ -444,7 +444,7 @@ class StudioSetup(QObject):
         if not name or "/" in name or name.startswith("."):
             return "A name for the game (it's the folder's name too)."
         godot = (self._found.get("godot") or {})
-        dest = Path(os.path.expanduser(into.strip() or "~/Games")) / name
+        dest = Path(os.path.expanduser(into or "~/Games")) / name
         if dest.exists():
             return f"{short(dest)} is there already."
         try:

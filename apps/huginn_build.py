@@ -686,7 +686,6 @@ class Builder(QObject):
     @Slot(str, result=str)
     def setUnreal(self, folder: str) -> str:
         """Where Unreal Engine is. Returns "" when the folder is one, else why not."""
-        folder = folder.replace("file://", "").strip()
         if not unreal_valid(folder):
             return "That folder isn't an Unreal Engine: it should hold Engine/ and Setup.sh."
         self._cfg["unreal"] = str(Path(folder))

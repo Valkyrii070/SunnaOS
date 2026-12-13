@@ -657,7 +657,7 @@ c.save(i, False)
 ok("removed: its tabs close, its files stay, and the working folder moves on", c.removeFolder(str(twin)) == "" and tab("lint.py") < 0 and (twin / "lint.py").read_text() == "pass  # changed\n" and len(c.folders) == 3
    and c.root in (str(eng), str(gam), str(tools)) and "isn't one" in c.removeFolder(str(twin)), (c.folders, c.root))
 out = ws / "saved"
-ok("saved as a .code-workspace: VS Code's own file, folders named from where the file is", c.saveWorkspace(str(out)) == "" and c.workspaceFile == str(out) + ".code-workspace"
+ok("saved as a .code-workspace: VS Code's own file, folders named from where the file is", c.saveWorkspace(str(out) + ".code-workspace") == "" and c.workspaceFile == str(out) + ".code-workspace"
    and json.loads(Path(c.workspaceFile).read_text())["folders"] == [{"path": "engine"}, {"path": "game"}, {"path": "kit/tools"}] and json.loads(Path(c.workspaceFile).read_text())["settings"]["editor.tabSize"] == 8,
    Path(str(out) + ".code-workspace").read_text() if Path(str(out) + ".code-workspace").exists() else "none")
 c._keep(); was_tabs = sorted(t["name"] for t in c.tabs)
