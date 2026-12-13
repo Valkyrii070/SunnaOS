@@ -58,3 +58,26 @@ for folder, app in ((SRC / "apps/qml", "files"), (SRC / "shell/qml", "")):
 assert seen > 3000, f"the QML was read ({seen} names)"
 assert not bad, "\n" + "\n".join(bad)
 print(f"ok   all {seen} uses of Theme.t in the apps' and the shell's QML name something the theme has")
+
+
+def see_through(app: str) -> set:
+    """Names whose colour lets what's under it show. Qt.alpha() takes the place of that: a faint grey came out a strong one."""
+    found = set()
+    for dark in (False, True):
+        _tokens, _settings, theme = huginn_shell.make_theme(dark, not dark, "", persist=False, app=app)
+        for name, value in theme.values.items():
+            part = re.fullmatch(r"rgba\(.*,\s*([\d.]+)\)|#([0-9A-Fa-f]{2})[0-9A-Fa-f]{6}", value) if isinstance(value, str) else None
+            if part and (float(part[1]) if part[1] else int(part[2], 16) / 255) < 1:
+                found.add(name)
+    return found
+
+
+stronger = []
+for folder, app in ((SRC / "apps/qml", "files"), (SRC / "shell/qml", "")):
+    faint = see_through(app)
+    assert "hover" in faint, "the see-through colours were found"
+    for f in sorted(folder.glob("*.qml")):
+        for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+            stronger += [f"{f.relative_to(SRC)}:{n}: Qt.alpha(Theme.t.{name}, …) loses how faint that colour is" for name in re.findall(r"Qt\.alpha\(Theme\.t\.(\w+)", line) if name in faint]
+assert not stronger, "\n" + "\n".join(stronger)
+print("ok   no see-through colour is given to Qt.alpha")

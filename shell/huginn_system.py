@@ -375,7 +375,10 @@ if (!w || w.normalWindow || w.dialog)
     def app_for_window(self, app_id: str, cls: str = "", pid: int = 0) -> str:
         """The name of the installed app a window is from: by its app id or X11 class against each .desktop file's id
         and StartupWMClass, then by the process that made it, then by looser likenesses (org.foo.Bar ~ bar, a
-        class that starts with the app's program: steamwebhelper ~ steam). '' when none fits."""
+        class that starts with the app's program: steamwebhelper ~ steam). Sunna's own windows that are no app
+        (the Save window, a password question) are the system's, not the browser's, whose id is huginn. '' when none fits."""
+        if (app_id or "").lower().startswith("huginn-") and not self._app_name(app_id):
+            return "Sunna OS"
         return (self._app_name(app_id) or self._app_name(cls) or self._app_by_pid(pid)
                 or self._app_loose(app_id) or self._app_loose(cls))
 

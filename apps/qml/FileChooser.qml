@@ -157,7 +157,7 @@ GlassWindow {
             delegate: Entry {
                 objectName: "row-" + modelData.name
                 width: listView.width; height: 34; radius: 9
-                color: on ? Theme.t.accent : (hovered ? Theme.t.hover : (index % 2 ? "transparent" : Qt.alpha(Theme.t.hover, 0.35)))
+                color: on ? Theme.t.accent : (hovered ? Theme.t.hover : (index % 2 ? "transparent" : Qt.alpha(Theme.t.text, 0.03)))
                 Item { x: 12; width: 22; height: parent.height
                     Glyph { anchors.centerIn: parent; visible: !thumb.visible; name: modelData.glyph; size: 17; ink: parent.parent.on ? Theme.t.onAccent : modelData.dir ? Theme.t.accent : Theme.t.icon }
                     Image { id: thumb; anchors.centerIn: parent; width: 22; height: 22; source: modelData.picture; sourceSize: Qt.size(44, 44); asynchronous: true
