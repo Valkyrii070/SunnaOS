@@ -118,11 +118,31 @@ def store():
     return huginn_store
 
 
-def read_saved(path: Path, default):
+def report_saved_problem(name: str, error) -> None:
+    print(f"{name}: {error}", file=sys.stderr)
+    kept = getattr(error, "kept", None)
+    if kept:
+        Stacks._notice(f"{name} could not be read", f"The damaged file was kept as {Path(kept).name}.")
+    elif kept is None:
+        reason = {
+            errno.ENOSPC: "There isn’t enough room.",
+            errno.EACCES: "You don’t have permission to change the file.",
+            errno.EROFS: "This drive is read-only.",
+        }.get(getattr(error, "errno", None), "Your changes could not be written.")
+        Stacks._notice(f"{name} could not be saved", reason)
+
+
+def read_saved(path: Path, default, name: str = ""):
     saving = store()
     try:
         return saving.read_json(path, default, kind=type(default))
-    except (saving.Damaged, OSError) as err:
+    except saving.Damaged as err:
+        if name:
+            report_saved_problem(name, err)
+        else:
+            print(f"Could not read {path.name}: {err}", file=sys.stderr)
+        return default
+    except OSError as err:
         print(f"Could not read {path.name}: {err}", file=sys.stderr)
         return default
 
@@ -148,22 +168,32 @@ def _copy_user_attrs(source: Path, target: Path) -> None:
     """Keep download origins and other user attributes where the drive supports them."""
     from huginn_app_core import fsync_file
     try:
-        names = os.listxattr(source)
-    except OSError as err:
-        if err.errno in (errno.ENOTSUP, errno.ENOSYS):
+        names = [name for name in os.listxattr(source) if name.startswith("user.")]
+    except OSError:
+        return
+    if not names:
+        return
+    info = target.stat()
+    mode = stat.S_IMODE(info.st_mode)
+    made_writable = not mode & stat.S_IWUSR
+    if made_writable:
+        try:
+            target.chmod(mode | stat.S_IWUSR)
+        except OSError:
             return
-        raise
     copied = False
-    for name in names:
-        if name.startswith("user."):
+    try:
+        for name in names:
             try:
                 os.setxattr(target, name, os.getxattr(source, name))
                 copied = True
-            except OSError as err:
-                if err.errno not in (errno.ENOTSUP, errno.ENOSYS):
-                    raise
-                break
-    if copied:
+            except OSError:
+                continue                     # the origin label is optional
+    finally:
+        if made_writable:
+            target.chmod(mode)
+            os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))
+    if copied or made_writable:
         fsync_file(target)
 
 
@@ -185,11 +215,7 @@ def move_without_replace(source: Path, target: Path, *, copy_fallback: bool = Fa
                     target.symlink_to(os.readlink(source))
                 elif copy_fallback:
                     store().copy_file(source, target, preserve_mode=True, preserve_times=True, overwrite=False)
-                    try:
-                        _copy_user_attrs(source, target)
-                    except OSError:
-                        target.unlink()
-                        raise
+                    _copy_user_attrs(source, target)
                 else:
                     raise OSError(errno.EXDEV, "This move requires copying") from link_error
             source.unlink()
@@ -433,7 +459,7 @@ class Stacks(QObject):
     def _read_cfg(self) -> dict:
         """What's chosen: the file's, with this dock's own changes that aren't in it yet."""
         try:
-            saved = self._later.read() if self._later is not None else read_saved(CONFIG, {})
+            saved = self._later.read() if self._later is not None else read_saved(CONFIG, {}, "Dock stacks")
             return {**self._cfg, **{k: v for k, v in saved.items() if k in self._cfg}}
         except ValueError:
             self._later.change(lambda data: None)     # keep the damaged file under the writer's lock
@@ -459,7 +485,7 @@ class Stacks(QObject):
         self._cfg = self._read_cfg()
 
     def _recover_cfg(self, err) -> dict:
-        print(f"Could not read the dock's stacks: {err}", file=sys.stderr)
+        report_saved_problem("Dock stacks", err)
         return dict(self._cfg)
 
     def _clear_old(self) -> None:

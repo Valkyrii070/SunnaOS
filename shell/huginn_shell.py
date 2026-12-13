@@ -1308,7 +1308,7 @@ class Apps(QObject):
         if self._demo:
             return list(DEFAULT_PINNED)
         from huginn_stacks import read_saved
-        data = read_saved(DOCK, {})
+        data = read_saved(DOCK, {}, "Dock pins")
 
         def offer(current):
             got = current.get("pinned")
@@ -1324,8 +1324,9 @@ class Apps(QObject):
         return [n for n in got if isinstance(n, str)] if isinstance(got, list) else list(DEFAULT_PINNED)
 
     def _save_pin_change(self, change) -> None:
+        from huginn_stacks import report_saved_problem
         if not hasattr(self, "_dock_save"):
-            self._dock_save = _store().Later(DOCK, mode=None, failed=lambda err: print(f"Could not save dock pins: {err}", file=sys.stderr))
+            self._dock_save = _store().Later(DOCK, mode=None, failed=lambda err: report_saved_problem("Dock pins", err))
         self._dock_save.change(change)
 
     def _pins(self) -> list:

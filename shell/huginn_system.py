@@ -802,17 +802,18 @@ for (var i = 0; i < all.length; i++) {{ var win = all[i]; if (String(win.interna
                                                           {"app": "Steam", "appId": "steam", "screen": "DP-2", "snap": "left"}, {"app": "Huginn", "appId": "huginn", "screen": "DP-2", "snap": "right"}]}]
         from huginn_stacks import read_saved
         try:
-            data = self._sets_save.read() if hasattr(self, "_sets_save") else read_saved(self._sets_file(), [])
+            data = self._sets_save.read() if hasattr(self, "_sets_save") else read_saved(self._sets_file(), [], "Window layouts")
         except (OSError, ValueError) as err:
             print(f"Could not read saved window layouts: {err}", file=sys.stderr)
             return []
         return [d for d in data if isinstance(d, dict) and isinstance(d.get("name"), str) and isinstance(d.get("windows"), list)]
 
     def _change_sets(self, change) -> None:
+        from huginn_stacks import report_saved_problem
         if not hasattr(self, "_sets_save"):
             store = apps_module("huginn_store")
             self._sets_save = store.Later(self._sets_file(), kind=list, mode=None, indent=1,
-                                          failed=lambda err: print(f"Could not save window layouts: {err}", file=sys.stderr))
+                                          failed=lambda err: report_saved_problem("Window layouts", err))
         self._sets_save.change(change)
 
     windowSetsChanged = Signal()
