@@ -15,6 +15,16 @@ GlassWindow {
     function newShortcut() { Backend.create() }
     function runNow() { if (win.cur && win.cur.id) Backend.runNow(win.cur.id) }
     Connections { target: Backend; function onSaid(msg, wrong) { toast.say(msg, wrong) } }
+    // The steps can be moved or deleted while the window is open: `was`, the path the step had, tells whether it's still that one
+    function chooseFor(ident, at, was, folder) {
+        function chosen(paths) {
+            if (!paths.length) return
+            var why = Backend.setStepFile(ident, at, was, paths[0])
+            if (why) toast.say(why, true)
+        }
+        if (folder) Picker.openFolder("Which folder should it open?", chosen)
+        else Picker.open("Which file should it open?", [], chosen)
+    }
     function setWhen(extra) { var w = JSON.parse(JSON.stringify(win.cur.whenData || { kind: "manual" })); for (var k in extra) w[k] = extra[k]; Backend.setWhen(win.cur.id, w) }
 
     component Tag: Rectangle { property alias text: tagText.text; property color ink: "#FFFFFF"; width: tagText.width + 16; height: 22; radius: 11; color: "#33FFFFFF"
@@ -127,6 +137,9 @@ GlassWindow {
                                     placeholder: link.modelData.do === "site" ? "example.com" : link.modelData.do === "file" ? "~/Documents/Plans.odt" : "a command for the shell"
                                     text: link.modelData.url || link.modelData.path || link.modelData.command || ""
                                     onEdited: Backend.setStep(win.cur.id, link.index, link.modelData.do === "site" ? { url: text } : link.modelData.do === "file" ? { path: text } : { command: text }) }
+                                Row { visible: link.modelData.do === "file"; spacing: 6
+                                    Btn { objectName: "chooseFile"; text: "Choose a File…"; onClicked: win.chooseFor(win.cur.id, link.index, link.modelData.path || "", false) }
+                                    Btn { objectName: "chooseFolder"; text: "Choose a Folder…"; onClicked: win.chooseFor(win.cur.id, link.index, link.modelData.path || "", true) } }
                                 Label { visible: link.modelData.do === "command"; width: parent.width - 10; wrapMode: Text.WordWrap; font.pixelSize: 10; color: Theme.t.danger; text: "Runs exactly what you type, as you. Only use commands you understand." }
                                 TextBox { visible: link.modelData.do === "notify"; width: parent.width - 10; placeholder: "Title"; text: link.modelData.title || ""; onEdited: Backend.setStep(win.cur.id, link.index, { title: text }) }
                                 TextBox { visible: link.modelData.do === "notify"; width: parent.width - 10; placeholder: "Words (optional)"; text: link.modelData.text || ""; onEdited: Backend.setStep(win.cur.id, link.index, { text: text }) }

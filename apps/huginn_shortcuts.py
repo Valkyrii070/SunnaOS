@@ -238,7 +238,8 @@ def run_step(step: dict, ctx: dict) -> str:
         _start(["xdg-open", url])
         return f"Opened {url}."
     if kind == "file":
-        path = Path(fill(step.get("path", ""), ctx)).expanduser()
+        words = step.get("path", "")
+        path = Path(words) if step.get("chosen") else Path(fill(words, ctx)).expanduser()
         if not path.exists():
             raise RuntimeError(f"{path} isn't there.")
         _start(["xdg-open", str(path)])
@@ -632,6 +633,8 @@ if QObject is not object:
             for k, v in (fields or {}).items():
                 if k in ("app", "url", "path", "title", "text", "command"):
                     step[k] = str(v)[:2000]
+                    if k == "path":
+                        step.pop("chosen", None)                # typed now, so {drive} and ~ mean something in it again
                 elif k in ("seconds", "level"):
                     try:
                         step[k] = max(0, min(3600 if k == "seconds" else 100, int(v)))
@@ -640,6 +643,18 @@ if QObject is not object:
                 elif k == "on":
                     step[k] = bool(v)
             self._keep()
+
+        @Slot(str, int, str, str, result=str)
+        def setStepFile(self, ident: str, at: int, was: str, path: str) -> str:
+            """The file or folder chosen for an "Open a file or folder" step whose path was `was`. "" when it's set, else why not.
+            `chosen` is kept with it: a chosen path is a real one, so a {date} or ~ in its name is only its name."""
+            s = self._find(ident)
+            steps = s.get("steps", []) if s else []
+            if not 0 <= at < len(steps) or steps[at].get("do") != "file" or (steps[at].get("path") or "") != was:
+                return "The steps changed while you were choosing, so nothing was changed. Choose it again."
+            steps[at].update(path=path, chosen=True)
+            self._keep()
+            return ""
 
         @Slot(str, int, int)
         def moveStep(self, ident: str, at: int, by: int) -> None:
