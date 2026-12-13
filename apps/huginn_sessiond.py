@@ -833,6 +833,7 @@ class Session(QObject):
         self._calendar_timer = QTimer(self, interval=30000, timeout=calendar.tick)
         self._calendar_timer.start()
         QTimer.singleShot(0, calendar.tick)
+        QTimer.singleShot(2000, self.keep_private)
         self._battery = QTimer(self, interval=60000, timeout=self.check_battery)
         self._battery.start()
         QTimer.singleShot(3000, self.check_battery)
@@ -855,6 +856,15 @@ class Session(QObject):
         self._apps_timer = QTimer(self, interval=60000, timeout=self.note_apps)
         # back from Game Mode because it couldn't start: say why
         QTimer.singleShot(7000, self.game_mode_note)
+
+    @staticmethod
+    def keep_private() -> None:
+        """Contacts, the calendar and the lists of accounts, where an earlier version left them readable by others."""
+        try:
+            from huginn_accounts import keep_private
+            keep_private()
+        except Exception as err:                                  # noqa: BLE001  (never in the way of the session)
+            print(f"private files: {err}", file=sys.stderr)
 
     def calendar_note(self, event, day):
         from PySide6.QtCore import QProcess

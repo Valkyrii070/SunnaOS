@@ -32,6 +32,7 @@ import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from stat import S_ISREG
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
@@ -81,7 +82,26 @@ def read_list() -> list:
 
 def write_list(accounts: list) -> None:
     import huginn_store
-    huginn_store.write_json(LIST_FILE, accounts, mode=None, indent=1)
+    huginn_store.write_json(LIST_FILE, accounts, mode=0o600, indent=1)
+
+
+def keep_private() -> None:
+    """Files with people, events and account details in them that an earlier version left readable by everyone on this
+    computer become readable only by you, as every program that writes them keeps them now (copies of damaged ones too)."""
+    names = [LIST_FILE, STATE_DIR / "status.json", CAL_FILE, CARD_FILE, DATA_HOME / "reminders.json", MAIL_HOME / "accounts.json"]
+    for f in [*names, *STATE_DIR.glob("*.cal.json"), *(d for n in names for d in n.parent.glob(n.name + ".damaged-*"))]:
+        try:
+            fd = os.open(f, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        except OSError:                                              # (not there, or a link to somewhere that isn't ours to change)
+            continue
+        try:
+            st = os.fstat(fd)
+            if S_ISREG(st.st_mode) and st.st_mode & 0o077:
+                os.fchmod(fd, 0o600)
+        except OSError:                                              # (a place without permissions)
+            pass
+        finally:
+            os.close(fd)
 
 
 def read_status() -> dict:
@@ -93,7 +113,7 @@ def read_status() -> dict:
 
 def write_status(status: dict) -> None:
     import huginn_store
-    huginn_store.write_json(STATE_DIR / "status.json", status, mode=None, indent=1)
+    huginn_store.write_json(STATE_DIR / "status.json", status, mode=0o600, indent=1)
 
 
 # ------------------------------------------------------------------------------------------- talking HTTP
@@ -685,7 +705,7 @@ def set_mail(acct: dict, secret: dict, vault, on: bool) -> None:
     else:
         vault.set_secret("mail", cfg["id"], None)
     import huginn_store
-    huginn_store.write_json(MAIL_HOME / "accounts.json", listed, mode=None)
+    huginn_store.write_json(MAIL_HOME / "accounts.json", listed, mode=0o600)
 
 
 # ------------------------------------------------------------------------------------------- signing in
@@ -1023,6 +1043,7 @@ def watch(every: float = 900) -> None:
     import huginn_vault as hv
     vault = hv.VaultFile()
     session = hv.Session(vault)
+    keep_private()
     while True:
         accounts = read_list()
         if accounts and (not vault.locked() or session.try_unlock()):

@@ -1479,7 +1479,7 @@ class Mail(QObject):
 
     def _save_accounts(self) -> None:
         import huginn_store
-        huginn_store.write_json(MAIL_HOME / "accounts.json", self._accounts, mode=None)
+        huginn_store.write_json(MAIL_HOME / "accounts.json", self._accounts, mode=0o600)
         self._listed = self._list_stamp()
 
     def _job(self, work, then=None, quiet: bool = False, line: "_Line" = None) -> None:

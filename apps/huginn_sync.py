@@ -602,7 +602,7 @@ class Local:
             data["items"], data["lists"] = items, lists or ["Reminders"]
             data.setdefault("gone", {})
             import huginn_store
-            huginn_store.write_json(self.reminders, data, mode=None, indent=1)
+            huginn_store.write_json(self.reminders, data, mode=0o600, indent=1)
 
     # Calendar: each event by its id (the Calendar app keeps them in one JSON list)
     def _read_calendar(self) -> list:
