@@ -30,7 +30,6 @@ import smtplib
 import socket
 import sqlite3
 import ssl
-import stat
 import subprocess
 import sys
 import threading
@@ -44,6 +43,8 @@ from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QStandardPaths, QThreadPool, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
+
+import huginn_dropin
 
 DATA_HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn"
 MAIL_HOME = DATA_HOME / "mail"
@@ -1116,11 +1117,16 @@ def build_message(cfg: dict, to: str, cc: str, subject: str, body: str, files: l
     if calendar:                                                   # beside the words, the same thing for calendar programs
         msg.add_alternative(calendar, subtype="calendar", params={"method": method})
     import mimetypes
-    for path in files:
-        data = Path(path).read_bytes()
-        kind = mimetypes.guess_type(path)[0] or "application/octet-stream"
+    for item in files:
+        if isinstance(item, tuple):
+            filename, data = item
+        else:
+            p = Path(item).expanduser()
+            filename = p.name
+            data = huginn_dropin.read_file(str(p), MAX_ATTACH_BYTES)
+        kind = mimetypes.guess_type(filename)[0] or "application/octet-stream"
         main, _, sub = kind.partition("/")
-        msg.add_attachment(data, maintype=main, subtype=sub or "octet-stream", filename=Path(path).name)
+        msg.add_attachment(data, maintype=main, subtype=sub or "octet-stream", filename=filename)
     return msg
 
 
@@ -2376,30 +2382,29 @@ class Mail(QObject):
         if bad:
             self.wasSent.emit(False, f"“{bad}” doesn't look like an email address.")
             return
-        total_bytes = 0
+        attachments, total_bytes = [], 0
         for f in files:
+            p = Path(f).expanduser()
             try:
-                st = Path(f).stat()
-            except OSError:
-                self.wasSent.emit(False, f"The attachment “{Path(f).name}” is no longer there.")
+                data = huginn_dropin.read_file(str(p), MAX_ATTACH_BYTES)
+            except huginn_dropin.Refused as err:
+                self.wasSent.emit(False, str(err))
                 return
-            if not stat.S_ISREG(st.st_mode):
-                self.wasSent.emit(False, f"The attachment “{Path(f).name}” isn't a regular file.")
+            total_bytes += len(data)
+            if total_bytes > MAX_ATTACH_BYTES:
+                self.wasSent.emit(False, "The attachments add up to more than 25 MB, which most mail servers refuse.")
                 return
-            total_bytes += st.st_size
-        if total_bytes > MAX_ATTACH_BYTES:
-            self.wasSent.emit(False, "The attachments add up to more than 25 MB, which most mail servers refuse.")
-            return
+            attachments.append((p.name, data))
         if self._demo or not self._line():
             self.wasSent.emit(False, "This is the preview: nothing is sent." if self._demo else "Add an account first.")
             return
         try:
             event = clean_event(form.get("event"))
             guests = [email.utils.parseaddr(a)[1] for a in everyone]
-            msg = build_message(self._cfg(), to, cc, subject, body, files, str(form.get("replyId", "")), str(form.get("refs", "")),
+            msg = build_message(self._cfg(), to, cc, subject, body, attachments, str(form.get("replyId", "")), str(form.get("refs", "")),
                                 invitation(self._cfg(), event, guests) if event else "")
-        except OSError as err:
-            self.wasSent.emit(False, f"Couldn't read an attachment: {err.strerror or err}")
+        except (huginn_dropin.Refused, OSError) as err:
+            self.wasSent.emit(False, str(err) if isinstance(err, huginn_dropin.Refused) else f"Couldn't read an attachment: {err.strerror or err}")
             return
         reply_to = str(form.get("replyTo", ""))
         line = self._line()
@@ -2499,14 +2504,10 @@ class Mail(QObject):
             return {"error": "That file isn't there any more."}
         p = Path(text_path).expanduser()
         try:
-            st = p.stat()
-        except OSError:
-            return {"error": "That file isn't there any more."}
-        if not stat.S_ISREG(st.st_mode):
-            return {"error": "That isn't a regular file."}
-        if st.st_size > MAX_ATTACH_BYTES:
-            return {"error": "That file is over 25 MB, which most mail servers refuse."}
-        return {"name": p.name, "path": str(p), "size": _size(st.st_size), "bytes": st.st_size}
+            data = huginn_dropin.read_file(str(p), MAX_ATTACH_BYTES)
+        except huginn_dropin.Refused as err:
+            return {"error": str(err)}
+        return {"name": p.name, "path": str(p), "size": _size(len(data)), "bytes": len(data)}
 
     def stop(self) -> None:
         self._badge(gone=True)

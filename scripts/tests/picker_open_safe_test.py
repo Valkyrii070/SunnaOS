@@ -790,6 +790,41 @@ try:
     win_ctd.close()
     del eng_ct, eng_ctd
     QCoreApplication.processEvents()
+
+    # ====================================================================================== 9. Shared huginn_dropin checks + FIFO
+    for mod_name, needle in (
+        ("huginn_feeds.py", "huginn_dropin.read_file("),
+        ("huginn_money.py", "huginn_dropin.read_file("),
+        ("huginn_scan.py", "huginn_dropin.read_picture("),
+        ("huginn_messages.py", "huginn_dropin.read_file("),
+        ("huginn_mail.py", "huginn_dropin.read_file("),
+        ("huginn_more.py", "huginn_dropin.read_file("),
+    ):
+        src_text = (ROOT / "apps" / mod_name).read_text(encoding="utf-8")
+        check(f"dropin: {mod_name} delegates file checks to {needle[:-1]}", needle in src_text)
+
+    fifo = tmp / "trap.fifo"
+    os.mkfifo(fifo)
+    said_feeds.clear()
+    feb.importOpml(str(fifo))
+    check("dropin: Feeds refuses a named pipe immediately", bool(said_feeds) and said_feeds[-1][1] is True, said_feeds)
+    said_money.clear()
+    mob.importFile(str(fifo), mob._accounts[0]["id"])
+    check("dropin: Money refuses a named pipe immediately", bool(said_money) and said_money[-1][1] is True, said_money)
+    said_scan.clear()
+    scb.addFiles([str(fifo)])
+    check("dropin: Scan refuses a named pipe immediately", bool(said_scan) and said_scan[-1][1] is True, said_scan)
+    said_msg.clear()
+    with patch.object(mgb, "_run") as mock_run:
+        mgb.sendFile(str(fifo))
+        check("dropin: Messages refuses a named pipe immediately",
+              bool(said_msg) and said_msg[-1][1] is True and mock_run.call_count == 0, said_msg)
+    fifo_info = mlb.fileInfo(str(fifo))
+    check("dropin: Mail refuses a named pipe immediately", bool(fifo_info.get("error")), fifo_info)
+    pw_failed.clear()
+    check("dropin: Passwords refuses a named pipe immediately", pwb.importCsv(str(fifo)) == 0 and bool(pw_failed), pw_failed)
+    ct_failed.clear()
+    check("dropin: Contacts refuses a named pipe immediately", ctb.importFile(str(fifo)) == 0 and bool(ct_failed), ct_failed)
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

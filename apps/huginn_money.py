@@ -9,12 +9,13 @@ import datetime as dt
 import io
 import os
 import re
-import stat
 import statistics
 import uuid
 from pathlib import Path
 
 from PySide6.QtCore import Property, QLocale, QObject, QTimer, QUrl, Signal, Slot
+
+import huginn_dropin
 
 DATA_HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn"
 MAX_STATEMENT_BYTES = 20 * 1024 * 1024  # cap statement files before reading into memory
@@ -542,25 +543,10 @@ class Money(QObject):
         if not text_path:
             self.said.emit("That file isn't there any more.", True)
             return
-        p = Path(text_path).expanduser()
         try:
-            st = p.stat()
-        except OSError as err:
-            self.said.emit(f"Couldn't read it: {err.strerror or err}", True)
-            return
-        if not stat.S_ISREG(st.st_mode):
-            self.said.emit("That isn't a regular file.", True)
-            return
-        if st.st_size == 0:
-            self.said.emit("That file is empty.", True)
-            return
-        if st.st_size > MAX_STATEMENT_BYTES:
-            self.said.emit("That file is too large to be a bank statement.", True)
-            return
-        try:
-            raw = p.read_bytes()
-        except OSError as err:
-            self.said.emit(f"Couldn't read it: {err.strerror or err}", True)
+            raw = huginn_dropin.read_file(str(Path(text_path).expanduser()), MAX_STATEMENT_BYTES)
+        except huginn_dropin.Refused as err:
+            self.said.emit(str(err), True)
             return
         is_utf16 = raw.startswith((b"\xff\xfe", b"\xfe\xff"))
         if not is_utf16 and b"\x00" in raw[:4096]:                  # binary file (picture, PDF, executable) picked by mistake

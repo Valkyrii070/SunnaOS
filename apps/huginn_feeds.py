@@ -12,7 +12,6 @@ import html
 import json
 import os
 import re
-import stat
 import threading
 import time
 import urllib.error
@@ -23,6 +22,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QStandardPaths, QTimer, QUrl, Signal, Slot
+
+import huginn_dropin
 
 DATA_HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn"
 AGENT = "Sunna Feeds/1.0 (desktop app; https://github.com/Valkyrii070/SunnaOS)"
@@ -605,25 +606,11 @@ class Feeds(QObject):
         if not text:
             self.said.emit("That file isn't there any more.", True)
             return
-        p = Path(text).expanduser()
         try:
-            st = p.stat()
-        except OSError as err:
-            self.said.emit(f"Couldn't read it: {err.strerror or err}", True)
-            return
-        if not stat.S_ISREG(st.st_mode):
-            self.said.emit("That isn't a regular file.", True)
-            return
-        if st.st_size == 0:
-            self.said.emit("That file is empty.", True)
-            return
-        if st.st_size > MAX_OPML_BYTES:
-            self.said.emit("That file is too large to be an OPML feed list.", True)
-            return
-        try:
-            rows = read_opml(p.read_bytes())
-        except (OSError, ValueError) as err:
-            self.said.emit(str(err) if isinstance(err, ValueError) else f"Couldn't read it: {err.strerror or err}", True)
+            raw = huginn_dropin.read_file(str(Path(text).expanduser()), MAX_OPML_BYTES)
+            rows = read_opml(raw)
+        except (huginn_dropin.Refused, ValueError) as err:
+            self.said.emit(str(err), True)
             return
         if not rows:
             self.said.emit("There are no feeds in that file.", True)

@@ -15,7 +15,6 @@ import os
 import re
 import secrets
 import shutil
-import stat
 import string
 import subprocess
 import sys
@@ -29,6 +28,7 @@ from pathlib import Path
 from PySide6.QtCore import Property, QLocale, QObject, QStandardPaths, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 
+import huginn_dropin
 import huginn_store
 
 DATA_HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn"
@@ -617,32 +617,10 @@ class Vault(QObject):
         if not raw_path:
             self.failed.emit("No file was chosen.")
             return 0
-        target = Path(raw_path)
         try:
-            st = os.stat(target)
-        except OSError as err:
-            self.failed.emit(f"Couldn't open that file: {err.strerror or err}")
-            return 0
-        if not stat.S_ISREG(st.st_mode):
-            self.failed.emit("Please choose a CSV file, not a folder or device.")
-            return 0
-        if st.st_size == 0:
-            self.failed.emit("That file is empty.")
-            return 0
-        if st.st_size > MAX_PASSWORD_CSV_BYTES:
-            self.failed.emit("That file is too large to import (limit 10 MB).")
-            return 0
-        try:
-            with open(target, "rb") as fh:
-                raw = fh.read(MAX_PASSWORD_CSV_BYTES + 1)
-        except OSError as err:
-            self.failed.emit(f"Couldn't read that file: {err.strerror or err}")
-            return 0
-        if not raw:
-            self.failed.emit("That file is empty.")
-            return 0
-        if len(raw) > MAX_PASSWORD_CSV_BYTES:
-            self.failed.emit("That file is too large to import (limit 10 MB).")
+            raw = huginn_dropin.read_file(str(Path(raw_path).expanduser()), MAX_PASSWORD_CSV_BYTES)
+        except huginn_dropin.Refused as err:
+            self.failed.emit(str(err))
             return 0
         # Reject binary files early so random files chosen in the Open window fail cleanly.
         if b"\x00" in raw:
@@ -1177,32 +1155,10 @@ class Contacts(QObject):
         if not raw_path:
             self.failed.emit("No file was chosen.")
             return 0
-        target = Path(raw_path)
         try:
-            st = os.stat(target)
-        except OSError as err:
-            self.failed.emit(f"Couldn't open that file: {err.strerror or err}")
-            return 0
-        if not stat.S_ISREG(st.st_mode):
-            self.failed.emit("Please choose a contacts (.vcf) file, not a folder or device.")
-            return 0
-        if st.st_size == 0:
-            self.failed.emit("That file is empty.")
-            return 0
-        if st.st_size > self.MAX_VCARD_BYTES:
-            self.failed.emit("That file is over 50 MB: it isn't an address book Contacts can read.")
-            return 0
-        try:
-            with open(target, "rb") as fh:
-                raw = fh.read(self.MAX_VCARD_BYTES + 1)
-        except OSError as err:
-            self.failed.emit(f"Couldn't read that file: {err.strerror or err}")
-            return 0
-        if not raw:
-            self.failed.emit("That file is empty.")
-            return 0
-        if len(raw) > self.MAX_VCARD_BYTES:
-            self.failed.emit("That file is over 50 MB: it isn't an address book Contacts can read.")
+            raw = huginn_dropin.read_file(str(Path(raw_path).expanduser()), self.MAX_VCARD_BYTES)
+        except huginn_dropin.Refused as err:
+            self.failed.emit(str(err))
             return 0
         # Reject binary files early so arbitrary files chosen in the Open window fail cleanly.
         if b"\x00" in raw:

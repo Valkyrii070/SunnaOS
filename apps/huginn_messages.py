@@ -23,7 +23,6 @@ import os
 import re
 import secrets
 import shutil
-import stat
 import subprocess
 import threading
 import time
@@ -32,6 +31,8 @@ import urllib.request
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QStandardPaths, QTimer, QUrl, Signal, Slot
+
+import huginn_dropin
 
 HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn" / "messages"
 DRAWER = "matrix"
@@ -1058,18 +1059,9 @@ class Messages(QObject):
             return
         p = Path(text_path).expanduser()
         try:
-            st = p.stat()
-        except OSError as err:
-            self.said.emit(f"Couldn't read it: {err.strerror or err}", True)
-            return
-        if not stat.S_ISREG(st.st_mode):
-            self.said.emit("That isn't a regular file.", True)
-            return
-        if st.st_size == 0:
-            self.said.emit("That file is empty.", True)
-            return
-        if st.st_size > FILE_LIMIT:
-            self.said.emit("That file is over 100 MB; most servers won't take it.", True)
+            data = huginn_dropin.read_file(str(p), FILE_LIMIT)
+        except huginn_dropin.Refused as err:
+            self.said.emit(str(err), True)
             return
         rid, client = self._open, self._client
         kind = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
@@ -1083,14 +1075,6 @@ class Messages(QObject):
             if must_hide and not (client.olm and room and room.encrypted):
                 return NOT_READY
             secret = bool(room and room.encrypted and ENCRYPTION_ENABLED)
-            try:
-                if p.stat().st_size > FILE_LIMIT:
-                    return OSError("that file is over 100 MB")
-                data = p.read_bytes()
-            except OSError as err:
-                return err
-            if len(data) > FILE_LIMIT:
-                return OSError("that file is over 100 MB")
             up, keys = await client.upload(lambda *_: data, content_type=kind, filename=p.name, encrypt=secret, filesize=len(data))
             if not isinstance(up, nio.UploadResponse):
                 return up
