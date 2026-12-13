@@ -5697,16 +5697,26 @@ def advice(sky: Sky) -> str:
         def sync():
             # files changed here without being checked out would be in the way (or, with clobber on, written over):
             # they're named first, and nothing is got until they're reconciled
-            loose, _why = vcs.p4_reconcile(root, apply=False)
+            loose, why = vcs.p4_reconcile(root, apply=False)
+            if why:
+                return 0, f"Couldn't check for files that need reconciling. {why}"
             edited = [r for r in loose if r.get("action") in ("edit", "delete")]
             if edited:
                 names = ", ".join(r["path"] for r in edited[:4]) + ("…" if len(edited) > 4 else "")
                 return 0, (f"{len(edited)} file{'s' if len(edited) != 1 else ''} changed here without being checked out ({names}): "
                            "Reconcile first (open them in Perforce), then Get Latest, so nothing of yours is written over.")
             return vcs.p4_sync(root)
-        self._vcs_busy("Getting the latest", sync,
-                       lambda res: self.said.emit(str(res), True) if isinstance(res, Exception) or res[1] else
-                       self.said.emit("Up to date" if not res[0] else f"Got {res[0]} file{'s' if res[0] != 1 else ''}", False))
+
+        def done(result):
+            if isinstance(result, Exception):
+                self.said.emit(str(result), True)
+            elif result[1]:
+                self.said.emit(result[1], True)
+            else:
+                count = result[0]
+                self.said.emit("Up to date" if not count else f"Got {count} file{'s' if count != 1 else ''}", False)
+
+        self._vcs_busy("Getting the latest", sync, done)
 
     @Slot(str, str, result=str)
     def p4Submit(self, description: str, change: str) -> str:
@@ -5714,7 +5724,7 @@ def advice(sky: Sky) -> str:
             return "This folder isn't in a Perforce workspace."
         done, why = vcs.p4_submit(self._root, description, change or "default")
         if not why:
-            self.said.emit(f"Submitted change {done}", False)
+            self.said.emit(f"Submitted change {done}" if done else "Perforce submitted your changes but didn't give a change number.", False)
         self._vcs_refresh(network=True, wait=True)
         for d in self._docs:
             self._guard(d)

@@ -27,6 +27,9 @@ elif case == "error":
 elif case == "old":
     os.write(2, b"Invalid option: -Mj\n")
     sys.exit(1)
+elif case == "old-stdout":
+    print("Unknown option: -Mj")
+    sys.exit(1)
 elif case == "warning":
     print('{"data":"file(s) not opened","severity":2,"generic":17}')
 elif case == "truncated":
@@ -48,11 +51,14 @@ elif case == "flood":
             {"clientFile": "real path", "name": "bad\ufffd"},
         ], (rows, why)
         assert vcs.p4(root, "error") == ([], "Perforce server unavailable")
-        assert "too old" in vcs.p4(root, "old")[1]
+        for case in ("old", "old-stdout"):
+            why = vcs.p4(root, case)[1]
+            assert "too old" in why and "2020.1" in why
         assert vcs.p4(root, "warning") == ([], "file(s) not opened")
-        for case in ("truncated", "long", "nested"):
-            rows, why = vcs.p4(root, case)
-            assert rows == [] and "record" in why, (case, rows, why)
+        with patch.object(vcs, "_P4_LINE_LIMIT", 64 * 1024):
+            for case in ("truncated", "long", "nested"):
+                rows, why = vcs.p4(root, case)
+                assert rows == [] and "record" in why, (case, rows, why)
         with patch.object(vcs, "_P4_RECORD_LIMIT", 1):
             assert vcs.p4(root, "records") == ([], "Perforce sent too many records.")
         with patch.object(vcs, "_P4_OUTPUT_LIMIT", 128 * 1024):
