@@ -104,6 +104,17 @@ GlassWindow {
     function editElsewhere(media) {
         if (editApp(media) !== "") Backend.editElsewhere(media); else toast.say("Pick a picture or a sound in the library or on the timeline first.", true) }
     Shortcut { sequence: "Ctrl+Shift+E"; enabled: win.keysFree; onActivated: win.editElsewhere(win.libPick || (win.hasClip && win.clip.media) || "") }
+    // files chosen in the desktop's Open window. What's chosen goes to the project and the clip it was asked for, or nowhere:
+    // another one may be open by the time the window is answered
+    function chooseFootage() { var asked = Backend.projectPath
+        Picker.openMany("Import", Backend.footageKinds, function (paths) { if (paths.length && Backend.projectPath === asked) Backend.importFiles(paths) }) }
+    function chooseCaptions() { var asked = Backend.projectPath
+        Picker.open("Bring in captions", Backend.captionKinds, function (paths) {
+            if (!paths.length || Backend.projectPath !== asked) return
+            var why = Backend.importCaptions(paths[0], true)
+            if (why) toast.say(why, true); else if (sheet && sheet.kind === "captions") sheet = null }) }
+    function chooseLook() { var asked = Backend.projectPath, id = clip.id
+        Picker.open("Choose a look", Backend.lookKinds, function (paths) { if (paths.length && Backend.projectPath === asked) Backend.chooseLook(id, paths[0]) }) }
     Shortcut { sequence: "Ctrl+Shift+S"; enabled: win.keysFree; onActivated: Backend.saveFrame() }
     Shortcut { sequence: "Left"; enabled: win.keysFree; onActivated: Backend.step(-1) }
     Shortcut { sequence: "Right"; enabled: win.keysFree; onActivated: Backend.step(1) }
@@ -368,7 +379,7 @@ GlassWindow {
             Seg { icon: "back"; tip: "Undo (Ctrl+Z)"; enabled: Backend.canUndo; opacity: Backend.canUndo ? 1 : 0.4; onClicked: Backend.undo() }
             Seg { icon: "forward"; tip: "Redo"; enabled: Backend.canRedo; opacity: Backend.canRedo ? 1 : 0.4; onClicked: Backend.redo() }
             IslandGap {}
-            Seg { icon: "plus"; text: "Import"; onClicked: win.ask("import", { list: Backend.mediaChoices() }) }
+            Seg { icon: "plus"; text: "Import"; onClicked: win.chooseFootage() }
             Seg { icon: "edit"; text: "Title"; onClicked: win.newTitle() }
             Seg { objectName: "adjustBtn"; icon: "contrast"; text: "Adjustment"; tip: "A layer whose colour and effects change everything under it"
                 onClicked: { Backend.addAdjustment(-1); win.tab = "colour" } }
@@ -417,10 +428,9 @@ GlassWindow {
             Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; onClicked: if (!Backend.exporting) win.sheet = null } }
             Rectangle { id: card; anchors.centerIn: parent; width: Math.min(560, parent.width - 48); radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 readonly property string kind: win.sheet ? win.sheet.kind : ""
-                height: kind === "export" ? (Backend.markedRange.length === 2 ? 566 : 520) + (Backend.chapters.length >= 2 ? 40 : 0) + (!!win.sheet && ["h265", "av1"].indexOf(win.sheet.preset) >= 0 ? 40 : 0) : kind === "captions" ? Math.min(win.height - 100, 330 + Math.min(6, capFiles.count) * 36)
+                height: kind === "export" ? (Backend.markedRange.length === 2 ? 566 : 520) + (Backend.chapters.length >= 2 ? 40 : 0) + (!!win.sheet && ["h265", "av1"].indexOf(win.sheet.preset) >= 0 ? 40 : 0) : kind === "captions" ? Math.min(win.height - 100, Backend.captions.length ? 366 : 322)
                         : kind === "newProject" ? Math.min(win.height - 100, projectForm.y + projectForm.contentHeight + 70)
-                        : kind === "projects" ? Math.min(win.height - 100, projList.y + 74 + Math.max(1, projRows.count + backRows.count) * 48 + trashSpace)
-                        : Math.min(win.height - 100, 150 + Math.max(1, picks.count) * 40)
+                        : kind === "projects" ? Math.min(win.height - 100, projList.y + 74 + Math.max(1, projRows.count + backRows.count) * 48 + trashSpace) : 0
                 property Item firstProjectControl
                 function updateProjectFocus() {
                     if (kind === "projects")
@@ -430,7 +440,7 @@ GlassWindow {
                 MouseArea { anchors.fill: parent }
                 Label { x: 24; y: 20; width: parent.width - 48; elide: Text.ElideRight; font.pixelSize: 17; font.weight: Font.DemiBold
                     text: card.kind === "export" ? "Make the video" : card.kind === "captions" ? "Captions" : card.kind === "newProject" ? "New project"
-                        : card.kind === "projects" ? (win.sheet.backupsOf ? "Backups of " + win.sheet.name : "Your projects") : "Bring in footage, music and pictures" }
+                        : card.kind === "projects" ? (win.sheet.backupsOf ? "Backups of " + win.sheet.name : "Your projects") : "" }
                 // ---- your projects: newest first; a click opens one (the one open now is already saved)
                 Label { id: projectsAbout; visible: card.kind === "projects"; x: 24; y: 46; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
                     text: win.sheet && win.sheet.backupsOf ? "Saved as you edit, every ten minutes at most. Choosing one opens it as a new project; nothing is written over."
@@ -507,17 +517,6 @@ GlassWindow {
                         })
                     }
                 }
-                Label { visible: card.kind === "import"; x: 24; y: 46; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
-                    text: picks.count ? "From Videos, Music, Pictures and Downloads. You can also drop files or folders on the window." : "No videos, music or pictures in Videos, Music, Pictures or Downloads. Drop files on the window instead." }
-                Flickable { id: pickList; visible: card.kind === "import"; x: 16; y: 76; width: card.width - 32; height: card.height - 76 - 66; clip: true
-                    contentHeight: picks.count * 40; boundsBehavior: Flickable.StopAtBounds      // (a long list scrolls in the card)
-                Repeater { id: picks; model: card.kind === "import" ? win.sheet.list : []
-                    Pressable { required property var modelData; required property int index; x: 0; y: index * 40; width: pickList.width; height: 38; radius: 9
-                        color: hovered ? Theme.t.hover : "transparent"; opacity: modelData.known ? 0.5 : 1
-                        onClicked: { if (!modelData.known) { Backend.importFiles([modelData.path]); var l = win.sheet.list.slice(); l[index] = Object.assign({}, modelData, { known: true }); win.sheet = { kind: "import", list: l } } }
-                        Glyph { x: 10; anchors.verticalCenter: parent.verticalCenter; name: modelData.kind === "audio" ? "music" : modelData.kind === "image" ? "image" : "video"; size: 15 }
-                        Label { x: 36; width: parent.width - 170; elide: Text.ElideMiddle; anchors.verticalCenter: parent.verticalCenter; text: modelData.name }
-                        Label { anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } text: modelData.known ? "in the library" : modelData.where; secondary: true; font.pixelSize: 11 } } } }
                 Column { visible: card.kind === "captions"; x: 24; y: 50; width: parent.width - 48; spacing: 10
                     Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
                         text: Backend.captions.length ? Backend.captions.length + " caption" + (Backend.captions.length === 1 ? "" : "s") + " on the Captions track. They're burned into the video and saved alongside it as an .srt file."
@@ -535,16 +534,8 @@ GlassWindow {
                         Seg { text: ".srt"; onClicked: Backend.exportCaptions("srt") }
                         Seg { text: ".vtt (for the web)"; onClicked: Backend.exportCaptions("vtt") } }
                     Label { text: "BRING IN CAPTIONS"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true; topPadding: 4 }
-                    Label { visible: capFiles.count === 0; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; secondary: true; text: "No .srt or .vtt files in Videos, Downloads, Documents or the Desktop." }
-                    Column { width: parent.width; spacing: 0
-                        Label { visible: card.kind === "captions" && win.sheet && win.sheet.files.length > 6; font.pixelSize: 11; secondary: true
-                            text: win.sheet && win.sheet.files ? "The newest 6 of " + win.sheet.files.length + ". Or drop any .srt or .vtt on the window." : "" }
-                        Repeater { id: capFiles; model: card.kind === "captions" && win.sheet ? win.sheet.files.slice(0, 6) : []
-                            Pressable { required property var modelData; width: parent.width; height: 36; radius: 9; color: hovered ? Theme.t.hover : "transparent"
-                                onClicked: { var why = Backend.importCaptions(modelData.path, true); if (why) toast.say(why, true); else win.sheet = null }
-                                Glyph { x: 8; anchors.verticalCenter: parent.verticalCenter; name: "type"; size: 14 }
-                                Label { x: 32; width: parent.width - 180; elide: Text.ElideMiddle; anchors.verticalCenter: parent.verticalCenter; text: modelData.name }
-                                Label { anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } text: modelData.where; secondary: true; font.pixelSize: 11 } } } } }
+                    Btn { objectName: "chooseCaptionsBtn"; text: "Choose a File…"; onClicked: win.chooseCaptions() }
+                    Label { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; secondary: true; text: "An .srt or .vtt file takes the place of the captions there are." } }
                 Column { visible: card.kind === "export"; x: 24; y: 56; width: parent.width - 48; spacing: 10
                     Repeater { model: Backend.presets
                         Pressable { required property var modelData; readonly property bool on: !!(win.sheet && win.sheet.preset === modelData.id); width: parent.width; height: 44; radius: 10
@@ -658,7 +649,7 @@ GlassWindow {
                     text: win.bin && Backend.media.length ? "Nothing in " + win.bin + " yet: All shows everything in the library." : "Drop videos, music and pictures here, or press Import." } } }
         Row { x: 10; anchors { bottom: parent.bottom; bottomMargin: 8 } spacing: 4
             Seg { objectName: "projectsBtn"; visible: !win.libPick; icon: "folder"; text: Backend.missingCount ? "" : "Projects"; tip: "Your projects (Ctrl+O)"; onClicked: win.showProjects() }
-            Seg { visible: !win.libPick && !Backend.missingCount; icon: "plus"; text: "Import"; onClicked: win.ask("import", { list: Backend.mediaChoices() }) }
+            Seg { visible: !win.libPick && !Backend.missingCount; icon: "plus"; text: "Import"; onClicked: win.chooseFootage() }
             Seg { visible: !win.libPick && !Backend.missingCount; text: "Make Proxies"; tip: "Light copies of 4K footage, so editing stays smooth"; onClicked: Backend.makeProxies() }
             Seg { objectName: "insertBtn"; visible: !!win.libPick; text: "Insert"; tip: "( , ) Put it in at the playhead; everything after moves along, on every track"; onClicked: win.editIn("insert") }
             Seg { objectName: "overwriteBtn"; visible: !!win.libPick; text: "Overwrite"; tip: "( . ) Put it in at the playhead, over what's there. With In and Out marked, it fills just that stretch"; onClicked: win.editIn("overwrite") }
@@ -903,9 +894,12 @@ GlassWindow {
                         Knob { visible: !!rangeBox.r.on; label: "Lighter or darker"; value: rangeBox.r.light; from: -1; to: 1; zero: 0
                             onMoved: function (v) { Backend.set(win.clip.id, "colour.range.light", Math.round(v * 100) / 100) } } }
                     Label { text: "LOOK (LUT)"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true }
-                    Chips { items: [["", "None"]].concat(Backend.lutChoices().map(function (l) { return [l.path, l.name] })); current: win.clip.colour ? win.clip.colour.lut : ""
-                        onChosen: function (id) { Backend.set(win.clip.id, "colour.lut", id) } }
-                    Label { width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 10; secondary: true; text: ".cube files in Videos/LUTs, Downloads or Documents appear here." }
+                    Row { spacing: 8; width: parent.width
+                        readonly property string look: win.clip.colour && win.clip.colour.lut || ""
+                        Label { width: parent.width - chooseLookBtn.width - (noLookBtn.visible ? noLookBtn.width + 8 : 0) - 8; elide: Text.ElideMiddle; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12
+                            text: parent.look ? parent.look.split("/").pop().replace(/\.cube$/i, "") : "None" }
+                        Seg { id: chooseLookBtn; objectName: "chooseLookBtn"; text: "Choose…"; tip: "A look from a .cube file"; onClicked: win.chooseLook() }
+                        Seg { id: noLookBtn; visible: parent.look !== ""; icon: "x"; tip: "No look"; onClicked: Backend.set(win.clip.id, "colour.lut", "") } }
                     Label { visible: (win.clip.others || []).length > 0; text: "MATCH ANOTHER SHOT"; font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true; topPadding: 4 }
                     Label { visible: (win.clip.others || []).length > 0; width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; secondary: true
                         text: win.clip.colour && win.clip.colour.match !== undefined ? "Matched. The grade above goes on top of the match." : "Its light and colour made to sit like the shot you pick, before any grading." }
@@ -1241,7 +1235,7 @@ GlassWindow {
             Seg { text: "+ Audio Track"; onClicked: Backend.addTrack("audio") } }
         Island { objectName: "panelIsland"; color: win.glass; border.color: win.glassLine
             Seg { objectName: "mixerBtn"; text: "Mixer"; on: win.mixer; onClicked: win.mixer = !win.mixer }
-            Seg { objectName: "captionsBtn"; text: Backend.words.busy ? "Listening…" : "Captions"; on: Backend.words.busy; onClicked: win.ask("captions", { files: Backend.captionFiles(), tool: Backend.speechTool() }) } } }
+            Seg { objectName: "captionsBtn"; text: Backend.words.busy ? "Listening…" : "Captions"; on: Backend.words.busy; onClicked: win.ask("captions", { tool: Backend.speechTool() }) } } }
     Island { id: zoomIsland; objectName: "zoomIsland"; x: parent.width - width - 12; y: win.toolsY; color: win.glass; border.color: win.glassLine
         Item { width: 4; height: 1 }
         Glyph { name: "search"; size: 13; anchors.verticalCenter: parent.verticalCenter }

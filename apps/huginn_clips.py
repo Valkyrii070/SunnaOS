@@ -26,6 +26,7 @@ from PySide6.QtCore import Property, QFile, QObject, QProcess, QStandardPaths, Q
 from PySide6.QtGui import QImage
 
 from huginn_lazy import Lazy
+import huginn_clips_choose
 import huginn_clips_drag
 import huginn_clips_edits
 import huginn_colour_panel
@@ -3186,22 +3187,11 @@ class Clips(QObject):
                 self.said.emit(f"Brought in {added} file{'s' if added != 1 else ''}", False)
         self._bg(look, done)
 
-    @Slot(result="QVariantList")
-    def mediaChoices(self) -> list:
-        out = []
-        for loc in (QStandardPaths.MoviesLocation, QStandardPaths.MusicLocation, QStandardPaths.PicturesLocation, QStandardPaths.DownloadLocation):
-            folder = Path(QStandardPaths.writableLocation(loc) or "")
-            if not folder.is_dir():
-                continue
-            for q in files_under(folder, VIDEO + AUDIO + IMAGE, 400):
-                try:
-                    out.append((q.stat().st_mtime, q))
-                except OSError:                              # (gone since it was listed)
-                    pass
-        out.sort(reverse=True)
-        known = {m["path"] for m in self._p["media"]}
-        return [{"path": str(q), "name": q.name, "where": q.parent.name, "known": str(q) in known,
-                 "kind": "video" if q.suffix.lower() in VIDEO else "audio" if q.suffix.lower() in AUDIO else "image"} for _, q in out[:120]]
+    # what the Open window offers for each
+    footageKinds = Property("QVariantList", lambda self: [huginn_clips_choose.kind("Videos, sounds and pictures", VIDEO + AUDIO + IMAGE), huginn_clips_choose.kind("Videos", VIDEO),
+                                                          huginn_clips_choose.kind("Sounds", AUDIO), huginn_clips_choose.kind("Pictures", IMAGE)], constant=True)
+    captionKinds = Property("QVariantList", lambda self: [huginn_clips_choose.kind("Captions", (".srt", ".vtt"))], constant=True)
+    lookKinds = Property("QVariantList", lambda self: [huginn_clips_choose.kind("Looks", (".cube",))], constant=True)
 
     @Slot(str, str)
     def moveToBin(self, mid: str, bin_name: str) -> None:
@@ -4560,14 +4550,14 @@ class Clips(QObject):
     scopeChanged = Signal()
     scopeUrl = Property(str, lambda self: self._scope_url, notify=scopeChanged)
 
-    @Slot(result="QVariantList")
-    def lutChoices(self) -> list:
-        found = []
-        for base in (Path.home() / "Videos" / "LUTs", Path.home() / "Downloads", Path.home() / "Documents", Path.home() / ".local/share/huginn/luts", Path("/usr/share/huginn/luts")):
-            if base.is_dir():
-                found += [{"path": str(q), "name": q.stem} for q in sorted(files_under(base, (".cube",), 60))]
-        return found
-
+    @Slot(str, str)
+    def chooseLook(self, cid: str, path: str) -> None:
+        """Give a clip the look in a .cube file."""
+        why = huginn_clips_choose.why_not_a_look(path)
+        if why:
+            self.said.emit(why, True)
+        else:
+            self.set(cid, "colour.lut", path)
 
 
     # ---------------------------------------------------------------- round three: multicam
@@ -5023,31 +5013,14 @@ class Clips(QObject):
         self._keep()
         return ""
 
-    @Slot(result="QVariantList")
-    def captionFiles(self) -> list:
-        found, seen = [], set()
-        for base in (Path.home() / "Videos", Path.home() / "Downloads", Path.home() / "Documents", Path.home() / "Desktop"):
-            if not base.is_dir():
-                continue
-            def newest(q):
-                try:
-                    return -q.stat().st_mtime
-                except OSError:
-                    return 0.0
-            for q in sorted(files_under(base, (".srt", ".vtt"), 80), key=newest):
-                if str(q) not in seen:
-                    seen.add(str(q))
-                    found.append({"path": str(q), "name": q.name, "where": str(q.parent).replace(str(Path.home()), "~")})
-        return found[:60]
-
     @Slot(str, bool, result=str)
     def importCaptions(self, path: str, replace: bool = True) -> str:
         """Captions from an .srt or .vtt file onto the captions track. "" when done, else why not."""
         path = QUrl(path).toLocalFile() if path.startswith("file:") else path
         try:
-            items = parse_captions(Path(path).read_text(encoding="utf-8", errors="replace"))
-        except OSError as e:
-            return f"Couldn't read it: {e.strerror or e}"
+            items = parse_captions(huginn_clips_choose.captions_text(path))
+        except huginn_dropin.Refused as e:
+            return str(e)
         if not items:
             return "No captions in that file."
         self._before()
