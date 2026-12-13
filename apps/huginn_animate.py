@@ -25,6 +25,7 @@ import itertools
 import json
 import math
 import os
+import stat
 import threading
 import time
 from pathlib import Path
@@ -2319,9 +2320,27 @@ class Animate(QObject):
         if not path.endswith(".hanim"):
             path, replace = path + ".hanim", False                  # (another name than the one asked about)
         target = Path(path)
-        replace = replace and target.is_file()
+        existed = False
+        # Paths from the Save window (replace=True) must never recreate a vanished folder or silently write
+        # "<name> 2.hanim" when the chosen target has since become a folder, link, pipe, or device.
+        if replace:
+            if not target.parent.is_dir():
+                self.said.emit("That folder isn't there any more. Choose another one.", True)
+                return False
+            try:
+                lst = os.lstat(target)
+            except FileNotFoundError:
+                lst = None
+            except OSError as err:
+                self.said.emit(f"Couldn't save it there: {err.strerror or err}", True)
+                return False
+            if lst is not None:
+                if not stat.S_ISREG(lst.st_mode):
+                    self.said.emit("That isn't a regular file any more, so nothing was saved. Choose another name.", True)
+                    return False
+                existed = True
         lock_status, lock_fd = "held", -1
-        if replace and not (target == self._path and self._lock_fd >= 0):
+        if replace and existed and not (target == self._path and self._lock_fd >= 0):
             lock_status, lock_fd = _try_open_lock(target)
             if lock_status == "busy":
                 self.said.emit(f"“{target.stem}” is open in another window, so it wasn't replaced. Close it there, or choose another name.", True)

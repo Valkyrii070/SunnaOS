@@ -2352,6 +2352,7 @@ class Document:
         import huginn_store
         manifest = json.dumps(self.manifest(), indent=1)
         self.check_opens_again(manifest)
+        _require_folder(path)
         with huginn_store.staged_write(path, mode=None, preserve_mode=True, follow_symlink=False) as part:
             with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
                 z.writestr("mimetype", "application/x-huginn-easel", compress_type=zipfile.ZIP_STORED)
@@ -2463,6 +2464,7 @@ class Document:
     def save_ora(self, path: str) -> None:
         """OpenRaster: vector layers go in as pictures (other programs can't edit Easel's shapes)."""
         import huginn_store
+        _require_folder(path)
         stack = ET.Element("image", {"w": str(self.w), "h": str(self.h), "version": "0.0.5"})
         top = ET.SubElement(stack, "stack")
         with huginn_store.staged_write(path, mode=None, preserve_mode=True, follow_symlink=False) as part:
@@ -2600,6 +2602,7 @@ class Document:
         return doc
 
     def export(self, path: str, quality: int = 92, background: str = "") -> None:
+        _require_folder(path)
         ext = Path(path).suffix.lower()
         if ext == ".svg":
             self.export_svg(path)
@@ -2681,6 +2684,7 @@ class Document:
 
     def export_svg(self, path: str) -> None:
         import huginn_store
+        _require_folder(path)
         from PySide6.QtSvg import QSvgGenerator
         with huginn_store.staged_write(path, mode=None, preserve_mode=True, follow_symlink=False, suffix=".saving.svg") as part:
             gen = QSvgGenerator()
@@ -2701,6 +2705,7 @@ class Document:
 
     def export_pdf(self, path: str) -> None:
         import huginn_store
+        _require_folder(path)
         from PySide6.QtCore import QMarginsF
         from PySide6.QtGui import QPageLayout
         with huginn_store.staged_write(path, mode=None, preserve_mode=True, follow_symlink=False, suffix=".saving.pdf") as part:
@@ -3314,9 +3319,17 @@ def read_psd(path: str) -> "Document":
     return doc
 
 
+def _require_folder(path: str) -> None:
+    """The folder chosen in the Save window may have gone since (a drive taken out). It isn't made again: the work stays open
+    and unsaved, to be saved somewhere else. Easel's own recovery folder is made by the one who keeps the copies there."""
+    if not Path(path).parent.is_dir():
+        raise FileNotFoundError("That folder isn't there any more. Choose another one.")
+
+
 def write_psd(doc: "Document", path: str) -> None:
     """A Photoshop file with every pixel and vector layer as a layer (shapes and type become pictures, since only
     Photoshop's own text engine could keep them editable), plus the whole picture flattened for quick previews."""
+    _require_folder(path)
     import struct
     out = bytearray(b"8BPS" + struct.pack(">H6xHIIHH", 1, 4, doc.h, doc.w, 8, 3))
     out += struct.pack(">I", 0)                                       # colour mode data

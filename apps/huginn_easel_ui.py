@@ -764,6 +764,8 @@ class Easel(QObject):
         def work():
             still, s["still"] = s["still"], None                     # (let go of as soon as it's written)
             try:
+                if s["copy"]:
+                    Path(s["path"]).parent.mkdir(parents=True, exist_ok=True)
                 still.save_easel(s["path"])
                 if s["copy"]:
                     about = {"name": Path(s["was"]).name if s["was"] else "Untitled", "was": s["was"] or ""}

@@ -222,10 +222,25 @@ def test_flipbook_picker_save_hostile():
         stale_new.exists(),
     )
 
-    # 3. Target became a live symlink to an outside file after Replace
-    # (Note: vanished target folder, target replaced by folder, and target replaced by broken symlink
-    # are omitted until Flipbook refuses them instead of recreating the folder or saving "<name> 2.hanim"; reported separately.)
+    # 3. Target folder vanished after Picker.save: refused without recreating folder, unsaved work stays open & dirty
     an.open(str(doc_a))
+    an._dirty = True
+    said.clear()
+    vanished = work / "vanished_dir"
+    vanished.mkdir()
+    vanished_target = vanished / "gone.hanim"
+    win.saveAs()
+    shutil.rmtree(vanished)
+    picker.answer_last_save(str(vanished_target), "")
+    check(
+        "flipbook: vanished folder after Picker.save refuses without recreating folder and keeps unsaved work open",
+        not vanished.exists() and bool(said) and said[-1][1] is True and an._path == doc_a and an._dirty,
+        (vanished.exists(), said, an._path, an._dirty),
+    )
+
+    # 4. Target became a live symlink to an outside file after Replace: refused, outside untouched, no '2' copy
+    an.open(str(doc_a))
+    an._dirty = True
     said.clear()
     outside_victim = home / "flipbook_victim.txt"
     outside_victim.write_text("VICTIM-UNTOUCHED", encoding="utf-8")
@@ -236,14 +251,17 @@ def test_flipbook_picker_save_hostile():
     link_target.symlink_to(outside_victim)
     picker.answer_last_save(str(link_target), "")
     check(
-        "flipbook: target replaced by live symlink never modifies outside target",
+        "flipbook: target replaced by live symlink refuses cleanly, never modifies outside target or writes '2' copy",
         outside_victim.read_text(encoding="utf-8") == "VICTIM-UNTOUCHED"
+        and not (work / "became_link 2.hanim").exists()
+        and bool(said) and said[-1][1] is True and an._path == doc_a and an._dirty
         and not list(work.glob("*.saving*")),
-        (outside_victim.read_text(encoding="utf-8"), sorted(p.name for p in work.iterdir())),
+        (outside_victim.read_text(encoding="utf-8"), sorted(p.name for p in work.iterdir()), said, an._path, an._dirty),
     )
 
-    # 4. Target became a broken symlink pointing outside: outside target is never created
+    # 5. Target became a broken symlink pointing outside after Replace: refused, no outside file, no '2' copy
     an.open(str(doc_a))
+    an._dirty = True
     said.clear()
     outside_ghost = home / "flipbook_ghost.hanim"
     broken_link = work / "became_broken_link.hanim"
@@ -253,13 +271,73 @@ def test_flipbook_picker_save_hostile():
     broken_link.symlink_to(outside_ghost)
     picker.answer_last_save(str(broken_link), "")
     check(
-        "flipbook: target replaced by broken symlink never creates outside target",
-        not outside_ghost.exists(),
-        outside_ghost.exists(),
+        "flipbook: target replaced by broken symlink refuses cleanly, never creates outside file or '2' copy",
+        not outside_ghost.exists() and not (work / "became_broken_link 2.hanim").exists()
+        and bool(said) and said[-1][1] is True and an._path == doc_a and an._dirty,
+        (outside_ghost.exists(), sorted(p.name for p in work.iterdir()), said, an._path, an._dirty),
     )
 
-    # 5. Target folder read-only -> plain error, original untouched, no leftover
+    # 6. Target became a folder after Replace: refused with plain error, folder untouched, no '2' copy, still unsaved
     an.open(str(doc_a))
+    an._dirty = True
+    said.clear()
+    dir_target = work / "became_dir.hanim"
+    dir_target.write_text("old", encoding="utf-8")
+    win.saveAs()
+    dir_target.unlink()
+    dir_target.mkdir()
+    (dir_target / "inside.txt").write_text("keep", encoding="utf-8")
+    picker.answer_last_save(str(dir_target), "")
+    check(
+        "flipbook: target replaced by folder refuses with plain error, does not write '2' copy, keeps unsaved work open",
+        dir_target.is_dir() and (dir_target / "inside.txt").read_text(encoding="utf-8") == "keep"
+        and not (work / "became_dir 2.hanim").exists()
+        and bool(said) and said[-1][1] is True and an._path == doc_a and an._dirty,
+        (sorted(p.name for p in work.iterdir()), said, an._path, an._dirty),
+    )
+
+    # 7. Target became a named pipe (FIFO) after Replace: refused immediately, no '2' copy, still unsaved
+    an.open(str(doc_a))
+    an._dirty = True
+    said.clear()
+    fifo_target = work / "became_fifo.hanim"
+    fifo_target.write_text("old", encoding="utf-8")
+    win.saveAs()
+    fifo_target.unlink()
+    os.mkfifo(fifo_target)
+    picker.answer_last_save(str(fifo_target), "")
+    check(
+        "flipbook: target replaced by named pipe refuses cleanly without hanging or writing '2' copy",
+        not (work / "became_fifo 2.hanim").exists()
+        and bool(said) and said[-1][1] is True and an._path == doc_a and an._dirty,
+        (sorted(p.name for p in work.iterdir()), said, an._path, an._dirty),
+    )
+
+    # After refusal, the unsaved animation can immediately be saved somewhere valid
+    elsewhere = work / "saved_elsewhere.hanim"
+    said.clear()
+    win.saveAs()
+    picker.answer_last_save(str(elsewhere), "")
+    check(
+        "flipbook: after refusal, unsaved animation stays open and can be saved elsewhere",
+        elsewhere.is_file() and an._path == elsewhere and not an._dirty and not said,
+        (elsewhere.is_file(), an._path, an._dirty, said),
+    )
+
+    # Flipbook's own default folder (Videos/Flipbook) is still created automatically when missing
+    own_dir = an._docs_dir()
+    shutil.rmtree(own_dir, ignore_errors=True)
+    an.newDoc()
+    an._dirty = True
+    check(
+        "flipbook: own default folder is still created when missing on plain save()",
+        an.save() and own_dir.is_dir() and an._path is not None and an._path.parent == own_dir,
+        (own_dir.is_dir(), an._path),
+    )
+
+    # 8. Target folder read-only -> plain error, original untouched, no leftover
+    an.open(str(doc_a))
+    doc_a_before = doc_a.read_bytes()
     said.clear()
     ro_dir = work / "readonly_dir"
     ro_dir.mkdir()
@@ -376,8 +454,66 @@ def test_easel_picker_save_hostile():
         (stale_closed.read_text(encoding="utf-8"), eb.doc),
     )
 
-    # 5. Target became a live symlink pointing outside after Replace (.easel AND .png/.svg/.pdf/.psd/.ora)
-    # (Note: vanished target folder on savePicture/exportPicture is omitted until Easel refuses it instead of recreating it; reported separately.)
+    # 5. Target folder vanished after Picker.save (savePicture AND exportPicture for every format)
+    eb.open(str(pic_a))
+    eb.addLayer("pixel")
+    said.clear()
+    vanished_e = work / "vanished_easel"
+    vanished_e.mkdir()
+    vanished_easel_file = vanished_e / "gone.easel"
+    win.saveAs(None)
+    shutil.rmtree(vanished_e)
+    picker.answer_last_save(str(vanished_easel_file), "")
+    wait_easel()
+    check(
+        "easel: vanished folder on savePicture refuses without recreating folder and keeps unsaved work open",
+        not vanished_e.exists() and bool(said) and said[-1][1] is True
+        and eb.doc is not None and eb.doc.path == str(pic_a) and eb.dirty,
+        (vanished_e.exists(), said, eb.doc.path if eb.doc else None, eb.dirty),
+    )
+
+    # After vanished-folder refusal, unsaved picture can still be saved somewhere valid
+    elsewhere_ez = work / "easel_saved_elsewhere.easel"
+    said.clear()
+    win.saveAs(None)
+    picker.answer_last_save(str(elsewhere_ez), "")
+    wait_easel()
+    check(
+        "easel: after vanished-folder refusal, unsaved picture can be saved elsewhere",
+        elsewhere_ez.is_file() and eb.doc.path == str(elsewhere_ez) and not eb.dirty,
+        (elsewhere_ez.is_file(), eb.doc.path, eb.dirty, said),
+    )
+
+    for ext in ("png", "svg", "pdf", "psd", "ora"):
+        eb.open(str(pic_a))
+        eb.addLayer("pixel")
+        said.clear()
+        vanished_p = work / f"vanished_export_{ext}"
+        vanished_p.mkdir()
+        vanished_exp_file = vanished_p / f"gone.{ext}"
+        QQmlExpression(qmlContext(win), win, f'places.exportPicture("{ext}", function (p) {{ Backend.exportAs(p, 90) }})').evaluate()
+        shutil.rmtree(vanished_p)
+        picker.answer_last_save(str(vanished_exp_file), "")
+        wait_easel()
+        check(
+            f"easel: vanished folder on exportPicture (.{ext}) refuses without recreating folder and keeps work unsaved",
+            not vanished_p.exists() and bool(said) and said[-1][1] is True and eb.doc is not None and eb.dirty,
+            (ext, vanished_p.exists(), said, eb.dirty),
+        )
+
+    # Easel's own recovery folder is still created on demand when missing
+    shutil.rmtree(eu.RECOVERY, ignore_errors=True)
+    eb.open(str(pic_a))
+    eb.addLayer("pixel")
+    eb._autosave()
+    wait_easel()
+    check(
+        "easel: own recovery folder is still created when missing during autosave",
+        eu.RECOVERY.is_dir() and bool(list(eu.RECOVERY.glob("*.easel"))),
+        (eu.RECOVERY.is_dir(), list(eu.RECOVERY.glob("*")) if eu.RECOVERY.is_dir() else []),
+    )
+
+    # 6. Target became a live symlink pointing outside after Replace (.easel AND .png/.svg/.pdf/.psd/.ora)
     outside_victim = home / "easel_victim.txt"
     outside_victim.write_text("EASEL-VICTIM-SAFE", encoding="utf-8")
     eb.open(str(pic_a))
