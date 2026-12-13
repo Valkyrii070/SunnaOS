@@ -61,6 +61,11 @@ PICTURES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".gif")
 
 SIDE_LIMIT = 16384            # the longest side a picture may have (as New Picture allows)
 LOAD_LIMIT = 3 << 30          # bytes of pixels a file may ask for when it opens (every layer at the picture's size)
+# What the parts of an .easel file may unpack to. They're counted as they're unpacked: the size a zip gives is only its word.
+MANIFEST_LIMIT = 48 << 20     # over 200,000 curved points of drawn shapes. Reading it takes about 20 times as much memory
+PROFILE_LIMIT = 16 << 20
+PICTURES_LIMIT = 2 << 30      # every layer's PNG together: save_easel doesn't pack them again, and no file over 2 GB is opened
+BESIDES_PIXELS = 17 << 20     # in one layer's PNG: a colour profile, and words a camera or a program left in it
 EASEL_VERSION = 1             # the newest manifest this Easel reads
 NEW_AREA = 64_000_000       # pixels a new picture may have (an 8000 × 8000 canvas; a stroke on it takes whole copies of it)
 KINDS = ("pixel", "vector", "adjust", "group", "smart")
@@ -159,6 +164,41 @@ def png_size(head: bytes):
     return None
 
 
+def png_limit(w: int, h: int) -> int:
+    """How many bytes the PNG of a picture this big can need: pixels that can't be packed at all, at 16 bits a colour."""
+    pixels = h * (1 + w * 8)
+    return pixels + pixels // 100 + BESIDES_PIXELS
+
+
+def unpacked_part(z: zipfile.ZipFile, name: str, most: int) -> bytes:
+    """A part of a zip, if it unpacks to at most `most` bytes. No more than that is ever unpacked, whatever it claims."""
+    info = z.getinfo(name)
+    if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):        # (the other kinds can't be stopped half way)
+        raise ValueError("This file is packed in a way Easel doesn't read.")
+    with z.open(info) as part:
+        data = part.read(most + 1)
+    if len(data) > most:
+        raise ValueError(f"“{name}” in this file unpacks to more than Easel can open.")
+    return data
+
+
+def without_words(png: bytes) -> bytes:
+    """A PNG without the words in it. They can be packed, and then a small file takes a gigabyte while it's read; a layer has
+    no use for them. Empty when it's chopped into more pieces than any program makes, which would take minutes to go through."""
+    kept, start, at = [], 0, 8
+    for _piece in range(len(png) // 4096 + 10_000):
+        if at + 8 > len(png):
+            break
+        end = at + 12 + int.from_bytes(png[at:at + 4], "big")     # (its length and kind before it, a checksum after it)
+        if png[at + 4:at + 8] in (b"tEXt", b"zTXt", b"iTXt"):
+            kept.append(png[start:at])
+            start = end
+        at = end
+    else:
+        return b""
+    return b"".join([*kept, png[start:]]) if kept else png
+
+
 def array_to_image(arr: np.ndarray) -> QImage:
     arr = np.ascontiguousarray(arr.astype(np.uint8))
     if arr.ndim != 3 or arr.shape[2] != 4:                 # (four channels or nothing: never read past the end)
@@ -217,6 +257,7 @@ def layer_from_png(raw: bytes) -> QImage:
     """A layer's PNG from inside an Easel file, unpacked by OpenCV where it can be (it lets other threads run while it
     works, so the layers of a big picture unpack side by side on every core; Qt's reader holds them up). The same
     picture either way: the straight colours Qt would read, then made premultiplied as Qt does."""
+    raw = without_words(raw)
     if cv2 is not None and raw[:8] == b"\x89PNG\r\n\x1a\n":
         try:
             a = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_UNCHANGED)
@@ -2357,7 +2398,7 @@ class Document:
     @classmethod
     def load_easel(cls, path: str) -> "Document":
         with zipfile.ZipFile(path) as z:
-            m = json.loads(z.read("manifest.json"))
+            m = json.loads(unpacked_part(z, "manifest.json", MANIFEST_LIMIT))
             if not isinstance(m, dict) or m.get("format") != "huginn-easel" or not isinstance(m.get("layers"), list):
                 raise ValueError("That isn't an Easel picture.")
             if _number(m.get("version", 1), 0, 1e9, 1) > EASEL_VERSION:
@@ -2380,10 +2421,11 @@ class Document:
                     elif ok and not part.startswith("masks/"):        # a layer whose picture isn't in the file at all
                         doc.damaged.append(e["id"])
             # how big each picture says it is, before any is unpacked: a tiny file can unpack to gigabytes
-            total = 0
+            total, limits = 0, []
             for part in wanted:
                 with z.open(part) as fh:
                     size = png_size(fh.read(33))
+                limits.append(png_limit(*size) if size else 0)      # (Easel only puts PNGs in: anything else is a damaged layer)
                 if size is not None:
                     pw, ph = size
                     if pw > SIDE_LIMIT or ph > SIDE_LIMIT:
@@ -2391,7 +2433,10 @@ class Document:
                     total += pw * ph * 4
             if total > LOAD_LIMIT:
                 raise ValueError("The layers in this file unpack to more than Easel can open at once.")
-            raws = [z.read(part) for part in wanted]
+            raws, room = [], PICTURES_LIMIT
+            for part, most in zip(wanted, limits):
+                raws.append(unpacked_part(z, part, min(most, room)) if most else b"")
+                room -= len(raws[-1])
             unpacked = dict(zip(wanted, pool().map(layer_from_png, raws)))
             del raws
             for part in list(unpacked):                         # a picture that couldn't be read: noted, not silent
@@ -2420,9 +2465,9 @@ class Document:
             if not doc.layers:
                 doc.layers.append(new_layer("pixel", "Layer 1", doc.w, doc.h))
             doc.active = m.get("active") if any(l["id"] == m.get("active") for l in doc.layers) else doc.layers[-1]["id"]
-            if "profile.icc" in names and z.getinfo("profile.icc").file_size < 16 << 20:
+            if "profile.icc" in names and z.getinfo("profile.icc").file_size < PROFILE_LIMIT:
                 import huginn_colour
-                icc = z.read("profile.icc")
+                icc = unpacked_part(z, "profile.icc", PROFILE_LIMIT)
                 doc.icc = icc if huginn_colour.info(icc).get("space") == "RGB" else None
             doc.guides = [g for g in (m.get("guides") if isinstance(m.get("guides"), list) else []) if isinstance(g, dict) and g.get("axis") in ("x", "y")]
             import huginn_easel_more as more
