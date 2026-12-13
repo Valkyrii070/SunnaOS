@@ -31,7 +31,9 @@ import hashlib
 import shutil
 import subprocess
 
+import huginn_dragout
 import huginn_dropin
+import huginn_tempo_drag
 import huginn_tempo_engine as se
 import huginn_tempo_game as tg
 
@@ -571,6 +573,9 @@ class Tempo(QObject):
     def __init__(self, demo: bool = False):
         super().__init__()
         self._demo = demo
+        self.drag_shelf = huginn_dragout.Shelf(self, demo)
+        self.drag_shelf.ready.connect(lambda ticket, urls: huginn_tempo_drag.copied(self, ticket, urls))
+        self.drag_shelf.failed.connect(lambda ticket, why: huginn_tempo_drag.not_copied(self, ticket, why))
         self._p = None
         self._folder = None
         self._lock_fd, self._opened_elsewhere, self._seen = -1, False, None
@@ -3530,6 +3535,16 @@ class Tempo(QObject):
             self._back.emit(lambda: self._exported(result))
         threading.Thread(target=work, daemon=True).start()
         return "…"
+
+    dragShelf = Property(QObject, lambda self: self.drag_shelf, constant=True)
+
+    @Slot(int, str)
+    def dragOut(self, ticket: int, region: str) -> None:
+        huginn_tempo_drag.drag_out(self, ticket, region)
+
+    @Slot(str)
+    def copySound(self, region: str) -> None:
+        huginn_tempo_drag.copy(self, region)
 
     def _exported(self, result) -> None:
         self._last_export = result[0]

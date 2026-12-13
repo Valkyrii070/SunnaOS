@@ -83,7 +83,8 @@ GlassWindow {
         var why = Backend.place(d.id, t ? t.id : "", at); if (why) toast.say(why, true); else win.libPick = ""
     }
     Connections { target: Backend; function onSaid(msg, wrong) { toast.say(msg, wrong) } }
-    DropArea { anchors.fill: parent; onDropped: function (d) { if (d.hasUrls) Backend.importFiles(d.urls) } }
+    DropArea { anchors.fill: parent; enabled: !dragger.dragging; onDropped: function (d) { if (d.hasUrls) Backend.importFiles(d.urls) } }
+    DragOut { id: dragger; shelf: Backend.dragShelf; onTrouble: function (why, bad) { toast.say(why, bad) } }
 
     // Judging colour: the Colour tab (grading, matching, the scopes) is open. The window drops its own colour and light
     // meanwhile (Theme.setJudging), and night light can step aside (Settings › Displays).
@@ -120,6 +121,7 @@ GlassWindow {
     Shortcut { sequence: "Shift+Z"; enabled: win.keysFree; onActivated: Backend.setZoom(Math.max(4, Math.min(400, (lanes.width - 40) / Math.max(5, Backend.length)))) }
     Shortcut { sequence: "N"; enabled: win.keysFree; onActivated: { Backend.setSnapping(!Backend.snapping); toast.say(Backend.snapping ? "Snapping on" : "Snapping off", false) } }
     Shortcut { sequence: "T"; enabled: win.keysFree; onActivated: win.newTitle() }
+    Shortcut { sequences: [StandardKey.Copy]; enabled: win.keysFree; onActivated: Backend.copyMedia(win.libPick) }     // the library's file: what dragging it out does
     Shortcut { sequence: "Ctrl+D"; enabled: win.keysFree; onActivated: Backend.duplicatePicked() }
     Shortcut { sequences: [StandardKey.Undo]; enabled: win.keysFree; onActivated: { if (Backend.canUndo) Backend.undo(); else toast.say("Nothing to undo", false) } }
     Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; enabled: win.keysFree; onActivated: { if (Backend.canRedo) Backend.redo(); else toast.say("Nothing to redo", false) } }
@@ -631,11 +633,21 @@ GlassWindow {
                             Label { anchors.centerIn: parent; text: tile.modelData.proxy ? "proxy" : "…"; font.pixelSize: 10; color: "#FFFFFF" } } }
                     Rectangle { visible: tile.modelData.used; anchors { left: parent.left; bottom: parent.bottom; margins: 4 } width: 8; height: 8; radius: 4; color: Theme.t.accent } }
                 Label { x: 6; y: 80; width: parent.width - 12; elide: Text.ElideMiddle; text: tile.modelData.name; font.pixelSize: 11 }
-                MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton
+                // pulled over the timeline it goes there; pulled out of the window, it's dragged on to another app
+                MouseArea { id: pullMedia; anchors.fill: parent; acceptedButtons: Qt.LeftButton
                     property point from
-                    onPressed: function (m) { from = Qt.point(m.x, m.y); win.libPick = tile.modelData.id }
-                    onPositionChanged: function (m) { if (Math.abs(m.x - from.x) + Math.abs(m.y - from.y) > 6) { var p = mapToItem(win.contentItem, m.x, m.y); win.dragMedia = { id: tile.modelData.id, name: tile.modelData.name, x: p.x, y: p.y } } }
-                    onReleased: function (m) { if (win.dragMedia) { var p = mapToItem(win.contentItem, m.x, m.y); win.dropMedia(p.x, p.y) } }
+                    property bool gone: false
+                    readonly property Item tile: parent
+                    function ask(ticket) { Backend.dragOut(ticket, tile.modelData.id) }
+                    function reset() { enabled = false; enabled = true }
+                    function outside(p) { return p.x < 0 || p.y < 0 || p.x >= win.width || p.y >= win.height }
+                    Component.onDestruction: if (dragger) dragger.letGo(pullMedia)
+                    onCanceled: { win.dragMedia = null; dragger.letGo(pullMedia) }
+                    onPressed: function (m) { from = Qt.point(m.x, m.y); gone = false; win.libPick = tile.modelData.id }
+                    onPositionChanged: function (m) { if (!gone && Math.abs(m.x - from.x) + Math.abs(m.y - from.y) > 6) { var p = mapToItem(win.contentItem, m.x, m.y)
+                        if (outside(p)) { gone = true; win.dragMedia = null; dragger.take(pullMedia); return }
+                        win.dragMedia = { id: tile.modelData.id, name: tile.modelData.name, x: p.x, y: p.y } } }
+                    onReleased: function (m) { dragger.letGo(pullMedia); if (win.dragMedia) { var p = mapToItem(win.contentItem, m.x, m.y); win.dropMedia(p.x, p.y) } }
                     onDoubleClicked: { var why = Backend.place(tile.modelData.id, "", -1); if (why) toast.say(why, true) } } }
             Column { visible: mediaGrid.count === 0; anchors.centerIn: parent; spacing: 8; width: parent.width - 30
                 Label { width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; secondary: true

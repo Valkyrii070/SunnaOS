@@ -23,7 +23,8 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QUrl, Signal
+from PySide6.QtCore import QMimeData, QObject, QUrl, Signal
+from PySide6.QtGui import QGuiApplication
 
 KEEP_SECONDS = 24 * 3600
 NAME_BYTES = 200                 # a file's name can be 255 bytes long, and the one being written has a little added to it
@@ -72,6 +73,17 @@ def clear_old(now: float = None) -> None:
             continue
         if old:
             shutil.rmtree(e.path, ignore_errors=True)                # (it never follows a link out of the folder)
+
+
+def copy_file(path: str) -> None:
+    """Copy a file to be pasted in a folder or another app: the way to do what a drag does without a mouse."""
+    copy_urls([file_url(path)])
+
+
+def copy_urls(urls: list) -> None:
+    data = QMimeData()
+    data.setUrls([QUrl(url) for url in urls])
+    QGuiApplication.clipboard().setMimeData(data)
 
 
 class Shelf(QObject):

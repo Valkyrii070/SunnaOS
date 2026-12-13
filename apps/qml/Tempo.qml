@@ -120,7 +120,9 @@ GlassWindow {
     property bool showPicture: true
     Shortcut { sequence: "Ctrl+Shift+P"; onActivated: win.showPicture = !win.showPicture }
     // MIDI files and sounds dropped on the window come in as tracks (loops have a drop area of their own)
-    DropArea { anchors.fill: parent; enabled: !win.editing; keys: ["text/uri-list"]; onDropped: function (d) { if (d.hasUrls) Backend.importFiles(d.urls) } }
+    DropArea { anchors.fill: parent; enabled: !win.editing && !dragger.dragging; keys: ["text/uri-list"]; onDropped: function (d) { if (d.hasUrls) Backend.importFiles(d.urls) } }
+
+    DragOut { id: dragger; shelf: Backend.dragShelf; onTrouble: function (why, bad) { toast.say(why, bad) } }
 
     // (the sound editor has keys of its own while it's showing; a sheet, or a name being typed, has the keyboard to itself)
     readonly property bool songKeys: win.sheet === "" && !win.editing && !win.typingText
@@ -133,6 +135,7 @@ GlassWindow {
     Shortcut { sequence: "K"; enabled: win.songKeys && !win.typing; onActivated: Backend.setSong("metronome", !win.song.metronome) }
     Shortcut { sequences: [StandardKey.Undo]; enabled: win.songKeys; onActivated: Backend.undo() }
     Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; enabled: win.songKeys; onActivated: Backend.redo() }
+    Shortcut { sequences: [StandardKey.Copy]; enabled: win.songKeys; onActivated: Backend.copySound(Backend.selectedRegion) }      // (none chosen: the song)
     Shortcut { sequence: "Ctrl+D"; enabled: win.songKeys; onActivated: if (Backend.selectedRegion) Backend.duplicateRegion(Backend.selectedRegion) }
     Shortcut { sequence: "Delete"; enabled: win.songKeys; onActivated: if (Backend.selectedRegion) Backend.removeRegion(Backend.selectedRegion) }
     Shortcut { sequence: "Ctrl+T"; enabled: win.songKeys; onActivated: if (Backend.selectedRegion) Backend.splitRegion(Backend.selectedRegion, Backend.position) }
@@ -180,6 +183,8 @@ GlassWindow {
     }
     toolbar: [
         Seg { visible: !win.editing; icon: "download"; text: "Export"; enabled: Backend.hasSong; onClicked: win.sheet = "export" },
+        DragOut.Handle { objectName: "dragSong"; visible: !win.editing && Backend.hasSong; icon: "music"; tip: "Drag the song to a folder or another app, as a WAV. A click copies it"
+            out: dragger; ask: function (ticket) { Backend.dragOut(ticket, "") } onClicked: Backend.copySound("") },
         Seg { visible: !win.editing; objectName: "sfxButton"; icon: "bolt"; text: "Effect"; tip: "Make a sound effect"; onClicked: win.sheet = "sfx" },
         Seg { visible: !win.editing; icon: "sliders"; text: "Mixer"; on: win.benchOpen && win.benchKind === "mixer"; onClicked: { win.bench = win.bench === "mixer" ? "auto" : "mixer"; win.benchOpen = true } },
         Seg { visible: !win.editing; icon: "music"; text: "Instruments"; on: win.drawer === "library"; onClicked: win.drawer = win.drawer === "library" ? "" : "library" },
@@ -265,6 +270,8 @@ GlassWindow {
             Seg { text: "Split at Playhead"; tip: "Ctrl+T"; onClicked: Backend.splitRegion(Backend.selectedRegion, Backend.position) }
             Seg { text: "Duplicate"; tip: "Ctrl+D"; onClicked: Backend.duplicateRegion(Backend.selectedRegion) }
             Seg { text: "Loop ×" + (win.reg.loops || 1); tip: "Repeat it"; onClicked: Backend.setLoops(Backend.selectedRegion, ((win.reg.loops || 1) % 8) + 1) }
+            DragOut.Handle { objectName: "dragRegion"; icon: "wave"; tip: "Drag its sound to a folder or another app, as a WAV. A click copies it (Ctrl+C)"
+                out: dragger; ask: function (ticket) { Backend.dragOut(ticket, Backend.selectedRegion) } onClicked: Backend.copySound(Backend.selectedRegion) }
             Seg { icon: "trash"; danger: true; tip: "Delete"; onClicked: Backend.removeRegion(Backend.selectedRegion) } }
         // what to do with the selected section
         Island { id: secIsland; objectName: "sectionActions"; visible: win.selSection !== ""; color: win.glass; border.color: win.glassLine
