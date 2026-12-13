@@ -9,7 +9,8 @@ import QtQuick.Window
 GlassWindow {
     id: win
     title: Chooser.title
-    heading: Chooser.app ? "for " + Chooser.app : ""
+    readonly property bool narrow: width < 900
+    heading: !Chooser.app ? "" : "for " + (narrow && Chooser.app.length > 14 ? Chooser.app.slice(0, 13) + "…" : Chooser.app)     // (room for the path)
     width: 960; height: 600; minimumWidth: 720; minimumHeight: 440
     visible: Chooser.active
     glow: "left"
@@ -23,7 +24,7 @@ GlassWindow {
     readonly property var pickedPaths: Object.keys(picked)
     readonly property var one: pickedPaths.length === 1 ? Chooser.rows.filter(function (r) { return r.path === pickedPaths[0] })[0] : null
     readonly property bool saving: Chooser.mode === "save"
-    readonly property bool chips: Chooser.filters.length <= (win.saving ? 2 : 3) && win.width >= 900
+    readonly property bool chips: Chooser.filters.length <= (win.saving ? 2 : 3) && !win.narrow
     readonly property int strip: Chooser.choices.length > 0 ? 46 : 0      // room for the app's own choices
     onClosing: function (close) { Chooser.cancel() }
     onVisibleChanged: if (visible) { picked = {}; anchorRow = -1; spot = -1; ask = ""; problem = ""; making = false
@@ -89,20 +90,24 @@ GlassWindow {
 
     // ================================================================ along the top
     Row {
-        id: top
-        x: 226; y: 14; spacing: 6; height: 36
+        id: top; objectName: "top"
+        x: Math.max(226, win.titleEnd + 8); y: 14; spacing: 6; height: 36
         Seg { icon: "back"; tip: "Back"; enabled: Chooser.canBack; opacity: enabled ? 1 : 0.4; onClicked: Chooser.back() }
         Seg { icon: "forward"; tip: "Forward"; enabled: Chooser.canForward; opacity: enabled ? 1 : 0.4; onClicked: Chooser.forward() }
-        Row { objectName: "crumbs"; spacing: 0; anchors.verticalCenter: parent.verticalCenter
-            Label { visible: Chooser.recent; text: "Recent"; font.pixelSize: 14; font.weight: Font.DemiBold; leftPadding: 6 }
-            Repeater { model: Chooser.crumbs
-                Row { required property var modelData; required property int index; spacing: 0
-                    Label { visible: index > 0; text: "›"; secondary: true; font.pixelSize: 14; anchors.verticalCenter: parent.verticalCenter; leftPadding: 2; rightPadding: 2 }
-                    Seg { objectName: "crumb-" + modelData.name; text: modelData.name; on: index === Chooser.crumbs.length - 1; onClicked: Chooser.open(modelData.path) } } } }
+        Item { id: path; objectName: "path"; height: parent.height; clip: true       // up to the search box; a longer path loses its beginning
+            readonly property real room: Math.max(0, seek.x - top.x - x - 8)
+            width: Math.min(crumbs.width, room)
+            Row { id: crumbs; objectName: "crumbs"; spacing: 0; x: path.width - width; anchors.verticalCenter: parent.verticalCenter
+                Label { visible: Chooser.recent; text: "Recent"; font.pixelSize: 14; font.weight: Font.DemiBold; leftPadding: 6 }
+                Repeater { model: Chooser.crumbs
+                    Row { required property var modelData; required property int index; spacing: 0
+                        Label { visible: index > 0; text: "›"; secondary: true; font.pixelSize: 14; anchors.verticalCenter: parent.verticalCenter; leftPadding: 2; rightPadding: 2 }
+                        Seg { objectName: "crumb-" + modelData.name; text: modelData.name; on: index === Chooser.crumbs.length - 1; onClicked: Chooser.open(modelData.path) } } } } }
     }
     Row {
+        id: seek
         anchors { right: parent.right; rightMargin: 14 } y: 14; spacing: 6; height: 36
-        TextBox { id: searchBox; objectName: "search"; width: 200; height: 32; placeholder: "Search this folder"; anchors.verticalCenter: parent.verticalCenter
+        TextBox { id: searchBox; objectName: "search"; width: win.narrow ? 140 : 200; height: 32; placeholder: "Search this folder"; anchors.verticalCenter: parent.verticalCenter
             onEdited: Chooser.search(text) }
         Island { anchors.verticalCenter: parent.verticalCenter; height: 34
             Seg { objectName: "viewList"; icon: "list"; tip: "As a list"; on: !Chooser.grid; onClicked: Chooser.setGrid(false) }

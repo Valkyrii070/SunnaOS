@@ -21,7 +21,7 @@ os.environ.update(HOME=str(home), XDG_CONFIG_HOME=str(home / "c"), XDG_DATA_HOME
                   XDG_STATE_HOME=str(home / "s"), XDG_RUNTIME_DIR=str(home / "rt"), QT_QPA_PLATFORM="offscreen")
 sys.path[:0] = [str(ROOT / "apps"), str(ROOT / "shell")]
 
-from PySide6.QtCore import QMetaObject, QObject, QUrl  # noqa: E402
+from PySide6.QtCore import QMetaObject, QObject, QPointF, QUrl  # noqa: E402
 from PySide6.QtGui import QGuiApplication  # noqa: E402
 from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
 
@@ -107,6 +107,19 @@ try:
     chooser.save("New.txt")
     check("any app gets the same kind of answer as before, replacing or not", answers[0][1].keys() == replaced[1].keys() == {"uris", "choices", "writable", "current_filter"}
           and {**answers[0][1], "uris": 0} == {**replaced[1], "uris": 0} and replaced[1]["writable"] is True and replaced[1]["current_filter"] == ("Text", [(0, "*.txt")]), answers)
+    # a long way down, in a narrow window, asked by an app with a long name
+    deep = home.joinpath(*["A folder with a long name"] * 4)
+    deep.mkdir(parents=True)
+    start()
+    chooser._app = "org.example.An_App_With_A_Very_Long_Name_Indeed"
+    chooser.open(str(deep))
+    window.setProperty("width", 720)
+    app.processEvents()
+    top, path, crumbs, search = (window.findChild(QObject, name) for name in ("top", "path", "crumbs", "search"))
+    left = path.mapToScene(QPointF(0, 0)).x()
+    check("a long path ends before the search box", left + path.width() <= search.mapToScene(QPointF(0, 0)).x(), (left, path.width()))
+    check("…and what shows of it is its end", path.width() > 40 and abs(crumbs.x() + crumbs.width() - path.width()) < 1, (crumbs.x(), crumbs.width()))
+    check("…and it begins after the window's name", top.x() >= window.property("titleEnd"), (top.x(), window.property("titleEnd")))
     check("the window itself wrote nothing", sorted(p.name for p in pictures.iterdir()) == ["Old.txt", "Other.txt"]
           and all((folder / n).read_text() == "keep me" for folder in (pictures, home) for n in ("Old.txt", "Other.txt")))
 finally:
