@@ -135,7 +135,7 @@ APP_MENUS = {
                         item("Duplicate", "short:Ctrl+D", "Ctrl+D"), item("Delete", "short:Delete", "Delete"), item("Delete and close the gap", "short:Shift+Delete", "Shift+Delete")]),
               ("Clip", [item("Insert from the library", "short:,", ","), item("Overwrite from the library", "short:.", "."), SEP,
                         item("Make a compound clip", "short:Alt+G", "Alt+G"), item("Open the compound clip", "short:Return", "Return"), SEP,
-                        item("Add a marker", "short:M", "M"), item("Add a title", "short:T", "T")]),
+                        item("Add a marker", "short:M", "M"), item("Add a title", "short:T", "T"), SEP, item("Edit in Easel or Tempo", "short:Ctrl+Shift+E", "Ctrl+Shift+E")]),
               ("Playback", [item("Play or pause", "short:Space", "Space"), item("Play, then faster", "short:L", "L"), item("Stop", "short:K", "K"),
                             item("Play backwards, then faster", "short:J", "J"), SEP,
                             item("Back a frame", "short:Left", "←"), item("Forward a frame", "short:Right", "→"), item("Back a second", "short:Shift+Left", "Shift+←"),

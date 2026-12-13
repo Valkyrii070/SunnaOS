@@ -29,6 +29,7 @@ calendar_contacts_lock_test
 capstone_round1_test
 clips_close_test
 clips_ducking_test
+clips_edit_in_ui
 clips_frame_rate_test
 clips_long_import_test
 clips_playedit_stress_test
@@ -84,6 +85,7 @@ easel_background_save_test
 easel_background_save_ui
 easel_drop_test
 easel_layers_menu_test
+easel_picker_test
 easel_round11_test
 easel_round13_test
 easel_round14_test
@@ -103,6 +105,7 @@ games_picker_test
 games_steam_settings_test
 godot_manager_test
 greeter_test
+handoff_test
 iamf_test
 included_test
 installer_dock_test

@@ -39,7 +39,7 @@ Who does what, so that no two agents need the same file:
 
 | Lane | Work | Files |
 |---|---|---|
-| Claude | Drag and drop, the colour panel (both done 2026-12-13), then "Edit in": the buttons and what they run on | A new shared part in `apps/qml/`, `GlassWindow.qml`, the Pro apps' pages |
+| Claude | Drag and drop, the colour panel and "Edit in" (all done 2026-12-13), then the last typed paths | A new shared part in `apps/qml/`, `GlassWindow.qml`, the Pro apps' pages |
 | Codex | Finding projects | `apps/huginn_projects.py`, `shell/huginn_search.py` |
 | Antigravity | Tests that try to break each finished step, and stray second copies of the shared services | `scripts/tests/` |
 

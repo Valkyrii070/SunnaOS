@@ -6455,3 +6455,36 @@ recent colour at the same moment. `easel_round6_test` hung once and not again in
 Backup, Shortcuts and Games ask in the desktop's windows too. Backup refuses a place inside "Huginn Backups": it would start
 from nothing and hide the backups made so far (a setting already saved that way still works). Games refuses a file that isn't a
 program, dropped ones too. In Shortcuts a chosen path is used as it is, while a typed one can still hold {date}, {drive} and ~.
+
+Flipbook and Easel ask in the desktop's windows as well. Flipbook's "Save In Another Folder" is now Save As, with a name, and
+replaces a file only when the person said so; a file open in another Flipbook window isn't replaced. Easel's own file browser is
+gone. Merge Photos in Easel opens again: it shared a name with Merge Down, so the menu merged layers instead.
+
+Fonts unpacks a .zip in a folder of its own first, so a damaged one can't remove a font that was installed. Scan says how many
+pictures it couldn't read or left out. Feeds, Money, Messages, Mail, Passwords and Contacts read a chosen file through
+`huginn_dropin.read_file`.
+
+## Integration wave: edit in Easel or Tempo, from Clips (2026-12-13)
+
+A picture picked in Clips opens in Easel, and a sound in Tempo, with a button or Ctrl+Shift+E. Each time it's saved there, the
+film has the new version, as one step of Undo. The original is never changed. Easel's layers are kept for the next edit.
+
+- `huginn_handoff` makes a working copy in a private folder, starts the other app on it and looks at that file once a second.
+  There is no new D-Bus method. `huginn_clips_edits` is what it means for a film.
+- What comes back may have been written by any program of this person. It's opened once and not through a link, has to be an
+  ordinary file of theirs of a sensible size, and only a copy of it is read. A damaged one is said, and the last good version stays.
+- A project from someone else can't name a file to bring in: its list of edits only holds names inside Clips' own folder.
+- A sound goes as WAV, as Tempo can always save that. One that comes back shorter gets silence at its end, so nothing moves.
+- Every version stays in Videos/Clips/Media, with its layers. Nothing deletes them, so many saves of a big picture take space.
+
+Tested offscreen in WSL with Easel's and Tempo's own code for opening and saving (`handoff_test`, `clips_edit_in_ui`).
+
+## Integration wave: drags tried with a real mouse (2026-12-13)
+
+In a virtual machine (VirtualBox, no 3D, the image of 2026-12-06 with that day's `dev` installed over it), on the real desktop:
+
+- Worked: a photo from Photos to the desktop and into Easel as a new layer; Easel's Drag button to the desktop; a picture from
+  Files onto Sheets, which can then be moved. The originals stayed as they were.
+- Found and fixed: on the live system ("Try it first") every drag inside Files copied instead of moving, and a short one in the
+  same folder left a "name copy". A file there has another device number than its folder, and Files took that for another drive.
+- Seen: frames that stay half drawn when movement stops (backlog 161).
