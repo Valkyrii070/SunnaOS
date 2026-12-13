@@ -736,8 +736,14 @@ stage_image() {
     # shadow, and services own their folders. Only what came from the builder's own account (copied out of this
     # checkout) is given to root, so the first person on an installed computer (1000) doesn't own system files.
     find "$CHROOT" -xdev \( \( -uid +999 ! -uid 65534 \) -o \( -gid +999 ! -gid 65534 \) \) -exec chown -h root:root {} +
-    mksquashfs "$CHROOT" "$IMAGE/casper/filesystem.squashfs" -noappend \
-        -e boot/vmlinuz-* -e boot/initrd.img-* "${comp_opts[@]}"
+    # Keep the existing file list. These exclusions are literal until the installer is tested with wildcard exclusions.
+    mksquashfs "$CHROOT" "$IMAGE/casper/filesystem.squashfs" -noappend "${comp_opts[@]}" \
+        -e boot/vmlinuz-* -e boot/initrd.img-*
+    local packed_comp
+    packed_comp="$(LC_ALL=C unsquashfs -s "$IMAGE/casper/filesystem.squashfs" | awk '$1 == "Compression" {print $2}')" \
+        || die "Couldn't read the packed filesystem image's compression"
+    [[ "$packed_comp" == "$SQUASHFS_COMP" ]] \
+        || die "The filesystem image uses ${packed_comp:-unknown} compression, but $SQUASHFS_COMP was requested"
     unsquashfs -lln "$IMAGE/casper/filesystem.squashfs" usr/sbin/unix_chkpwd | grep -q "^-rwxr-sr-x 0/$(awk -F: '$1 == "shadow" {print $3}' "$CHROOT/etc/group") " \
         || die "The image's unix_chkpwd isn't in the group shadow: the lock screen would refuse the right password"
     du -sx --block-size=1 "$CHROOT" | cut -f1 > "$IMAGE/casper/filesystem.size"
