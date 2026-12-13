@@ -1109,7 +1109,7 @@ class Files(QObject):
                     if os.path.lexists(now):
                         problem = problem or f"“{Path(now).name}” is taken there now, so it stays."
                     else:
-                        shutil.move(was, now)
+                        self._durable_move(was, now)
                         again.append((was, now))
                 except OSError as err:
                     problem = problem or f"Couldn't move “{Path(was).name}”: {err.strerror or err}"
@@ -1197,7 +1197,7 @@ class Files(QObject):
                     if os.path.lexists(was):
                         problem = problem or f"“{Path(was).name}” is taken where it came from, so it stays."
                     else:
-                        shutil.move(now, was)
+                        self._durable_move(now, was)
                         back.append((was, now))
                         count += 1
                 except OSError as err:
@@ -1588,6 +1588,129 @@ class Files(QObject):
         except OSError:
             return 1
 
+    _COPY_CHUNK = 1024 * 1024
+    _SYNC_BATCH_FILES = 64
+    _SYNC_BATCH_BYTES = 16 * 1024 * 1024
+
+    @staticmethod
+    def _fsync_file(path: Path, expected_size: int = None) -> None:
+        import errno
+        fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        try:
+            if expected_size is not None and os.fstat(fd).st_size != expected_size:
+                raise OSError(errno.EIO, "copied file size mismatch", str(path))
+            try:
+                os.fsync(fd)
+            except OSError as err:
+                if err.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS):
+                    raise
+        finally:
+            os.close(fd)
+
+    @staticmethod
+    def _fsync_dir(folder: Path) -> None:
+        import errno
+        try:
+            fd = os.open(str(folder), os.O_RDONLY)
+        except OSError as err:
+            if err.errno in (errno.EINVAL, errno.EBADF, errno.EROFS, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EPERM, errno.EACCES):
+                return
+            raise
+        try:
+            os.fsync(fd)
+        except OSError as err:
+            if err.errno not in (errno.EINVAL, errno.EBADF, errno.EROFS, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EPERM, errno.EACCES):
+                raise
+        finally:
+            os.close(fd)
+
+    @staticmethod
+    def _copy_stat(src: Path, dst: Path) -> None:
+        import errno
+        try:
+            shutil.copystat(src, dst, follow_symlinks=True)
+        except OSError as err:
+            if err.errno not in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EACCES):
+                raise
+            try:
+                st = os.stat(src)
+                os.utime(dst, ns=(st.st_atime_ns, st.st_mtime_ns))
+            except OSError:
+                pass
+
+    @classmethod
+    def _durable_move(cls, src, dst) -> None:
+        """Move `src` to a free path `dst`: instant on one drive; across drives, copy and fsync files and folders
+        before deleting `src`."""
+        import errno
+        src_p, dst_p = Path(src), Path(dst)
+        try:
+            os.rename(src_p, dst_p)
+            return
+        except OSError as err:
+            if err.errno != errno.EXDEV:
+                raise
+        part = dst_p.parent / f".{dst_p.name}.{secrets.token_hex(4)}.huginn-part"
+        pending, pending_bytes, dirs = [], 0, set()
+
+        def flush_pending() -> None:
+            nonlocal pending_bytes
+            for p, sz in pending:
+                cls._fsync_file(p, sz)
+            pending.clear()
+            pending_bytes = 0
+
+        def copy_node(a: Path, b: Path) -> None:
+            nonlocal pending_bytes
+            if a.is_symlink():
+                os.symlink(os.readlink(a), b)
+                dirs.add(b.parent)
+            elif a.is_dir():
+                b.mkdir()
+                dirs.add(b.parent)
+                dirs.add(b)
+                for child in sorted(os.listdir(a)):
+                    copy_node(a / child, b / child)
+                flush_pending()
+                try:
+                    shutil.copystat(a, b)
+                except OSError:
+                    pass
+                dirs.add(b)
+            elif a.is_file():
+                written = 0
+                with open(a, "rb") as fin, open(b, "xb") as fout:
+                    while True:
+                        chunk = fin.read(cls._COPY_CHUNK)
+                        if not chunk:
+                            break
+                        fout.write(chunk)
+                        written += len(chunk)
+                cls._copy_stat(a, b)
+                pending.append((b, written))
+                pending_bytes += written
+                dirs.add(b.parent)
+                if len(pending) >= cls._SYNC_BATCH_FILES or pending_bytes >= cls._SYNC_BATCH_BYTES:
+                    flush_pending()
+            else:
+                raise OSError(errno.EINVAL, "it isn't a file that can be moved", str(a))
+
+        try:
+            copy_node(src_p, part)
+            flush_pending()
+            for d in sorted(dirs, key=lambda p: -len(p.parts)):
+                cls._fsync_dir(d)
+            os.rename(part, dst_p)
+            cls._fsync_dir(dst_p.parent)
+        except BaseException:
+            if os.path.lexists(part):
+                try:
+                    _rm(part)
+                except OSError:
+                    pass
+            raise
+        _rm(src_p)
+
     def _transfer(self, sources, dest: Path, move: bool, mode: str, from_clip: bool = False) -> None:
         verb = "Moving" if move else "Copying"
         state = {"done": 0, "total": 1, "last": 0.0}
@@ -1640,31 +1763,80 @@ class Files(QObject):
                         pass
             journal.clear()
 
-        def copy_file(src: Path, target: Path) -> None:
+        def stream_to_part(src: Path, target: Path) -> tuple:
             if target.is_dir() and not target.is_symlink():
                 raise IsADirectoryError(21, "a folder with that name is in the way", str(target))
             # a name of its own, made new (a fixed ".name.huginn-part" truncated a file of yours that had that name)
             part = target.parent / f".{target.name}.{secrets.token_hex(4)}.huginn-part"
+            written = 0
             try:
                 with open(src, "rb") as fin, open(part, "xb") as fout:
                     while True:
                         if self._stop:
                             raise InterruptedError
-                        block = fin.read(1024 * 1024)
+                        block = fin.read(self._COPY_CHUNK)
                         if not block:
                             break
                         fout.write(block)
+                        written += len(block)
                         tick(len(block))
-                shutil.copystat(src, part, follow_symlinks=True)
-                put_aside(target)
-                os.replace(part, target)
-                tick(1)
+                self._copy_stat(src, part)
             except BaseException:
                 try:
                     os.unlink(part)
                 except OSError:
                     pass
                 raise
+            return part, written
+
+        pending_parts, pending_bytes, dirty_dirs = [], [0], set()
+
+        def drop_pending_parts() -> None:
+            for part, _target, _sz in pending_parts:
+                try:
+                    os.unlink(part)
+                except OSError:
+                    pass
+            pending_parts.clear()
+            pending_bytes[0] = 0
+            dirty_dirs.clear()
+
+        def flush_parts() -> None:
+            if not pending_parts:
+                return
+            for part, _target, sz in pending_parts:
+                if self._stop:
+                    raise InterruptedError
+                self._fsync_file(part, sz)
+            while pending_parts:
+                part, target, _sz = pending_parts.pop(0)
+                try:
+                    put_aside(target)
+                    os.replace(part, target)
+                except BaseException:
+                    try:
+                        os.unlink(part)
+                    except OSError:
+                        pass
+                    raise
+                dirty_dirs.add(target.parent)
+                tick(1)
+            pending_bytes[0] = 0
+
+        def flush_tree() -> None:
+            flush_parts()
+            for folder in sorted(dirty_dirs, key=lambda p: -len(p.parts)):
+                if self._stop:
+                    raise InterruptedError
+                self._fsync_dir(folder)
+            dirty_dirs.clear()
+
+        def copy_file(src: Path, target: Path) -> None:
+            part, written = stream_to_part(src, target)
+            pending_parts.append((part, target, written))
+            pending_bytes[0] += written
+            if len(pending_parts) >= self._SYNC_BATCH_FILES or pending_bytes[0] >= self._SYNC_BATCH_BYTES:
+                flush_parts()
 
         def copy_any(src: Path, target: Path) -> None:
             if self._stop:
@@ -1674,6 +1846,7 @@ class Files(QObject):
                     raise IsADirectoryError(21, "a folder with that name is in the way", str(target))
                 put_aside(target)
                 os.symlink(os.readlink(src), target)
+                dirty_dirs.add(target.parent)
                 tick(1)
             elif src.is_dir():
                 if os.path.lexists(target) and not target.is_dir():
@@ -1681,12 +1854,17 @@ class Files(QObject):
                 if not target.is_dir():
                     target.mkdir()
                     journal.append(("new", target))
+                    dirty_dirs.add(target.parent)
+                dirty_dirs.add(target)
                 for child in sorted(os.listdir(src)):
                     copy_any(src / child, target / child)          # an existing folder is merged into, never emptied
+                flush_parts()                                      # place children before restoring folder timestamps
                 try:
                     shutil.copystat(src, target)
                 except OSError:
                     pass
+                dirty_dirs.add(target)
+                dirty_dirs.add(target.parent)
                 tick(1)
             elif src.is_file():
                 copy_file(src, target)
@@ -1696,9 +1874,117 @@ class Files(QObject):
         def work():
             state["total"] = max(1, sum(self._weigh(s) for s in sources))
             count, errors, stopped = 0, [], False
+            file_batch, file_batch_bytes, batch_targets = [], 0, set()
+
+            def drop_file_batch() -> None:
+                nonlocal file_batch_bytes
+                for _b_src, b_part, _b_target, _b_sz, _b_fresh in file_batch:
+                    try:
+                        os.unlink(b_part)
+                    except OSError:
+                        pass
+                file_batch.clear()
+                batch_targets.clear()
+                file_batch_bytes = 0
+
+            def commit_file_batch() -> None:
+                nonlocal count, file_batch_bytes
+                if not file_batch:
+                    return
+                batch = list(file_batch)
+                file_batch.clear()
+                batch_targets.clear()
+                file_batch_bytes = 0
+                synced = []
+                try:
+                    for idx, (b_src, b_part, b_target, b_sz, b_fresh) in enumerate(batch):
+                        if self._stop:
+                            for _s, p, _t, _f in synced:
+                                try:
+                                    os.unlink(p)
+                                except OSError:
+                                    pass
+                            for _s, p, _t, _z, _f in batch[idx:]:
+                                try:
+                                    os.unlink(p)
+                                except OSError:
+                                    pass
+                            raise InterruptedError
+                        try:
+                            self._fsync_file(b_part, b_sz)
+                        except OSError as err:
+                            try:
+                                os.unlink(b_part)
+                            except OSError:
+                                pass
+                            errors.append(f"“{b_src.name}”: {err.strerror or err} (what was there is as it was)")
+                            continue
+                        synced.append((b_src, b_part, b_target, b_fresh))
+                    placed, sync_dirs = [], set()
+                    for b_src, b_part, b_target, b_fresh in synced:
+                        mark = len(journal)
+                        try:
+                            put_aside(b_target)
+                            os.replace(b_part, b_target)
+                        except OSError as err:
+                            try:
+                                os.unlink(b_part)
+                            except OSError:
+                                pass
+                            while len(journal) > mark:
+                                entry = journal.pop()
+                                if entry[0] == "was":
+                                    try:
+                                        os.rename(entry[1], entry[2])
+                                    except OSError:
+                                        pass
+                            errors.append(f"“{b_src.name}”: {err.strerror or err} (what was there is as it was)")
+                            continue
+                        sync_dirs.add(b_target.parent)
+                        placed.append((b_src, b_target, b_fresh))
+                        tick(1)
+                    if not placed:
+                        return
+                    try:
+                        for folder in sorted(sync_dirs, key=lambda p: -len(p.parts)):
+                            self._fsync_dir(folder)
+                    except OSError as err:
+                        left = put_back()
+                        tail = f" ({len(left)} file{'' if len(left) == 1 else 's'} couldn't be put back)" if left else " (what was there is as it was)"
+                        for b_src, _b_target, _b_fresh in placed:
+                            errors.append(f"“{b_src.name}”: {err.strerror or err}{tail}")
+                        return
+                    settle()
+                    for b_src, b_target, b_fresh in placed:
+                        if move:
+                            try:
+                                _rm(b_src)
+                            except OSError as err:
+                                errors.append(f"“{b_src.name}”: {err.strerror or err}")
+                                continue
+                            if b_fresh:
+                                moved_pairs.append((str(b_src), str(b_target)))
+                        elif b_fresh:
+                            copied.append(str(b_target))
+                        count += 1
+                except BaseException:
+                    for _s, p, _t, _f in synced:
+                        if os.path.lexists(p):
+                            try:
+                                os.unlink(p)
+                            except OSError:
+                                pass
+                    raise
+
             for src in sources:
+                if self._stop:
+                    drop_file_batch()
+                    stopped = True
+                    break
                 target = dest / src.name
                 try:
+                    if target in batch_targets:
+                        commit_file_batch()
                     if src.parent == dest:
                         if move:
                             continue                               # cut and pasted where it already is
@@ -1708,6 +1994,8 @@ class Files(QObject):
                             continue
                         if mode == "keep":
                             target = free_name(dest, src.name)
+                    if target in batch_targets:
+                        commit_file_batch()
                     if move:
                         moved = False
                         fresh = not os.path.lexists(target)
@@ -1718,29 +2006,66 @@ class Files(QObject):
                                 tick(self._weigh(target))
                             except OSError:
                                 moved = False                      # another drive: copy it over, then remove the original
-                        if not moved:
-                            copy_any(src, target)
-                            settle()
-                            _rm(src)
+                        if moved:
+                            if fresh:
+                                moved_pairs.append((str(src), str(target)))   # only a move that replaced nothing can be undone
+                            count += 1
+                            continue
+                        if src.is_file() and not src.is_symlink():
+                            part, written = stream_to_part(src, target)
+                            file_batch.append((src, part, target, written, fresh))
+                            batch_targets.add(target)
+                            file_batch_bytes += written
+                            if len(file_batch) >= self._SYNC_BATCH_FILES or file_batch_bytes >= self._SYNC_BATCH_BYTES:
+                                commit_file_batch()
+                            continue
+                        commit_file_batch()
+                        copy_any(src, target)
+                        flush_tree()
+                        settle()
+                        _rm(src)
                         if fresh:
                             moved_pairs.append((str(src), str(target)))       # only a move that replaced nothing can be undone
+                        count += 1
                     else:
                         fresh = not os.path.lexists(target)
+                        if src.is_file() and not src.is_symlink():
+                            part, written = stream_to_part(src, target)
+                            file_batch.append((src, part, target, written, fresh))
+                            batch_targets.add(target)
+                            file_batch_bytes += written
+                            if len(file_batch) >= self._SYNC_BATCH_FILES or file_batch_bytes >= self._SYNC_BATCH_BYTES:
+                                commit_file_batch()
+                            continue
+                        commit_file_batch()
                         copy_any(src, target)
+                        flush_tree()
                         settle()
                         if fresh:
                             copied.append(str(target))
-                    count += 1
+                        count += 1
                 except InterruptedError:
+                    drop_pending_parts()
+                    drop_file_batch()
                     left = put_back()
                     if left:
                         errors.append(f"“{src.name}”: stopped half-way, and {len(left)} file{'' if len(left) == 1 else 's'} couldn't be put back")
                     stopped = True
                     break
                 except OSError as err:
+                    drop_pending_parts()
                     left = put_back()                              # as it was before, not half the new one
                     errors.append(f"“{src.name}”: {err.strerror or err}" + (f" ({len(left)} file{'' if len(left) == 1 else 's'} couldn't be put back)" if left else
                                                                             " (what was there is as it was)"))
+            if not stopped:
+                try:
+                    commit_file_batch()
+                except InterruptedError:
+                    drop_file_batch()
+                    left = put_back()
+                    if left:
+                        errors.append(f"stopped half-way, and {len(left)} file{'' if len(left) == 1 else 's'} couldn't be put back")
+                    stopped = True
             word = "moved" if move else "copied"
             good = f"{count} item{'' if count == 1 else 's'} {word}" + (" before you stopped it." if stopped else ".") if count or stopped else ""
             bad = ""
@@ -1790,10 +2115,7 @@ class Files(QObject):
             try:
                 origin.parent.mkdir(parents=True, exist_ok=True)
                 target = origin if not os.path.lexists(origin) else free_name(origin.parent, origin.name, " (restored)")
-                try:
-                    os.rename(it["item"], target)
-                except OSError:
-                    shutil.move(str(it["item"]), str(target))
+                self._durable_move(str(it["item"]), str(target))
                 it["note"].unlink(missing_ok=True)
                 count += 1
             except OSError as err:
@@ -2147,8 +2469,14 @@ class Files(QObject):
             target = dest.with_name(f"{dest.stem} ({when}) {n}{dest.suffix}")
             n += 1
         try:
-            shutil.copy2(src, target)
-            os.chmod(target, (os.stat(target).st_mode | 0o200) & 0o7777)   # (copied from a read-only snapshot)
+            import huginn_store
+            huginn_store.copy_file(src, target, preserve_mode=True, preserve_times=True, overwrite=False)
+            try:
+                os.chmod(target, (os.stat(target).st_mode | 0o200) & 0o7777)   # (copied from a read-only snapshot)
+            except OSError:
+                pass
+            self._fsync_file(target)
+            self._fsync_dir(target.parent)
         except OSError as err:
             return f"Couldn't put it back: {err.strerror or err}"
         self.refresh()

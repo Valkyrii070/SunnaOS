@@ -1591,6 +1591,70 @@ def _skipped(rel: str, skip: tuple) -> bool:
     return any(fnmatch.fnmatch(rel, pat) for pat in skip)
 
 
+BACKUP_SYNC_FILES = 64
+BACKUP_SYNC_BYTES = 16 * 1024 * 1024
+BACKUP_VERIFY_MAX_FILE = 64 * 1024 * 1024
+BACKUP_VERIFY_MAX_TOTAL = 256 * 1024 * 1024
+
+
+def _backup_fsync_file(path: Path, expected_size: int = None) -> None:
+    import errno
+    fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        if expected_size is not None and os.fstat(fd).st_size != expected_size:
+            raise OSError(errno.EIO, "backup file size mismatch", str(path))
+        try:
+            os.fsync(fd)
+        except OSError as err:
+            if err.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS):
+                raise
+    finally:
+        os.close(fd)
+
+
+def _backup_fsync_dir(folder: Path) -> None:
+    import errno
+    try:
+        fd = os.open(str(folder), os.O_RDONLY)
+    except OSError as err:
+        if err.errno in (errno.EINVAL, errno.EBADF, errno.EROFS, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EPERM, errno.EACCES):
+            return
+        raise
+    try:
+        os.fsync(fd)
+    except OSError as err:
+        if err.errno not in (errno.EINVAL, errno.EBADF, errno.EROFS, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EPERM, errno.EACCES):
+            raise
+    finally:
+        os.close(fd)
+
+
+def _backup_verify_file(path: Path, expected_size: int, expected_sha256: str, stopped=None) -> None:
+    """Read a flushed backup file back from disk in 1 MiB chunks and verify its size and SHA-256."""
+    import errno
+    fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        if os.fstat(fd).st_size != expected_size:
+            raise OSError(errno.EIO, "backup file size mismatch on read-back", str(path))
+        digest = hashlib.sha256()
+        got = 0
+        with os.fdopen(fd, "rb") as fin:
+            fd = -1
+            while True:
+                if stopped and stopped():
+                    raise InterruptedError
+                block = fin.read(1024 * 1024)
+                if not block:
+                    break
+                digest.update(block)
+                got += len(block)
+        if got != expected_size or digest.hexdigest() != expected_sha256:
+            raise OSError(errno.EIO, "backup file didn't read back as written", str(path))
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
 def run_backup(source: Path, dest: str, keep: int = 30, progress=None, stopped=None, skip: tuple = BACKUP_SKIP) -> dict:
     """Copy `source` into a new dated folder at `dest`. A file that hasn't changed since the last backup is not copied
     again: the new backup shares it with the old one (a hard link), so every backup looks complete but only changes
@@ -1681,7 +1745,22 @@ def run_backup(source: Path, dest: str, keep: int = 30, progress=None, stopped=N
 
     work = root / (dt.datetime.fromtimestamp(began).strftime(STAMP) + ".inprogress")
     done_bytes = 0
+    import errno
     import stat as S
+    pending_sync, pending_bytes, verified_bytes = [], 0, 0
+
+    def flush_backup_batch() -> None:
+        nonlocal pending_bytes, verified_bytes
+        for tpath, rel_path, expected_sz, expected_hex in pending_sync:
+            if stopped and stopped():
+                raise InterruptedError
+            _backup_fsync_file(tpath, expected_sz)
+            if expected_sz <= BACKUP_VERIFY_MAX_FILE and verified_bytes + expected_sz <= BACKUP_VERIFY_MAX_TOTAL:
+                _backup_verify_file(tpath, expected_sz, expected_hex, stopped=stopped)
+                verified_bytes += expected_sz
+        pending_sync.clear()
+        pending_bytes = 0
+
     try:
         work.mkdir()
         made = {""}
@@ -1695,7 +1774,18 @@ def run_backup(source: Path, dest: str, keep: int = 30, progress=None, stopped=N
                 made.add(parent)
             try:
                 if S.S_ISLNK(st.st_mode):
-                    os.symlink(os.readlink(src), target)
+                    try:
+                        link_to = os.readlink(src)
+                    except OSError:
+                        result["skipped"] += 1
+                        continue
+                    try:
+                        os.symlink(link_to, target)
+                    except OSError as err:
+                        if err.errno in (errno.EINVAL, errno.ENAMETOOLONG, errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP):
+                            result["skipped"] += 1
+                            continue
+                        raise
                 elif S.S_ISREG(st.st_mode):
                     if same:
                         try:
@@ -1706,20 +1796,45 @@ def run_backup(source: Path, dest: str, keep: int = 30, progress=None, stopped=N
                         except OSError:
                             same = False
                     if not same:
-                        digest = hashlib.sha256()
-                        with open(src, "rb") as fin, open(target, "wb") as fout:
-                            while True:
-                                if stopped and stopped():
-                                    raise InterruptedError
-                                block = fin.read(1024 * 1024)
-                                if not block:
-                                    break
-                                fout.write(block)
-                                digest.update(block)
-                                done_bytes += len(block)
-                                if progress:
-                                    progress(min(1.0, done_bytes / max(1, need)))
-                        sums[rel] = [digest.hexdigest(), S.S_IMODE(st.st_mode)]
+                        try:
+                            fin = open(src, "rb")
+                        except OSError:
+                            result["skipped"] += 1
+                            continue
+                        digest, written = hashlib.sha256(), 0
+                        try:
+                            try:
+                                fout = open(target, "wb")
+                            except OSError as err:
+                                if err.errno in (errno.EINVAL, errno.ENAMETOOLONG):
+                                    result["skipped"] += 1
+                                    continue
+                                raise
+                            with fout:
+                                while True:
+                                    if stopped and stopped():
+                                        raise InterruptedError
+                                    try:
+                                        block = fin.read(1024 * 1024)
+                                    except OSError:
+                                        target.unlink(missing_ok=True)
+                                        written = -1
+                                        break
+                                    if not block:
+                                        break
+                                    fout.write(block)
+                                    digest.update(block)
+                                    written += len(block)
+                                    done_bytes += len(block)
+                                    if progress:
+                                        progress(min(1.0, done_bytes / max(1, need)))
+                        finally:
+                            fin.close()
+                        if written < 0:
+                            result["skipped"] += 1
+                            continue
+                        digest_hex = digest.hexdigest()
+                        sums[rel] = [digest_hex, S.S_IMODE(st.st_mode)]
                         try:
                             shutil.copystat(src, target)
                             # read-only in the backup: a file shared between backups is one file, and changing it
@@ -1727,29 +1842,41 @@ def run_backup(source: Path, dest: str, keep: int = 30, progress=None, stopped=N
                             os.chmod(target, S.S_IMODE(st.st_mode) & ~0o222)
                         except OSError:
                             pass
+                        pending_sync.append((target, rel, written, digest_hex))
+                        pending_bytes += written
+                        if len(pending_sync) >= BACKUP_SYNC_FILES or pending_bytes >= BACKUP_SYNC_BYTES:
+                            flush_backup_batch()
                         result["copied"] += 1
-                        result["bytes"] += st.st_size
+                        result["bytes"] += written
                 else:
                     result["skipped"] += 1                         # sockets, pipes, devices
                     continue
                 result["files"] += 1
             except InterruptedError:
                 raise
-            except OSError:
-                result["skipped"] += 1                             # unreadable, or a name the drive can't hold
+        flush_backup_batch()
         for folder, dirs, _files in os.walk(source):               # empty folders, and each folder's own dates
             rel_dir = os.path.relpath(folder, source)
             rel_dir = "" if rel_dir == "." else rel_dir
             dirs[:] = [d for d in dirs if not _skipped(os.path.join(rel_dir, d), skip) and not os.path.islink(os.path.join(folder, d))]
             try:
                 (work / rel_dir).mkdir(parents=True, exist_ok=True)
-            except OSError:
-                pass
+            except OSError as err:
+                if err.errno in (errno.EINVAL, errno.ENAMETOOLONG):
+                    continue
+                raise
+        work_dirs = [Path(r) for r, _ds, _fs in os.walk(work)]
+        for folder in sorted(work_dirs, key=lambda p: -len(p.parts)):
+            if stopped and stopped():
+                raise InterruptedError
+            _backup_fsync_dir(folder)
         result["seconds"] = round(time.time() - began, 1)
-        (work / ".huginn-sums.json").write_text(json.dumps(sums), encoding="utf-8")
-        (work / ".huginn-backup.json").write_text(json.dumps({k: result[k] for k in ("files", "copied", "shared", "skipped", "bytes", "seconds", "links")} | {"source": str(source)}), encoding="utf-8")
+        huginn_store.write_json(work / ".huginn-sums.json", sums, mode=0o644)
+        huginn_store.write_json(work / ".huginn-backup.json", {k: result[k] for k in ("files", "copied", "shared", "skipped", "bytes", "seconds", "links")} | {"source": str(source)}, mode=0o644)
+        _backup_fsync_dir(work)
         final = root / dt.datetime.fromtimestamp(began).strftime(STAMP)
         os.rename(work, final)
+        _backup_fsync_dir(root)
         result["path"], result["ok"] = str(final), True
     except InterruptedError:
         shutil.rmtree(work, ignore_errors=True)
@@ -1761,6 +1888,10 @@ def run_backup(source: Path, dest: str, keep: int = 30, progress=None, stopped=N
         return result
     for old in backup_list(dest)[keep:]:                           # the oldest make room; files newer backups share stay
         shutil.rmtree(old["path"], ignore_errors=True)
+    try:
+        _backup_fsync_dir(root)
+    except OSError:
+        pass
     return result
 
 
@@ -2198,23 +2329,74 @@ class Backup(QObject):
                 pass
 
         def work():
+            part_dir = None
             try:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 if src.is_dir() and not src.is_symlink():
-                    shutil.copytree(src, target, symlinks=True)    # real copies: changing them can't touch the backup
-                    for folder, _dirs, names in os.walk(target):
-                        for name in names:
-                            here = Path(folder) / name
-                            own_mode(here, os.path.join(rel, os.path.relpath(here, target)))
+                    part_dir = target.parent / f".{target.name}.{secrets.token_hex(4)}.restoring"
+                    pending, pending_bytes, dirs = [], 0, set()
+
+                    def flush_restored() -> None:
+                        nonlocal pending_bytes
+                        for p, sz in pending:
+                            _backup_fsync_file(p, sz)
+                        pending.clear()
+                        pending_bytes = 0
+
+                    def copy_dir(a: Path, b: Path, cur_rel: str) -> None:
+                        nonlocal pending_bytes
+                        b.mkdir()
+                        dirs.add(b)
+                        for child in sorted(os.listdir(a)):
+                            ca, cb = a / child, b / child
+                            child_rel = os.path.join(cur_rel, child)
+                            if ca.is_symlink():
+                                os.symlink(os.readlink(ca), cb)
+                            elif ca.is_dir():
+                                copy_dir(ca, cb, child_rel)
+                            elif ca.is_file():
+                                written = 0
+                                with open(ca, "rb") as fin, open(cb, "xb") as fout:
+                                    while True:
+                                        block = fin.read(1024 * 1024)
+                                        if not block:
+                                            break
+                                        fout.write(block)
+                                        written += len(block)
+                                try:
+                                    shutil.copystat(ca, cb)
+                                except OSError:
+                                    pass
+                                own_mode(cb, child_rel)
+                                pending.append((cb, written))
+                                pending_bytes += written
+                                if len(pending) >= BACKUP_SYNC_FILES or pending_bytes >= BACKUP_SYNC_BYTES:
+                                    flush_restored()
+                        flush_restored()
+                        try:
+                            shutil.copystat(a, b)
+                        except OSError:
+                            pass
+
+                    copy_dir(src, part_dir, rel)
+                    flush_restored()
+                    for d in sorted(dirs, key=lambda p: -len(p.parts)):
+                        _backup_fsync_dir(d)
+                    os.rename(part_dir, target)
+                    part_dir = None
+                    _backup_fsync_dir(target.parent)
                 elif src.is_symlink():
                     os.symlink(os.readlink(src), target)
+                    _backup_fsync_dir(target.parent)
                 else:
-                    shutil.copy2(src, target)
+                    huginn_store.copy_file(src, target, preserve_mode=False, preserve_times=True, verify=True, overwrite=False)
                     own_mode(target, rel)
+                    _backup_fsync_file(target)
+                    _backup_fsync_dir(target.parent)
                 self._finished.emit({"restored": str(target)})
             except OSError as err:
-                if target.is_dir() and not target.is_symlink():
-                    shutil.rmtree(target, ignore_errors=True)
+                if part_dir is not None and part_dir.exists():
+                    shutil.rmtree(part_dir, ignore_errors=True)
                 self._finished.emit({"restore_error": f"Couldn't bring it back: {err.strerror or err}"})
         self._worker = threading.Thread(target=work, daemon=True)
         self._worker.start()
