@@ -6,13 +6,13 @@ every day. Stability and security come before speed. The rules for the work are 
 ## Order
 
 1. **Foundation.** An ISO built from `dev` boots, installs, signs in, saves a password and unlocks on the test computer, and
-   the open High-severity items in `backlog.md` are cleared. Nothing below starts before this.
+   the open High-severity items in `backlog.md` are cleared. Only step 2 runs beside this (the human, 2026-12-13); the rest waits.
 2. **One system** (the wave described below).
 3. **Measure.** Time what people wait for in Clips, Tempo and Easel, on the test computer. This decides what moves to Rust.
 4. **One Rust module, all the way through** (Tempo's live mix): built by `build.sh`, shipped by Software Update, tested in CI.
 5. **The rest of the heavy code**, in the order the measurements give, with features beside it where the files don't meet.
 
-## The first wave after the ISO: one system
+## The first wave: one system
 
 The goal is a Mac's kind of togetherness, on Linux. Read from the code on 2026-12-13, not tried on a screen:
 
@@ -32,7 +32,24 @@ Order:
 3. **Edit in…** between Clips, Easel and Tempo.
 4. **Search** into the Pro apps' projects.
 
-This comes before the Rust work; measuring can run beside it.
+Started 2026-12-13 at the human's word, while the ISO built from `06c6421` is tested on the test computer. **If a critical fault
+comes back from there, the wave stops**: each agent commits what it has to its own branch, pushes nothing, and works on the fault.
+
+Who does what, so that no two agents need the same file:
+
+| Lane | Work | Files |
+|---|---|---|
+| Claude | Drag and drop, then the colour panel, then the "Edit in" buttons | A new shared part in `apps/qml/`, `GlassWindow.qml`, the Pro apps' pages |
+| Codex | What "Edit in" runs on, then finding projects | New modules in `apps/`, `shell/huginn_search.py` |
+| Antigravity | Tests that try to break each finished step, and stray second copies of the shared services | `scripts/tests/` |
+
+Limits that hold for every step:
+- **D-Bus carries requests and file paths, never pictures, sound or video.**
+- **Every new way in gets a security check before it's pushed**: who may use it, what it's given, and what a hostile file, path or
+  program could do with it. The commit says what was checked, and a test tries the hostile cases.
+- If a file and watching it for changes is enough, no new D-Bus method is added.
+
+This comes before measuring and the Rust work.
 
 ## What does the heavy work today
 
