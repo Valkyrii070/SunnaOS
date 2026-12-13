@@ -26,18 +26,12 @@ const ROTATIONS: [(Transform, u32, &str); 4] = [
     (Transform::_270, 8, "right"),
 ];
 
-fn file() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(base.join("huginn").join("displays.json"))
+pub fn file() -> Option<PathBuf> {
+    crate::keep::own_file("displays.json")
 }
 
 fn load() -> Value {
-    file()
-        .and_then(|f| std::fs::read_to_string(f).ok())
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_else(|| json!({}))
+    Value::Object(crate::keep::read(file().as_deref()))
 }
 
 /// Which screen this is, wherever it's plugged in: its make, model and serial number (else its connector).
@@ -275,12 +269,12 @@ fn remember(output: &Output) {
     save(&all);
 }
 
+/// Handed over to be saved (keep.rs: off the drawing thread, tried again if it fails). `configure_display`'s caller is
+/// told once it's on the disk.
 fn save(all: &Value) {
-    let Some(path) = file() else { return };
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
+    if let Some(path) = file() {
+        crate::keep::save(path, format!("{all:#}"));
     }
-    let _ = std::fs::write(path, serde_json::to_string_pretty(all).unwrap_or_default());
 }
 
 /// Night light: how much of red, green and blue a colour temperature leaves (6500 K: all of them).
@@ -461,7 +455,7 @@ impl<B: Backend + 'static> HuginnState<B> {
         })
     }
 
-    /// One change to one screen: "" when done, else why not.
+    /// One change to one screen: "" when done, else why not. (Done, not saved yet: huginn.rs asks keep.rs about that.)
     pub fn configure_display(&mut self, name: &str, change: &str) -> String {
         // windows stay on their screens through it (wm.rs)
         self.screens_changing();

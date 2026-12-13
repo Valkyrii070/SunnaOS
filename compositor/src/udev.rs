@@ -1114,7 +1114,7 @@ pub fn run_udev() {
     // A panic anywhere in the loop (drawing, input, a timer) skips what it was doing and everything is drawn again;
     // three in a minute and the session ends as before (guard.rs).
     let mut strikes = crate::guard::Strikes::new(3, Duration::from_secs(60));
-    while state.running.load(Ordering::SeqCst) {
+    while state.running.load(Ordering::SeqCst) && !crate::keep::ending() {
         let round = crate::guard::catch(&mut strikes, || event_loop.dispatch(Some(Duration::from_millis(16)), &mut state));
         let result = match round {
             Ok(result) => result,
@@ -1143,6 +1143,7 @@ pub fn run_udev() {
             }
         }
     }
+    state.last_save();
 }
 
 /// How long one refresh of a mode takes (its rate in millihertz). A screen that says 0 Hz, or something absurd (a

@@ -11,10 +11,7 @@
 //! Desktop & Dock › Where apps open writes them too, with "screen" (a screen's make, model and serial, its name, or
 //! "main") and "ontop" (kept on top of other windows).
 
-use std::{
-    path::PathBuf,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Value, json};
 use smithay::{
@@ -30,16 +27,10 @@ use crate::{
 /// "Windows open where they were" (the shell says, with the dock's layout).
 pub static REMEMBER: AtomicBool = AtomicBool::new(true);
 
-fn dir() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(base.join("huginn"))
-}
-
-fn read(name: &str) -> Value {
-    dir()
-        .and_then(|d| std::fs::read_to_string(d.join(name)).ok())
+/// The rules, written by hand or by Settings: only read here.
+fn rules() -> Value {
+    crate::keep::own_file("window-rules.json")
+        .and_then(|f| std::fs::read_to_string(f).ok())
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or(Value::Null)
 }
@@ -48,13 +39,39 @@ fn read(name: &str) -> Value {
 pub struct Places {
     /// app -> where its window last was (logical, desktop)
     pub seen: std::collections::HashMap<String, Rectangle<i32, Logical>>,
+    /// changed since they were last on the disk
     pub dirty: bool,
+    /// handed over to be saved, as this turn of keep.rs's
+    sent: Option<u64>,
     pub loaded: bool,
+}
+
+impl Places {
+    fn text(&self) -> String {
+        let all: serde_json::Map<String, Value> =
+            self.seen.iter().map(|(a, r)| (a.clone(), json!([r.loc.x, r.loc.y, r.size.w, r.size.h]))).collect();
+        Value::Object(all).to_string()
+    }
+
+    /// Saves them if they changed: handed over once (`save` gives the turn), and dirty until that turn is `saved`.
+    /// keep.rs tries again by itself when it fails; if it let go of them (`waiting` false: another program wrote the file
+    /// meanwhile) they're handed over again next time.
+    fn keep(&mut self, save: impl FnOnce(String) -> u64, saved: impl FnOnce(u64) -> bool, waiting: impl FnOnce() -> bool) {
+        if !self.dirty {
+            return;
+        }
+        match self.sent {
+            None => self.sent = Some(save(self.text())),
+            Some(turn) if saved(turn) => (self.dirty, self.sent) = (false, None),
+            Some(_) if !waiting() => self.sent = None,
+            Some(_) => {}
+        }
+    }
 }
 
 /// The first rule for this app and title, if any.
 fn rule(app: &str, title: &str) -> Option<Value> {
-    let rules = read("window-rules.json");
+    let rules = rules();
     rules.as_array()?.iter().find(|r| {
         r.get("app").and_then(|a| a.as_str()).is_some_and(|a| a.eq_ignore_ascii_case(app))
             && r.get("title").and_then(|t| t.as_str()).is_none_or(|t| title.contains(t))
@@ -162,12 +179,10 @@ impl<B: Backend + 'static> HuginnState<B> {
             return;
         }
         self.huginn.places.loaded = true;
-        if let Some(all) = read("places.json").as_object() {
-            for (app, r) in all {
-                let n = |i: usize| r.get(i).and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-                if n(2) > 0 && n(3) > 0 {
-                    self.huginn.places.seen.insert(app.clone(), Rectangle::new((n(0), n(1)).into(), (n(2), n(3)).into()));
-                }
+        for (app, r) in crate::keep::read(crate::keep::own_file("places.json").as_deref()) {
+            let n = |i: usize| r.get(i).and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            if n(2) > 0 && n(3) > 0 {
+                self.huginn.places.seen.insert(app, Rectangle::new((n(0), n(1)).into(), (n(2), n(3)).into()));
             }
         }
     }
@@ -210,22 +225,50 @@ impl<B: Backend + 'static> HuginnState<B> {
                 changed = true;
             }
         }
+        let places = &mut self.huginn.places;
         if changed {
-            self.huginn.places.dirty = true;
+            (places.dirty, places.sent) = (true, None);
         }
-        if self.huginn.places.dirty {
-            self.huginn.places.dirty = false;
-            let all: serde_json::Map<String, Value> = self
-                .huginn
-                .places
-                .seen
-                .iter()
-                .map(|(a, r)| (a.clone(), json!([r.loc.x, r.loc.y, r.size.w, r.size.h])))
-                .collect();
-            if let Some(d) = dir() {
-                let _ = std::fs::create_dir_all(&d);
-                let _ = std::fs::write(d.join("places.json"), serde_json::to_string(&Value::Object(all)).unwrap_or_default());
-            }
+        if let Some(path) = crate::keep::own_file("places.json") {
+            places.keep(|text| crate::keep::save(path.clone(), text), |turn| crate::keep::is_saved(&path, turn), || crate::keep::is_waiting(&path));
         }
+    }
+
+    /// The compositor is about to end: where the windows are now, and whatever else is still waiting, is saved. If it
+    /// was a signal that ends it (the computer is shutting down), it ends here.
+    pub fn last_save(&mut self) {
+        self.note_places();
+        crate::keep::last_chance();
+        crate::keep::end_by_signal();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn places_stay_dirty_until_theyre_on_the_disk() {
+        let mut p = Places::default();
+        p.keep(|_| panic!("nothing changed"), |_| true, || false);
+        p.seen.insert("huginn-files".into(), Rectangle::new((10, 20).into(), (800, 600).into()));
+        p.dirty = true;
+        p.keep(
+            |text| {
+                assert_eq!(text, "{\"huginn-files\":[10,20,800,600]}");
+                7
+            },
+            |_| false,
+            || true,
+        );
+        assert!(p.dirty);
+        p.keep(|_| panic!("handed over already: it's tried again without"), |turn| turn != 7, || true); // (failed, or still writing)
+        assert!(p.dirty);
+        (p.dirty, p.sent) = (true, None); // (a window moved meanwhile)
+        p.keep(|_| 8, |_| panic!("the old turn doesn't matter any more"), || true);
+        p.keep(|_| panic!("not yet"), |_| false, || false); // (let go of: handed over again)
+        p.keep(|_| 8, |_| false, || false);
+        p.keep(|_| panic!("handed over already"), |turn| turn == 8, || false);
+        assert!(!p.dirty);
     }
 }

@@ -63,6 +63,16 @@ fn refused_while_locked(request: &Request) -> bool {
     )
 }
 
+/// The answer to a change that's kept in `file`: why it couldn't be made, else "" once it's on the disk (or why it isn't).
+/// The event loop doesn't wait for that.
+fn done_once_saved(why: String, file: Option<std::path::PathBuf>, tx: mpsc::Sender<String>) {
+    if why.is_empty() {
+        crate::keep::reply_when_saved(file.as_deref(), tx);
+    } else {
+        let _ = tx.send(why);
+    }
+}
+
 /// What the lock screen is given of the session's environment: who and where it is, its language, the bus and the
 /// pointer's look. Nothing else (no PYTHONPATH, QT_PLUGIN_PATH, LD_PRELOAD or PATH from the session: a program in the
 /// locked session could have set those to run its own code as the lock screen).
@@ -300,7 +310,7 @@ impl<B: Backend + 'static> HuginnState<B> {
                 let _ = tx.send(serde_json::Value::Array(self.backend_data.pointers()).to_string());
             }
             Request::SetPointer(sys, prop, value, tx) => {
-                let _ = tx.send(self.backend_data.set_pointer(&sys, &prop, &value));
+                done_once_saved(self.backend_data.set_pointer(&sys, &prop, &value), crate::input::saved_file(), tx);
             }
             Request::ReloadInput => self.reload_input(),
             Request::WindowPicture(id, tx) => crate::capture::ask_window(id, crate::capture::WindowAsk::Card(tx)),
@@ -326,7 +336,7 @@ impl<B: Backend + 'static> HuginnState<B> {
                 let _ = tx.send(self.displays_json());
             }
             Request::ConfigureDisplay(name, change, tx) => {
-                let _ = tx.send(self.configure_display(&name, &change));
+                done_once_saved(self.configure_display(&name, &change), crate::displays::file(), tx);
             }
             Request::NightLight(kelvin) => self.backend_data.set_warmth(crate::displays::warmth(kelvin)),
             Request::JudgeColour(who, on) => {

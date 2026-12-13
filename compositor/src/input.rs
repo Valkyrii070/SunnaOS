@@ -20,15 +20,9 @@ use tracing::warn;
 
 use crate::state::{Backend, HuginnState};
 
-fn config_dir() -> Option<PathBuf> {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-}
-
 /// One value from a KDE-style config file ([Group] key=value).
 pub fn kconfig(file: &str, group: &str, key: &str) -> Option<String> {
-    let text = std::fs::read_to_string(config_dir()?.join(file)).ok()?;
+    let text = std::fs::read_to_string(crate::keep::config_dir()?.join(file)).ok()?;
     let mut inside = false;
     for line in text.lines() {
         let line = line.trim();
@@ -61,15 +55,12 @@ pub fn repeat() -> (i32, i32) {
     (if on { rate.round().clamp(1.0, 100.0) as i32 } else { 0 }, delay.clamp(100, 2000))
 }
 
-fn saved_file() -> Option<PathBuf> {
-    Some(config_dir()?.join("huginn").join("input.json"))
+pub fn saved_file() -> Option<PathBuf> {
+    crate::keep::own_file("input.json")
 }
 
 fn saved() -> Value {
-    saved_file()
-        .and_then(|f| std::fs::read_to_string(f).ok())
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_else(|| json!({}))
+    Value::Object(crate::keep::read(saved_file().as_deref()))
 }
 
 fn is_touchpad(d: &Device) -> bool {
@@ -138,7 +129,8 @@ pub fn restore(d: &mut Device) {
     }
 }
 
-/// Settings changed one setting on a device: "" when done, else why not.
+/// Settings changed one setting on a device: "" when done, else why not. (Done, and handed over to be saved:
+/// huginn.rs asks keep.rs whether it was.)
 pub fn change(devices: &mut [Device], sys: &str, prop: &str, value: &str) -> String {
     let value: Value = serde_json::from_str(value).unwrap_or(Value::Null);
     let Some(d) = devices.iter_mut().find(|d| d.sysname() == sys) else {
@@ -150,10 +142,7 @@ pub fn change(devices: &mut [Device], sys: &str, prop: &str, value: &str) -> Str
     let mut all = saved();
     all[d.name().as_ref()][prop] = value;
     if let Some(path) = saved_file() {
-        let _ = path.parent().map(std::fs::create_dir_all);
-        if let Err(err) = std::fs::write(path, serde_json::to_string_pretty(&all).unwrap_or_default()) {
-            warn!("The pointer settings couldn't be saved: {err}");
-        }
+        crate::keep::save(path, format!("{all:#}"));
     }
     String::new()
 }

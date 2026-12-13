@@ -30,6 +30,7 @@ pub mod gtkshell;
 pub mod guard;
 pub mod huginn;
 pub mod input_handler;
+pub mod keep;
 pub mod look;
 pub mod render;
 pub mod shell;

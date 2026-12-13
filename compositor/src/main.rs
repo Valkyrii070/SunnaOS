@@ -17,6 +17,7 @@ fn main() {
         .init();
     profiling::register_thread!("Main Thread");
     huginn_compositor::guard::install_hook();
+    let _last = huginn_compositor::keep::LastSave; // (settings still waiting to be saved, however this ends)
 
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(i) = args.iter().position(|a| a == "--") {
@@ -34,6 +35,7 @@ fn main() {
         }
         return;
     }
+    huginn_compositor::keep::listen_for_the_end();
     if args.iter().any(|a| a == "--winit") {
         #[cfg(feature = "winit")]
         {

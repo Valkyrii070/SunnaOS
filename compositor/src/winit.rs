@@ -254,7 +254,7 @@ pub fn run_winit() {
     let soft_pointer = std::env::var_os("HUGINN_SOFT_POINTER").is_some();
     let mut strikes = crate::guard::Strikes::new(3, Duration::from_secs(60));
 
-    while state.running.load(Ordering::SeqCst) {
+    while state.running.load(Ordering::SeqCst) && !crate::keep::ending() {
         let status = winit.dispatch_new_events(|event| match event {
             WinitEvent::Resized { size, .. } => {
                 // the window's own screen (a dev second screen may be in the space too)
@@ -565,4 +565,5 @@ pub fn run_winit() {
         #[cfg(feature = "debug")]
         state.backend_data.fps.tick();
     }
+    state.last_save();
 }
