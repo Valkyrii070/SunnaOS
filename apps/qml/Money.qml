@@ -12,7 +12,29 @@ GlassWindow {
     function done(result) { if (result === "") { sheet = null; why = "" } else why = result }
     // the top bar's menu
     function setView(v) { Backend.setView(v) }
-    function importStatement() { open("import", { files: Backend.statementChoices(), account: Backend.accounts.length ? Backend.accounts[0].id : "" }) }
+    function chooseStatement(aid) {
+        if (demo) {
+            toast.say("Bringing in statements isn't available in the preview.", false)
+            return
+        }
+        Picker.open("Bring in a bank statement", [["Bank statements", "*.csv *.ofx *.qfx *.CSV *.OFX *.QFX"]], function (paths) {
+            if (!paths.length)
+                return
+            win.sheet = null
+            Backend.importFile(paths[0], aid)
+        })
+    }
+    function importStatement() {
+        if (demo) {
+            toast.say("Bringing in statements isn't available in the preview.", false)
+            return
+        }
+        if (Backend.accounts.length > 1 && !Backend.filterAccount) {
+            open("import", { account: Backend.accounts[0].id })
+            return
+        }
+        chooseStatement(Backend.filterAccount || (Backend.accounts.length ? Backend.accounts[0].id : ""))
+    }
     function addPayment() { open(Backend.accounts.length ? "cash" : "account") }
     function addAccount() { open("account") }
     Connections { target: Backend; function onSaid(msg, wrong) { toast.say(msg, wrong) } }
@@ -31,7 +53,7 @@ GlassWindow {
             Seg { objectName: "tabActivity"; text: "Activity"; on: Backend.view === "activity"; onClicked: Backend.setView("activity") }
             Seg { objectName: "tabPlan"; text: "Plan"; on: Backend.view === "plan"; onClicked: Backend.setView("plan") }
             IslandGap {}
-            Seg { icon: "download"; text: "Bring In a Statement"; onClicked: win.open("import", { files: Backend.statementChoices(), account: Backend.accounts.length ? Backend.accounts[0].id : "" }) }
+            Seg { icon: "download"; text: "Bring In a Statement"; onClicked: win.importStatement() }
             Seg { icon: "plus"; tip: "Add an account or a cash payment"; onClicked: win.open(Backend.accounts.length ? "cash" : "account") } },
         Toast { id: toast; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 22 } },
 
@@ -40,7 +62,7 @@ GlassWindow {
             Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.sheet = null } }
             Rectangle { id: card; anchors.centerIn: parent; width: 480; radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 readonly property string kind: win.sheet ? win.sheet.kind : ""
-                height: kind === "import" ? Math.min(win.height - 80, 200 + Math.max(1, files.count) * 40) : kind === "category" ? 330 : kind === "account" ? 270 : kind === "goal" ? 280 : kind === "cash" ? 300 : 210
+                height: kind === "import" ? 210 : kind === "category" ? 330 : kind === "account" ? 270 : kind === "goal" ? 280 : kind === "cash" ? 300 : 210
                 MouseArea { anchors.fill: parent }
                 Label { x: 24; y: 20; width: parent.width - 48; elide: Text.ElideRight; font.pixelSize: 17; font.weight: Font.DemiBold
                     text: ({ "account": "Add an account", "import": "Bring in a statement", "cash": "Add a payment", "category": "What was “" + (win.sheet && win.sheet.txn ? win.sheet.txn.name : "") + "”?",
@@ -53,18 +75,13 @@ GlassWindow {
                         Seg { text: "Spending"; on: aKind.kind === "spending"; onClicked: aKind.kind = "spending" }
                         Seg { text: "Savings"; on: aKind.kind === "savings"; onClicked: aKind.kind = "savings" } }
                     TextBox { id: aOpen; width: parent.width; placeholder: "Balance today (optional)" } }
-                // bring in a statement
-                Column { visible: card.kind === "import"; x: 16; y: 56; width: parent.width - 32; spacing: 6
-                    Label { x: 8; width: parent.width - 16; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
-                        text: files.count ? "Your bank's website can download your statement as CSV, OFX or QFX. Pick the account it belongs to, then the file:" : "Download a statement from your bank's website (CSV, OFX or QFX) into Downloads, then come back. Or drop the file onto this window." }
-                    Row { x: 8; spacing: 4; visible: Backend.accounts.length > 1
+                // pick which account before opening the system file chooser (shown only when 2+ accounts exist)
+                Column { visible: card.kind === "import"; x: 24; y: 56; width: parent.width - 48; spacing: 10
+                    Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
+                        text: "Choose the account this statement (CSV, OFX or QFX) belongs to, then choose the file." }
+                    Row { spacing: 4
                         Repeater { model: Backend.accounts; Seg { required property var modelData; text: modelData.name; on: win.sheet && win.sheet.account === modelData.id
-                            onClicked: win.sheet = { kind: "import", files: win.sheet.files, account: modelData.id } } } }
-                    Repeater { id: files; model: card.kind === "import" ? win.sheet.files : []
-                        Pressable { required property var modelData; width: parent.width; height: 38; radius: 9; onClicked: { var a = win.sheet.account, p = modelData.path; var be = Backend; win.sheet = null; be.importFile(p, a) }
-                            Glyph { x: 10; anchors.verticalCenter: parent.verticalCenter; name: "doc"; size: 15 }
-                            Label { x: 36; width: parent.width - 150; elide: Text.ElideMiddle; anchors.verticalCenter: parent.verticalCenter; text: modelData.name }
-                            Label { anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } text: modelData.where + " · " + modelData.when; secondary: true; font.pixelSize: 11 } } } }
+                            onClicked: win.sheet = { kind: "import", account: modelData.id } } } } }
                 // a cash payment
                 Column { visible: card.kind === "cash"; x: 24; y: 56; width: parent.width - 48; spacing: 10
                     Row { spacing: 4; Repeater { model: Backend.accounts; Seg { required property var modelData; text: modelData.name; on: (win.sheet && win.sheet.account || (Backend.accounts.length ? Backend.accounts[0].id : "")) === modelData.id
@@ -96,7 +113,8 @@ GlassWindow {
                     TextBox { id: gDue; width: parent.width; placeholder: "By when (optional, like 2027-06-01)" } }
                 Label { visible: win.why !== ""; anchors { left: parent.left; leftMargin: 24; right: parent.right; rightMargin: 24; bottom: parent.bottom; bottomMargin: 62 } wrapMode: Text.WordWrap; color: Theme.t.danger; font.pixelSize: 12; text: win.why }
                 Row { anchors { right: parent.right; rightMargin: 22; bottom: parent.bottom; bottomMargin: 20 } spacing: 8
-                    Btn { text: card.kind === "import" || card.kind === "category" ? "Close" : "Cancel"; onClicked: win.sheet = null }
+                    Btn { text: card.kind === "category" ? "Close" : "Cancel"; onClicked: win.sheet = null }
+                    Btn { visible: card.kind === "import"; primary: true; text: "Choose File…"; onClicked: win.chooseStatement(win.sheet.account) }
                     Btn { objectName: "accountOk"; visible: card.kind === "account"; primary: true; text: "Add"; onClicked: { win.done(Backend.addAccount(aName.text, aKind.kind, aOpen.text)); if (win.sheet === null) { aName.text = ""; aOpen.text = "" } } }
                     Btn { objectName: "cashOk"; visible: card.kind === "cash"; primary: true; text: "Add"
                         onClicked: { win.done(Backend.addTxn(win.sheet.account || Backend.accounts[0].id, cDay.text, cDesc.text, cAmount.text)); if (win.sheet === null) { cDesc.text = ""; cAmount.text = ""; cDay.text = "" } } }
@@ -183,7 +201,7 @@ GlassWindow {
                 Panel { visible: !Backend.overview.hasData; width: parent.width; height: 90
                     Label { x: 20; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 200; wrapMode: Text.WordWrap; text: "Bring in a statement from your bank to see where the money goes." }
                     Btn { anchors { right: parent.right; rightMargin: 20; verticalCenter: parent.verticalCenter } primary: true; text: "Bring In a Statement"
-                        onClicked: win.open("import", { files: Backend.statementChoices(), account: Backend.accounts[0].id }) } } } } }
+                        onClicked: win.importStatement() } } } } }
 
     // ================= ACTIVITY
     Item { visible: Backend.view === "activity" && Backend.overview.hasAccounts; anchors { fill: parent; topMargin: 62; margins: 16 }

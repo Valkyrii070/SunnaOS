@@ -9,13 +9,15 @@ import datetime as dt
 import io
 import os
 import re
+import stat
 import statistics
 import uuid
 from pathlib import Path
 
-from PySide6.QtCore import Property, QLocale, QObject, QStandardPaths, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import Property, QLocale, QObject, QTimer, QUrl, Signal, Slot
 
 DATA_HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn"
+MAX_STATEMENT_BYTES = 20 * 1024 * 1024  # cap statement files before reading into memory
 CATEGORIES = ["Income", "Housing", "Bills", "Groceries", "Eating out", "Transport", "Shopping", "Subscriptions", "Health", "Fun", "Savings", "Transfers", "Other"]
 COLOURS = {"Income": "#3DDC6E", "Housing": "#7C9CFF", "Bills": "#22B8CF", "Groceries": "#FFC53D", "Eating out": "#FF7A59", "Transport": "#A855F7",
            "Shopping": "#FF4FC3", "Subscriptions": "#E86BD8", "Health": "#FB7185", "Fun": "#F59E0B", "Savings": "#10B981", "Transfers": "#94A3B8", "Other": "#CBD5E1"}
@@ -531,30 +533,43 @@ class Money(QObject):
         return ""
 
     # ---- statements
-    @Slot(result="QVariantList")
-    def statementChoices(self) -> list:
-        out = []
-        for folder in (Path(QStandardPaths.writableLocation(QStandardPaths.DownloadLocation) or Path.home() / "Downloads"),
-                       Path(QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation) or Path.home() / "Documents")):
-            try:
-                files = [p for p in folder.iterdir() if p.suffix.lower() in (".csv", ".ofx", ".qfx") and p.is_file()]
-            except OSError:
-                continue
-            for p in sorted(files, key=lambda p: -p.stat().st_mtime)[:25]:
-                out.append({"name": p.name, "path": str(p), "where": folder.name, "when": dt.datetime.fromtimestamp(p.stat().st_mtime).strftime("%-d %b")})
-        return out
-
     @Slot(str, str)
     def importFile(self, path: str, aid: str) -> None:
-        path = QUrl(path).toLocalFile() if str(path).startswith("file:") else str(path)
+        if self._demo:
+            self.said.emit("Bringing in statements isn't available in the preview.", False)
+            return
+        text_path = QUrl(str(path)).toLocalFile() if str(path).startswith("file:") else str(path)
+        if not text_path:
+            self.said.emit("That file isn't there any more.", True)
+            return
+        p = Path(text_path).expanduser()
         try:
-            raw = Path(path).read_bytes()[:30_000_000]
-            text = raw.decode("utf-8") if not raw.startswith(b"\xff\xfe") else raw.decode("utf-16")
-        except UnicodeDecodeError:
-            text = raw.decode("latin-1")
+            st = p.stat()
         except OSError as err:
             self.said.emit(f"Couldn't read it: {err.strerror or err}", True)
             return
+        if not stat.S_ISREG(st.st_mode):
+            self.said.emit("That isn't a regular file.", True)
+            return
+        if st.st_size == 0:
+            self.said.emit("That file is empty.", True)
+            return
+        if st.st_size > MAX_STATEMENT_BYTES:
+            self.said.emit("That file is too large to be a bank statement.", True)
+            return
+        try:
+            raw = p.read_bytes()
+        except OSError as err:
+            self.said.emit(f"Couldn't read it: {err.strerror or err}", True)
+            return
+        is_utf16 = raw.startswith((b"\xff\xfe", b"\xfe\xff"))
+        if not is_utf16 and b"\x00" in raw[:4096]:                  # binary file (picture, PDF, executable) picked by mistake
+            self.said.emit("That file isn't a bank statement Money can read (CSV, OFX or QFX).", True)
+            return
+        try:
+            text = raw.decode("utf-16") if is_utf16 else raw.decode("utf-8")
+        except UnicodeError:
+            text = raw.decode("latin-1")
         try:
             rows = read_ofx(text) if re.search(r"(?i)<OFX>|OFXHEADER", text[:3000]) else read_csv(text)
         except csv.Error:                                           # a picture, say, picked by mistake
@@ -562,6 +577,9 @@ class Money(QObject):
             return
         except ValueError as err:
             self.said.emit(str(err), True)
+            return
+        if not rows:
+            self.said.emit("No transactions were found in that file.", True)
             return
         if not aid or not any(a["id"] == aid for a in self._accounts):
             if not self._accounts:

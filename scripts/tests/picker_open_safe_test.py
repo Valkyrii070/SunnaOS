@@ -285,6 +285,82 @@ try:
     win_fed.close()
     del eng_fe, eng_fed
     QCoreApplication.processEvents()
+
+    # ====================================================================================== 3. Money
+    import huginn_money as hmo
+    hmo.DATA_HOME = home / "d" / "huginn"
+
+    check("money: old statementChoices() backend helper is removed", not hasattr(hmo.Money, "statementChoices"))
+    money_qml = (ROOT / "apps" / "qml" / "Money.qml").read_text(encoding="utf-8")
+    check("money: QML uses Picker.open and has no statementChoices list",
+          "Picker.open(" in money_qml and "statementChoices" not in money_qml)
+
+    mob = hmo.Money(demo=False)
+    said_money = []
+    mob.said.connect(lambda m, w: said_money.append((m, w)))
+    eng_mo, win_mo, picker_mo, warns_mo = load_page("Money.qml", mob, demo=False)
+    check("money: Money.qml loads cleanly", win_mo is not None and not warns_mo, warns_mo)
+
+    # Cancel (empty paths) changes nothing
+    picker_mo.next_paths = []
+    win_mo.importStatement()
+    QCoreApplication.processEvents()
+    check("money: importStatement opens Picker with CSV/OFX/QFX filters and cancel changes nothing",
+          len(picker_mo.calls) == 1 and picker_mo.calls[0][0] == "open"
+          and any("*.csv" in str(f) and "*.ofx" in str(f) for f in picker_mo.calls[0][2])
+          and len(mob._txns) == 0 and len(mob._accounts) == 0,
+          (picker_mo.calls, len(mob._txns), len(mob._accounts)))
+
+    # --demo works without portal
+    mob_demo = hmo.Money(demo=True)
+    eng_mod, win_mod, picker_mod, warns_mod = load_page("Money.qml", mob_demo, demo=True)
+    win_mod.importStatement()
+    QCoreApplication.processEvents()
+    check("money: --demo importStatement works without calling Picker",
+          win_mod is not None and not warns_mod and len(picker_mod.calls) == 0,
+          (warns_mod, picker_mod.calls))
+
+    # Valid CSV via Picker imports transactions
+    good_csv = tmp / "bank.csv"
+    good_csv.write_text("Date,Description,Amount\n2026-12-01,Nordic Coffee,-4.50\n", encoding="utf-8")
+    picker_mo.next_paths = [str(good_csv)]
+    win_mo.importStatement()
+    QCoreApplication.processEvents()
+    check("money: valid CSV via Picker adds transactions",
+          len(mob._txns) == 1 and mob._txns[0]["amount"] == -450, mob._txns)
+
+    # Hostile statement files emit plain error and leave accounts/txns unchanged
+    empty_csv = tmp / "empty.csv"
+    empty_csv.write_bytes(b"")
+    huge_csv = tmp / "huge.csv"
+    with open(huge_csv, "wb") as fh:
+        os.truncate(fh.fileno(), hmo.MAX_STATEMENT_BYTES + 4096)
+    bin_file = tmp / "pic.png"
+    bin_file.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00")
+    junk_csv = tmp / "junk.csv"
+    junk_csv.write_text("hello,world\nfoo,bar\n", encoding="utf-8")
+
+    before_txns = list(mob._txns)
+    before_accts = list(mob._accounts)
+    for label, candidate in (
+        ("missing", str(tmp / "nope.csv")),
+        ("directory", str(bad_dir)),
+        ("empty", str(empty_csv)),
+        ("huge", str(huge_csv)),
+        ("binary/NUL file", str(bin_file)),
+        ("non-statement CSV", str(junk_csv)),
+    ):
+        said_money.clear()
+        mob.importFile(candidate, mob._accounts[0]["id"])
+        check(f"money: rejects {label} with plain error and no state change",
+              bool(said_money) and said_money[-1][1] is True
+              and mob._txns == before_txns and mob._accounts == before_accts,
+              (label, said_money))
+
+    win_mo.close()
+    win_mod.close()
+    del eng_mo, eng_mod
+    QCoreApplication.processEvents()
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
