@@ -6,7 +6,12 @@ import Huginn.Easel
 // from the middle, behind the picture. Pixel and Vector switch what the tools are, like two benches in one studio.
 GlassWindow {
     id: win
-    dropOpens: true                                     // a file dragged onto the window opens here
+    // A file dragged onto the window: a picture becomes a layer of the one that's open; a document of Easel's own kinds, or
+    // anything when none is open, opens.
+    dropOpens: true
+    readonly property var documents: /\.(easel|ora|psd)$/i
+    function addsLayers(paths) { return Backend.hasDoc && !paths.some(function (p) { return documents.test(p) }) }
+    dropLabel: dropPaths.length && addsLayers(dropPaths) ? (dropPaths.length > 1 ? "Drop to add as layers" : "Drop to add as a layer") : ""
     title: "Easel"; glow: "centre"; glowY: 0.5; width: 1320; height: 840; minimumWidth: 980; minimumHeight: 600
     onSheetChanged: { if (sheet !== "filter") Backend.endPreview(); if (sheet !== "range") Backend.endRange()
         if (sheet === "" && Backend.hasDoc) Qt.callLater(function () { view.forceActiveFocus() })   // (the tool keys work again at once)
@@ -75,7 +80,9 @@ GlassWindow {
     openDropped: function (paths) {
         if (Backend.batchState.on) return
         sheet = ""
-        replaceDoc(function () { Backend.open(paths[0]) }) }
+        if (addsLayers(paths)) { Backend.addPictures(paths); return }
+        var first = paths.filter(function (p) { return documents.test(p) })[0] || paths[0]
+        replaceDoc(function () { Backend.openDropped(first) }) }
     // Closing the window: a save still going is finished first, and changes that aren't saved are asked about (quitting asks the
     // window to close too; the demo has nothing to lose, and just goes)
     property bool closeNow: false

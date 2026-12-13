@@ -21,6 +21,7 @@ from PySide6.QtQuick import QQuickImageProvider, QQuickPaintedItem
 
 import huginn_easel as ez
 import huginn_colour as hcolour
+import huginn_easel_drop as drop
 import huginn_easel_more as more
 
 DATA_HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn"
@@ -3908,6 +3909,10 @@ class Easel(QObject):
             self._refresh()
             return
         img = cb.image()
+        files = [u.toLocalFile() for u in data.urls() if u.isLocalFile()] if img.isNull() and data is not None else []
+        if files:                                                     # copied in Files: the same as dropping them
+            drop.add_pictures(self, files)
+            return
         if img.isNull():
             self.said.emit("There's no picture to paste.", True)
             return
@@ -5171,16 +5176,16 @@ class Easel(QObject):
         except (OSError, ValueError) as err:
             self.said.emit(f"Couldn't place “{Path(path).name}”: {getattr(err, 'strerror', None) or err}", True)
             return
-        img = img.convertToFormat(ez.FMT)
-        self._push("Place")
-        l = ez.new_layer("pixel", Path(path).stem, 1, 1)
-        l.pop("image", None)
-        k = min(1.0, self.doc.w * 0.8 / img.width(), self.doc.h * 0.8 / img.height())
-        place = more.smart_place(img, (self.doc.w - img.width()) / 2, (self.doc.h - img.height()) / 2)
-        place.update(sx=k, sy=k)
-        l.update(kind="smart", source=img, place=place, sfilters=[])
-        self._insert(l)
-        self._refresh()
+        drop.place(self, [(Path(path).stem, img.convertToFormat(ez.FMT))])
+
+    @Slot("QStringList")
+    def addPictures(self, paths: list) -> None:
+        """Files dropped on the picture that's open: a layer each."""
+        drop.add_pictures(self, list(paths))
+
+    @Slot(str)
+    def openDropped(self, path: str) -> None:
+        drop.open_dropped(self, path)
 
     @Slot(int)
     def toggleSmartFilter(self, k: int) -> None:
