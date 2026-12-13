@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A stand-in for Perforce's p4 command, for the tests (installed as `p4` in a folder put first on PATH). It keeps
 a depot and the workspaces in one JSON file (FAKE_P4) and answers the commands huginn_vcs.py uses the way p4 does:
-with -G, one marshalled dictionary per record, bytes keys and values, errors as {code: error, data}. Who's asking
+with -ztag -Mj, one JSON object per line. The old -G format is available for baseline tests. Who's asking
 comes from P4USER and P4CLIENT; each client has a root folder on disk. Checked-in files are left read-only, as p4
 leaves them; checking one out makes it writable; a file type with +l can be open by one person at a time.
 
@@ -27,7 +27,14 @@ def save(st):
 
 
 def emit(rec):
-    sys.stdout.buffer.write(marshal.dumps({k.encode(): (v if isinstance(v, bytes) else str(v).encode()) for k, v in rec.items()}))
+    if sys.argv[1:2] == ["-G"]:
+        sys.stdout.buffer.write(marshal.dumps({k.encode(): (v if isinstance(v, bytes) else str(v).encode()) for k, v in rec.items()}))
+    else:
+        fields = {k: str(v) for k, v in rec.items() if k != "code"}
+        for key in ("severity", "generic", "level"):
+            if key in fields:
+                fields[key] = int(fields[key])
+        print(json.dumps(fields))
 
 
 def error(msg):
@@ -96,8 +103,7 @@ def fstat_rec(st, d):
 
 
 def main(argv):
-    raw = argv[:1] == ["-G"]
-    args = argv[1:] if raw else argv
+    args = argv[2:] if argv[:2] == ["-ztag", "-Mj"] else argv[1:] if argv[:1] == ["-G"] else argv
     st = load()
     cmd, rest = args[0], args[1:]
     me = ws(st)

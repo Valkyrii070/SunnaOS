@@ -13,19 +13,19 @@ Perforce (Helix Core)
     from perforce.com); when it's there, a folder inside a Perforce workspace is recognised (`p4 info`) and its files
     work as Perforce expects: read-only until checked out, checked out when you start changing them, a file someone
     has open exclusively said so, changelists submitted with a description, synced, reverted, reconciled. Spoken to
-    with `p4 -G` (records as Python marshal, so nothing is parsed out of words meant for people).
+    with `p4 -ztag -Mj` (one JSON object per line).
 
 Both: whoever has a file (locked in LFS, opened in Perforce) is said in Forge's status bar and its Changes panel,
 and as a small lock on the file in Files. Changing a file checks it out or locks it first, when that's allowed
 ("Claim files when you start changing them", on by default).
 """
-import io
 import json
-import marshal
 import os
 import re
+import selectors
 import shutil
 import subprocess
+import time
 from fnmatch import fnmatch
 from pathlib import Path
 
@@ -273,39 +273,85 @@ def p4_installed() -> bool:
     return bool(shutil.which("p4"))
 
 
-def _text(v):
-    return v.decode("utf-8", "replace") if isinstance(v, bytes) else v
+_P4_OUTPUT_LIMIT = 16 * 1024 * 1024
+_P4_LINE_LIMIT = 64 * 1024
+_P4_RECORD_LIMIT = 50_000
 
 
-def parse_marshal(data: bytes) -> list:
-    """`p4 -G` writes one marshalled dictionary per record (bytes keys and values): [dict of str]."""
-    out, stream = [], io.BytesIO(data)
-    while stream.tell() < len(data):
+def _p4_capture(cwd: Path, args: tuple, timeout: int) -> tuple:
+    """Drain both pipes within a shared byte limit and deadline."""
+    env = dict(os.environ, PWD=str(cwd))
+    with subprocess.Popen(["p4", "-ztag", "-Mj", *args], cwd=str(cwd), stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env) as proc:
         try:
-            rec = marshal.load(stream)
-        except (EOFError, ValueError, TypeError):
-            break
-        if isinstance(rec, dict):
-            out.append({_text(k): _text(v) for k, v in rec.items()})
-    return out
+            deadline = time.monotonic() + timeout
+            output, errors = bytearray(), bytearray()
+            with selectors.DefaultSelector() as streams:
+                streams.register(proc.stdout, selectors.EVENT_READ, output)
+                streams.register(proc.stderr, selectors.EVENT_READ, errors)
+                while streams.get_map():
+                    ready = streams.select(max(0, deadline - time.monotonic()))
+                    if time.monotonic() >= deadline:
+                        raise subprocess.TimeoutExpired(proc.args, timeout)
+                    for key, _ in ready:
+                        chunk = os.read(key.fd, 65536)
+                        if not chunk:
+                            streams.unregister(key.fileobj)
+                            continue
+                        key.data.extend(chunk)
+                        if len(output) + len(errors) > _P4_OUTPUT_LIMIT:
+                            raise ValueError("Perforce sent too much output.")
+            return proc.wait(timeout=max(0, deadline - time.monotonic())), output, errors
+        finally:
+            if proc.poll() is None:
+                proc.kill()
 
 
-def p4(cwd: Path, *args, stdin: bytes = None, timeout: int = 60) -> tuple:
-    """Run `p4 -G args` in cwd (so P4CONFIG files are found): (records, why it failed or "")."""
+def _p4_records(output: bytearray) -> tuple:
+    records, error, start = [], "", 0
+    while start < len(output):
+        end = output.find(b"\n", start, start + _P4_LINE_LIMIT + 1)
+        if end < 0:
+            raise ValueError("Perforce sent an incomplete or oversized record.")
+        line = output[start:end].decode("utf-8", "replace")
+        start = end + 1
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        if not isinstance(row, dict):
+            raise ValueError("Perforce sent an invalid record.")
+        for key, value in row.items():
+            if key in ("severity", "generic", "level") and type(value) is int:
+                value = row[key] = str(value)
+            if not isinstance(value, str) or "\0" in key or "\0" in value:
+                raise ValueError("Perforce sent an invalid record.")
+            key.encode("utf-8")
+            value.encode("utf-8")
+        if row.get("severity") in ("2", "3", "4"):
+            error = row.get("data", "").strip()[:300] or "Perforce said no."
+        else:
+            if len(records) >= _P4_RECORD_LIMIT:
+                raise ValueError("Perforce sent too many records.")
+            records.append(row)
+    return records, error
+
+
+def p4(cwd: Path, *args, timeout: int = 60) -> tuple:
+    """Run Perforce in cwd with tagged JSON text output: (records, why it failed or "")."""
     if not p4_installed():
         return [], "Perforce's p4 command isn't installed."
-    env = dict(os.environ, PWD=str(cwd))
     try:
-        got = subprocess.run(["p4", "-G", *args], cwd=str(cwd), input=stdin, capture_output=True, timeout=timeout, env=env)
-    except (OSError, subprocess.SubprocessError) as e:
+        status, output, stderr = _p4_capture(cwd, args, timeout)
+        records, error = _p4_records(output)
+    except (json.JSONDecodeError, RecursionError, UnicodeError):
+        return [], "Perforce sent an invalid record."
+    except (OSError, subprocess.SubprocessError, ValueError) as e:
         return [], str(e)[:300]
-    recs = parse_marshal(got.stdout)
-    errors = [r.get("data", "").strip() for r in recs if r.get("code") == "error"]
-    if errors:
-        return [r for r in recs if r.get("code") != "error"], errors[-1][:300]
-    if got.returncode != 0 and not recs:
-        return [], (got.stderr.decode("utf-8", "replace").strip() or "Perforce said no.")[:300]
-    return recs, ""
+    if status and not error:
+        error = stderr[:1024].decode("utf-8", "replace").strip()[:300] or "Perforce said no."
+        if "-Mj" in error and "option" in error.lower():
+            error = "Perforce's p4 command is too old to read its replies safely."
+    return records, error
 
 
 def p4_info(root: Path):
@@ -321,7 +367,7 @@ def p4_info(root: Path):
         return None
     try:
         inside = str(root.resolve()).startswith(str(Path(croot).resolve()).rstrip("/") + "/") or root.resolve() == Path(croot).resolve()
-    except OSError:
+    except (OSError, RuntimeError):
         inside = False
     if not inside:
         return None
