@@ -239,3 +239,25 @@ Long-term projects, agreed in outline and not queued. Nobody starts one of these
 |---|---|---|---|
 | 85 | **Native Mod Manager (Sunna Mods):** a PySide6/QML native replacement for Vortex, as a separate GPL-3.0 app. Built from scratch, borrowing Vortex's logic and using libloot and the Nexus Mods API; not a fork of Vortex's Electron app, and no Wine wrappers (decided 2026-12-12). | Must handle archive extraction, symlink deployment, and LOAD order sorting using libloot. | planned for future, blocked by core OS stabilization |
 | 86 | **Wallpaper Engine replacement:** animated wallpapers, built natively into Sunna OS. | Renders video and WebGL wallpapers directly to the compositor. | planned for future, not queued |
+
+## Look and keyboard use (the UI audit's High findings)
+
+From `docs/ui_audit.md` (2026-12-13, 42 findings; made by reading the code, nothing was run). These are its 14 High findings, U01 to U14.
+The 18 Medium and 10 Low ones stay in the report until these are done. Nothing should look redesigned.
+
+| # | What's wrong (plain English) | How I'll know it works | Status |
+|---|---|---|---|
+| 138 | U01: "good" is four different greens and "careful" five different ambers, because screens can't reach the shared colours. Several are hard to read in light mode. | One green and one amber everywhere, readable in light, dark and high contrast. | in progress (Queue 9, Claude) |
+| 139 | U02: a second, hand-typed red is used beside the theme's real red in about 45 places. | One red for danger, recording and close, which follows light, dark and high contrast. | in progress (Queue 9, Claude) |
+| 140 | U03: the dimming behind pop-ups is copied app by app, in different strengths; Phone's lightens in dark mode. | Every pop-up dims the same way, and Reduce Transparency changes them together. | in progress (Queue 9, Claude) |
+| 141 | U04: the realms' colours are copied into the sign-in screen, its settings page, the wallpaper maker, the Installer and Clips, so they drift when a realm changes. | Changing a realm's colour in the design file changes it in all of them. | in progress (Queue 9, Claude) |
+| 142 | U05: words and icons on coloured buttons have hand-picked colours, so some are hard to read on bright accents. | Text on a coloured button is readable in every realm, light and dark. | in progress (Queue 9, Claude) |
+| 143 | U06: whole lists in Calendar, Books, Clock, Contacts, Maps, Podcasts, the file chooser and more work only with a mouse. | They can be reached and used with the keyboard and a screen reader; the mouse works as before. | in progress (Queue 9, Claude) |
+| 144 | U07: the Installer's lists and buttons work only with a mouse. | Every step can be done with the keyboard alone, and nothing starts the installation by surprise. | in progress (Queue 9, Claude) |
+| 145 | U08: the design file's gaps aren't used by any screen and miss the common ones. | The file has the gaps really used, and the shared parts take them from it. | in progress (Queue 9, Claude) |
+| 146 | U09: text sizes are typed by hand everywhere, so similar text differs between apps and can't be resized in one place. | The shared parts take their text sizes from the design file. | in progress (Queue 9, Claude) |
+| 147 | U10: the design file's corner sizes aren't the ones on screen. | The file has the real corner sizes, and the shared parts use them. | in progress (Queue 9, Claude) |
+| 148 | U11: Feeds and Fonts have colours of their own that high contrast can't reach. | High contrast works in both. | in progress (Queue 9, Claude) |
+| 149 | U12: the coloured tiles in Settings have one shade for light and dark. | Each tile keeps its colour, with a light and a dark version, and its icon is readable. | in progress (Queue 9, Claude) |
+| 150 | U13: Forge's notebooks and Tempo's export list ask for a colour and a font that don't exist. | Both use real ones, and a test catches such names. | in progress (Queue 9, Claude) |
+| 151 | U14: in Lookout, Music and Archives a second click area covers the shared button, so mouse and keyboard can behave differently. | One click path; click, double-click and right-click work as before. | in progress (Queue 9, Claude) |
