@@ -21,7 +21,7 @@ from PySide6.QtCore import (Property, QFileSystemWatcher, QMimeData, QMimeDataba
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 
 from huginn_app_core import (_rm, _uid, copy_stat, DATA_HOME, file_kind, free_name, fsync_dir, fsync_file, human_size,
-                             IMAGES, move_to_trash, natural, send_by_mail, trash_home, trash_items, VIDEO)
+                             IMAGES, move_to_trash, natural, same_drive, send_by_mail, trash_home, trash_items, VIDEO)
 from huginn_app_documents import TEXT_LIMIT, TEXT_SUFFIXES
 from huginn_app_thumbs import OFFICE_THUMBS
 
@@ -1401,7 +1401,7 @@ class Files(QObject):
         """Would a plain drop move (same drive) or copy (another drive)? Holding Ctrl always copies."""
         paths = self._as_paths(things)
         try:
-            return dest == TRASH or all(os.lstat(p).st_dev == os.stat(dest).st_dev for p in paths)
+            return dest == TRASH or all(same_drive(p, dest) for p in paths)
         except OSError:
             return False
 

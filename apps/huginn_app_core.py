@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -64,6 +65,15 @@ def mount_of(path: Path) -> Path:
     while path.parent != path and not os.path.ismount(path):
         path = path.parent
     return path
+
+
+def same_drive(path, folder) -> bool:
+    """Whether `path` can be moved into `folder` without being copied. A file answers for the folder it's in: on the live
+    system (overlayfs) a file has another st_dev than the folders around it, though they are on one drive."""
+    info = os.lstat(path)
+    if not stat.S_ISDIR(info.st_mode):
+        info = os.stat(Path(path).parent)
+    return info.st_dev == os.stat(folder).st_dev
 
 
 def _uid() -> int:
@@ -193,7 +203,7 @@ def move_to_trash(path: str) -> None:
     (home / "files").mkdir(parents=True, exist_ok=True)
     (home / "info").mkdir(parents=True, exist_ok=True)
     bin_dir, top = home, None
-    if os.lstat(src).st_dev != os.stat(home).st_dev:       # on another drive: use that drive's own trash, so nothing is copied
+    if not same_drive(src, home):                          # on another drive: use that drive's own trash, so nothing is copied
         try:
             top = mount_of(src.parent)
             bin_dir = top / f".Trash-{_uid()}"

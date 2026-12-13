@@ -4,11 +4,14 @@ mouse again afterwards. With no screen a drag ends as soon as it begins: what it
     QT_QPA_PLATFORM=offscreen python3 scripts/tests/files_drag_test.py .
 """
 import os
+import stat
 import sys
 import tempfile
 import time
 import traceback
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 if os.geteuid() == 0:
     sys.exit("run this as an ordinary user")
@@ -21,6 +24,7 @@ from PySide6.QtCore import QCoreApplication, QPoint, Qt, QTimer, QUrl, qInstallM
 from PySide6.QtQml import QQmlExpression, qmlContext  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 import huginn_app as ha  # noqa: E402
+import huginn_app_core  # noqa: E402
 
 failures, complaints, finished = [], [], []
 qInstallMessageHandler(lambda _kind, _where, said: complaints.append(said) if ".qml" in said else None)
@@ -91,8 +95,33 @@ def checks(engine):
     pull(spot("b & c.txt"))
     check("a selection goes out together", offered and sorted(offered[0][0]) == sorted([address("a.txt"), address("b & c.txt")]), offered)
     check("nothing was moved by that", sorted(p.name for p in folder.iterdir()) == ["a.txt", "b & c.txt"])
+    live_system(run)
     check("no QML complaints", not complaints, complaints[:5])
     finished.append(True)
+
+
+def live_system(run):
+    """There a file's st_dev isn't that of the folders around it: every drag in Files copied, and a short one made "a copy.txt"."""
+    really = {"lstat": os.lstat, "stat": os.stat}
+
+    def seen(kind):
+        def look(path, *args, **named):
+            info = really[kind](path, *args, **named)
+            if stat.S_ISDIR(info.st_mode):
+                return info
+            return SimpleNamespace(**{part: getattr(info, part) for part in dir(info) if part.startswith("st_")} | {"st_dev": info.st_dev + 1})
+        return look
+
+    other = folder / "Other"
+    other.mkdir()
+    things = f"['{folder / 'a.txt'}', '{other}']"
+    with mock.patch.object(os, "lstat", seen("lstat")), mock.patch.object(os, "stat", seen("stat")):
+        check("on the live system too, a drag on one drive moves", run(f"Backend.dropMoves({things}, '{home}')") is True)
+        with mock.patch.object(huginn_app_core, "mount_of", side_effect=OSError("another drive")) as looked_for_another:
+            huginn_app_core.move_to_trash(folder / "a.txt")
+        check("…and the Trash is the one at home", not looked_for_another.called and (home / "data/Trash/files/a.txt").is_file())
+    if Path("/dev/shm").is_dir() and os.stat("/dev/shm").st_dev != os.stat(home).st_dev:
+        check("to another drive it copies", run(f"Backend.dropMoves({things}, '/dev/shm')") is False)
 
 
 def go(engine):
