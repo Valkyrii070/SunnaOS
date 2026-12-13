@@ -284,7 +284,7 @@ isn't built inside an app.
 
 | Need | The one to use |
 |---|---|
-| Open a file, choose a folder | `Picker` in QML (`huginn_picker.py`), which asks the desktop portal (`huginn_portal.py`). Saving through it is still to be added (`docs/product_plan.md`) |
+| Open a file, choose a folder, ask where to save | `Picker` in QML (`huginn_picker.py`: `open`, `openMany`, `openFolder`, `save`), which asks the desktop portal (`huginn_portal.py`). `save` writes nothing: the app does, through `huginn_store`, to exactly the path it gets |
 | Pick a colour off the screen | The portal's `PickColor` |
 | Copy and paste, and the history | The system clipboard; `huginn_clipboard.py` keeps the history |
 | A picture of the screen | Screenshot, or the portal's `Screenshot` for an app that needs one |

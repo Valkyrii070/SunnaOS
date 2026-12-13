@@ -6421,3 +6421,15 @@ A JPEG or PNG is kept in a document as it was, unless it's on its side or larger
 details, including where it was taken, and whoever gets the document gets those too.
 
 Tested offscreen in WSL. Not tested: a drag between two real windows, and opening the Excel file in Excel itself.
+
+## Integration wave: one Save window for the apps (2026-12-13)
+
+`Picker.save` asks where to save in the desktop's own Save window, as `Picker.open` does for opening. It writes nothing. The
+answer comes from another program, so it's checked: one whole path on this computer, to a file or a free name in a folder
+that's there; not a web address, folder, device or pipe. A name typed without an ending gets the chosen kind's. If that would be
+a file already there, the window opens again with the whole name and asks.
+
+The Save window's own "Replace it?" could be answered after the name or folder had changed, and then replaced a file nobody
+was asked about. The question goes away now when either changes, and Replace only takes the file it asked about.
+
+Tested offscreen in WSL (`picker_save_test`, `replace_ask_test`). Not tested: a real session with the portal running.
