@@ -85,6 +85,7 @@ easel_round8_test
 easel_round9_test
 easel_subject_test
 everyday_round1_test
+feeds_public_addresses_test
 files_settings_test
 files_unlock_background_test
 fuzz_round3_test
@@ -104,6 +105,7 @@ look_safe_save_test
 mail_search_test
 maps_books_save_test
 maps_locate_test
+media_export_safe_test
 messages_services_test
 moves_backup_durable_test
 music_albums_test

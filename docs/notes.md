@@ -6370,3 +6370,18 @@ Checked: in live virtual machines from the 6 December image with the new session
 reading a password, signing out and in, a bus that never answers, the lock screen's password check. The packing on a tiny
 image, and its options with Ubuntu 26.04's squashfs-tools. Not checked: a whole image built from `dev`, an installed
 computer, a real restart, real Steam, real hardware.
+
+## One set of colours, safer exports, and feeds that can't reach the home network (2026-12-13)
+
+- **Colours** (backlog 138-140, 142): danger, warnings, good news, the dark behind a sheet and words on a coloured button
+  come from `Theme.t` (`danger`, `caution`, `success`, `scrim`, and `onDanger`, `cautionText`, `successText` for words), so
+  they follow light, dark and high contrast. Colours that are content stay as they were: Git's marks, swatches, curves, map pins.
+  Settings' pages keep a fallback (`Theme.t.success || Theme.t.accent`), as a page can be newer than the program showing it.
+- **Exports** (110): Writer, Sheets, Slides, Clips, Flipbook and Tempo write an export beside the old one, check that it isn't
+  empty, and only then replace it. A set of files is finished completely before the first is replaced.
+- **Feeds** (121): each address, and each one it redirects to, is looked up once, checked, and that same address is
+  connected to. A private address works only when the person typed it. Feeds connects directly, so a proxy set in the
+  system isn't used. Episodes are checked too, but the sound player then makes its own connection.
+
+Checked here (Ubuntu 24.04 in WSL, offscreen): the areas' suites, the theme tests and the smoke test of every app. Not
+checked: exports on a full disk or cut short by a power cut, real home networks and feeds, visible windows.

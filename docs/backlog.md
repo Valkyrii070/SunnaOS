@@ -188,7 +188,7 @@ F47–F76, not queued yet. Some may already be partly fixed by later work, so ch
 |---|---|---|---|
 | 108 | F47: Office and Forge check whether another program changed a file, then save a moment later; a change made in between is still overwritten. | The check happens as part of the save. | open |
 | 109 | F48: frequent automatic saves (Office, Clips, Flipbook, Notes, Tempo and others) run where you type, so large files can stutter. | Automatic saves run in the background, in order; Notes keeps a recovery copy if saving keeps failing. | open |
-| 110 | F49: exporting over an earlier export destroys the good copy before the new one is finished. | The new export replaces the old one only when it's complete. | in progress (Queue 10, Antigravity). Writer, Sheets and Slides done (76d6458); Clips, Flipbook and Tempo next. |
+| 110 | F49: exporting over an earlier export destroys the good copy before the new one is finished. | The new export replaces the old one only when it's complete. | done (76d6458, 3175169) |
 | 111 | F50: damaged alarms, dock preferences, calculator history or recent files read as empty, and the emptiness is then saved. | The damaged file is kept and reported, and nothing is wiped. | done (e009872). 24 checks, offscreen. Clock, Calculator and Settings don't show the message on screen yet: it goes to the log. |
 | 112 | F51: many failed saves say nothing (unsaved work in Forge, mail drafts, Clock changes, sign-in tokens and more). | You're told once when a save fails, and what's on screen isn't lost. | open |
 | 113 | F52: about 30 small settings and state files still skip the safe save. | They all use it, a few files at a time. | open |
@@ -199,7 +199,7 @@ F47–F76, not queued yet. Some may already be partly fixed by later work, so ch
 | 118 | F57: some private files (mail, clipboard, weather places, container settings, sign-in pictures) are made readable first and locked down afterwards. | They're private from the first byte. | open |
 | 119 | F58: some downloads have no size limit, and Feeds quietly cuts off long ones. | Too-large downloads stop with a clear message. | open |
 | 120 | F59: some AI, speech, Godot and Proton downloads are checked only against a fingerprint from the same place they came from. | Fingerprints are written in the source, or you're told it can't be checked. | open |
-| 121 | F60: a malicious feed can make Sunna OS contact devices on your home network. | Feed addresses can't reach private addresses. | in progress (Queue 10, Codex) |
+| 121 | F60: a malicious feed can make Sunna OS contact devices on your home network. | Feed addresses can't reach private addresses. | done (773a05e) |
 | 122 | F61: the AI sign-in accepts any code sent to it on this computer, so it could be tied to someone else's account. | It only accepts the answer to its own request, as Mail does. | done (d5a835e). Tested with a stand-in for the browser, not a real OpenRouter account. |
 | 123 | F62: remote desktop passwords and an AI server token can be seen in the list of running programs; new servers are trusted without asking. | Secrets never appear there, and you confirm a new server's fingerprint first. | open |
 | 124 | F63: some desktop controls don't check which program is asking; a phone remote can type at the lock screen. | Each request is checked, and the lock screen refuses phone input. | open (partly compositor) |
@@ -247,11 +247,11 @@ The 18 Medium and 10 Low ones stay in the report until these are done. Nothing s
 
 | # | What's wrong (plain English) | How I'll know it works | Status |
 |---|---|---|---|
-| 138 | U01: "good" is four different greens and "careful" five different ambers, because screens can't reach the shared colours. Several are hard to read in light mode. | One green and one amber everywhere, readable in light, dark and high contrast. | in progress (Queue 9, Claude) |
-| 139 | U02: a second, hand-typed red is used beside the theme's real red in about 45 places. | One red for danger, recording and close, which follows light, dark and high contrast. | in progress (Queue 9, Claude) |
-| 140 | U03: the dimming behind pop-ups is copied app by app, in different strengths; Phone's lightens in dark mode. | Every pop-up dims the same way, and Reduce Transparency changes them together. | in progress (Queue 9, Claude) |
+| 138 | U01: "good" is four different greens and "careful" five different ambers, because screens can't reach the shared colours. Several are hard to read in light mode. | One green and one amber everywhere, readable in light, dark and high contrast. | done (4627378, c6ed31b) |
+| 139 | U02: a second, hand-typed red is used beside the theme's real red in about 45 places. | One red for danger, recording and close, which follows light, dark and high contrast. | done (a90982b, 4627378, c6ed31b) |
+| 140 | U03: the dimming behind pop-ups is copied app by app, in different strengths; Phone's lightens in dark mode. | Every pop-up dims the same way, and Reduce Transparency changes them together. | done (a90982b, 4627378, c6ed31b) |
 | 141 | U04: the realms' colours are copied into the sign-in screen, its settings page, the wallpaper maker, the Installer and Clips, so they drift when a realm changes. | Changing a realm's colour in the design file changes it in all of them. | in progress (Queue 9, Claude) |
-| 142 | U05: words and icons on coloured buttons have hand-picked colours, so some are hard to read on bright accents. | Text on a coloured button is readable in every realm, light and dark. | in progress (Queue 9, Claude) |
+| 142 | U05: words and icons on coloured buttons have hand-picked colours, so some are hard to read on bright accents. | Text on a coloured button is readable in every realm, light and dark. | done (a90982b, 4627378, c6ed31b) |
 | 143 | U06: whole lists in Calendar, Books, Clock, Contacts, Maps, Podcasts, the file chooser and more work only with a mouse. | They can be reached and used with the keyboard and a screen reader; the mouse works as before. | in progress (Queue 9, Claude) |
 | 144 | U07: the Installer's lists and buttons work only with a mouse. | Every step can be done with the keyboard alone, and nothing starts the installation by surprise. | in progress (Queue 9, Claude) |
 | 145 | U08: the design file's gaps aren't used by any screen and miss the common ones. | The file has the gaps really used, and the shared parts take them from it. | done (dcef8c5) |
