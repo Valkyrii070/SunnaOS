@@ -40,6 +40,9 @@ GlassWindow {
     function edit() { if (pic && Backend.canEdit) Backend.beginEdit(pic.path) }
     function trashPicture() { if (pic) asking = pic }
     function details() { if (pic) showInfo = !showInfo }
+    function copyPicture() { if (pic && !Backend.editing) Backend.copyPicture(pic.path) }
+    Shortcut { sequences: [StandardKey.Copy]; enabled: !!win.pic && win.asking === null; onActivated: win.copyPicture() }
+    DragOut { id: dragger; shelf: Backend.dragShelf; onTrouble: function (why, bad) { toast.say(why, bad) } }
     Timer { id: hide; interval: 5000; onTriggered: win.notice = "" }
     // A slideshow: the pictures showing, one after another, full screen with nothing over them. Any key but the arrows
     // and Space, or a click, ends it.
@@ -59,7 +62,10 @@ GlassWindow {
             if (Backend.editing || e.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) return
             var k = e.key
             if (win.slideshow && k !== Qt.Key_Left && k !== Qt.Key_Right && k !== Qt.Key_Space) { win.toggleSlideshow(); e.accepted = true; return }
-            if (!win.pic) { if (k === Qt.Key_Space && win.shown.length) win.toggleSlideshow(); else return; e.accepted = true; return }
+            if (!win.pic) { if (k === Qt.Key_Space && win.shown.length) win.toggleSlideshow()
+                else if ((k === Qt.Key_Return || k === Qt.Key_Enter) && win.shown.length && !win.choosing) win.viewing = 0      // (from there the arrows reach the rest)
+                else return
+                e.accepted = true; return }
             if (k === Qt.Key_Right || k === Qt.Key_Down || k === Qt.Key_PageDown) win.nextPicture()
             else if (k === Qt.Key_Left || k === Qt.Key_Up || k === Qt.Key_PageUp) win.previousPicture()
             else if (k === Qt.Key_Home) win.viewing = 0
@@ -88,6 +94,7 @@ GlassWindow {
             Seg { icon: "rotate"; tip: "Rotate"; onClicked: Backend.rotate(win.pic.path, 90) }
             Seg { icon: "star"; tip: win.pic && win.pic.fav ? "Remove from favourites" : "Add to favourites"; on: !!win.pic && win.pic.fav
                 onClicked: { var n = win.shown.length; Backend.toggleFavourite(win.pic.path); if (win.shown.length < n && win.viewing >= win.shown.length) win.viewing = win.shown.length - 1 } }
+            Seg { icon: "copy"; tip: "Copy (Ctrl+C), or drag the picture itself to a folder or another app"; onClicked: win.copyPicture() }
             Seg { icon: "mail"; tip: "Send by Mail"; onClicked: Backend.sendByMail(win.pic.path) }
             Seg { icon: "info"; tip: "Details"; on: win.showInfo; onClicked: win.showInfo = !win.showInfo }
             Seg { icon: "trash"; tip: "Move to Trash"; danger: true; onClicked: win.asking = win.pic }
@@ -154,8 +161,9 @@ GlassWindow {
                     Rectangle { visible: modelData.fav; x: 8; y: 8; width: 24; height: 24; radius: 12; color: "#B3000000"; Glyph { anchors.centerIn: parent; name: "star"; size: 13; ink: "#FFFFFF" } }
                     Rectangle { visible: !!modelData.edited; x: parent.width - 32; y: 8; width: 24; height: 24; radius: 12; color: "#B3000000"; Glyph { anchors.centerIn: parent; name: "sliders"; size: 13; ink: "#FFFFFF" } }
                     Rectangle { anchors.fill: parent; radius: 10; color: "transparent"; border.width: hit.containsMouse ? 2 : 0; border.color: Theme.t.accent }
-                    MouseArea { id: hit; anchors.fill: parent; hoverEnabled: true
-                        onClicked: { var r = parent.mapToItem(viewer.parent, 0, 0); win.growRect = Qt.rect(r.x, r.y, parent.width, parent.height); win.viewing = index } } } } } }
+                    DragOut.Grip { id: hit; anchors.fill: parent; hoverEnabled: true
+                        out: dragger; ask: function (ticket) { Backend.dragOut(ticket, modelData.path) }
+                        onTapped: { var r = parent.mapToItem(viewer.parent, 0, 0); win.growRect = Qt.rect(r.x, r.y, parent.width, parent.height); win.viewing = index } } } } } }
     GrowFrom { id: viewer; visible: shown && !Backend.editing; anchors { fill: parent; topMargin: 58 }
         readonly property var pic: win.pic || win.lastPic
         property var pending: null
@@ -166,6 +174,9 @@ GlassWindow {
             property int stamp: Backend.stamp; onStampChanged: { var u = source; source = ""; source = u }
             onStatusChanged: if (status === Image.Ready || status === Image.Error) viewer.go() }
         MouseArea { anchors.fill: parent; onWheel: function (w) { win.zoom = Math.max(1, Math.min(6, win.zoom * (w.angleDelta.y > 0 ? 1.15 : 0.87))) } onDoubleClicked: win.zoom = win.zoom > 1 ? 1 : 2 }
+        DragOut.Grip { anchors.centerIn: big; width: big.paintedWidth * win.zoom; height: big.paintedHeight * win.zoom; visible: !!win.pic
+            out: dragger; tile: big; ask: function (ticket) { Backend.dragOut(ticket, win.pic.path) }
+            onDoubleClicked: win.zoom = win.zoom > 1 ? 1 : 2 }
         Repeater { model: [[-1, "back"], [1, "forward"]]
             Pressable { required property var modelData; visible: win.viewing + modelData[0] >= 0 && win.viewing + modelData[0] < win.shown.length
                 width: 40; height: 40; radius: 20; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border; anchors.verticalCenter: parent.verticalCenter

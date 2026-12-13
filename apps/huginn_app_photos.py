@@ -9,8 +9,10 @@ import subprocess
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import Property, QFileSystemWatcher, QObject, QStandardPaths, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import Property, QFileSystemWatcher, QMimeData, QObject, QStandardPaths, QTimer, QUrl, Signal, Slot
+from PySide6.QtGui import QGuiApplication, QImageReader
 
+import huginn_dragout
 from huginn_app_core import (DATA_HOME, free_name, human_size, IMAGES, move_to_trash, said_place, send_by_mail,
                              without_place)
 
@@ -46,6 +48,7 @@ class Photos(QObject):
         self._load_state()
         self._session, self._version, self._saving = None, 0, False
         self._call.connect(lambda fn: fn())
+        self._drag_shelf = huginn_dragout.Shelf(self, demo)
         try:
             import huginn_photoedit
             self._pe = huginn_photoedit
@@ -103,6 +106,33 @@ class Photos(QObject):
         except ValueError:
             return ""
         return parts[0] if parts else ""
+
+    # ---------------------------------------------------------------- to other apps: dragged there, or copied and pasted
+    dragShelf = Property(QObject, lambda self: self._drag_shelf, constant=True)
+
+    @Slot(int, str)
+    def dragOut(self, ticket: int, path: str) -> None:
+        self._drag_shelf.lend(ticket, path)
+
+    @Slot(str)
+    def copyPicture(self, path: str) -> None:
+        """Copy the picture: the file, for Files and the like, and what's in it, for apps that paste pictures."""
+        def work():
+            image = QImageReader(path)
+            image.setAutoTransform(True)
+            picture = image.read()
+            self._call.emit(lambda: self._copied(path, picture))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _copied(self, path: str, picture) -> None:
+        if picture.isNull():
+            self.failed.emit("That picture couldn't be copied.")
+            return
+        data = QMimeData()
+        data.setUrls([QUrl.fromLocalFile(path)])
+        data.setImageData(picture)
+        QGuiApplication.clipboard().setMimeData(data)
+        self.said.emit("Copied. Paste it in a folder or another app.")
 
     @Slot(str)
     def sendByMail(self, path: str) -> None:
