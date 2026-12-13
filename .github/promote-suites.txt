@@ -125,11 +125,13 @@ phone_test
 photoedit_safe_test
 photos_drag_test
 photos_json_safe_test
+picker_open_safe_test
 pinentry_test
 pk_test
 plain_text_test
 pointers_test
 portal_more_test
+press_rows_test
 preview_workfiles_safe_test
 promote_workflow_test
 save_helper_test
