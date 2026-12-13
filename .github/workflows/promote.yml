@@ -160,6 +160,7 @@ jobs:
   promote:                                     # the only job that can write, and it runs nothing from the commit
     needs: [check, suites]
     runs-on: ubuntu-24.04
+    environment: stable                        # (Settings › Environments: waits here until the required reviewer approves)
     permissions:
       contents: write
       actions: write                           # (to start CI on stable, below)
