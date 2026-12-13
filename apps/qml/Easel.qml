@@ -8,7 +8,8 @@ GlassWindow {
     id: win
     // A file dragged onto the window: a picture becomes a layer of the one that's open; a document of Easel's own kinds, or
     // anything when none is open, opens.
-    dropOpens: true
+    dropOpens: !dragger.dragging                        // (its own picture, on its way out, isn't for here)
+    DragOut { id: dragger; shelf: Backend.dragShelf; onTrouble: function (why, bad) { toast.say(why, bad) } }
     readonly property var documents: /\.(easel|ora|psd)$/i
     function addsLayers(paths) { return Backend.hasDoc && !paths.some(function (p) { return documents.test(p) }) }
     dropLabel: dropPaths.length && addsLayers(dropPaths) ? (dropPaths.length > 1 ? "Drop to add as layers" : "Drop to add as a layer") : ""
@@ -98,6 +99,7 @@ GlassWindow {
     Shortcut { sequence: "Ctrl+Shift+S"; enabled: win.sheet === "" && !Backend.batchState.on; onActivated: if (Backend.hasDoc) { win.startBrowse(""); win.open("save", { name: Backend.suggestedName() }) } }
     Shortcut { sequence: "Ctrl+E"; enabled: win.sheet === "" && !Backend.batchState.on; onActivated: if (Backend.hasDoc) { win.startBrowse(""); win.open("export", { name: Backend.suggestedName(), format: "png", quality: 0.9 }) } }
     Shortcut { sequences: [StandardKey.Copy]; enabled: win.keysFree && !win.textOpen; onActivated: Backend.copy(false) }
+    Shortcut { sequence: "Ctrl+Alt+C"; enabled: win.keysFree && !win.textOpen; onActivated: Backend.copyWhole() }
     Shortcut { sequences: [StandardKey.Cut]; enabled: win.keysFree && !win.textOpen; onActivated: Backend.copy(true) }
     Shortcut { sequences: [StandardKey.Paste]; enabled: win.keysFree && !win.textOpen; onActivated: Backend.paste() }
     Shortcut { sequences: [StandardKey.SelectAll]; enabled: win.keysFree && !win.textOpen; onActivated: Backend.selectAll() }
@@ -231,6 +233,8 @@ GlassWindow {
             Seg { icon: "folder"; tip: "Open (Ctrl+O)"; onClicked: { win.startBrowse(""); win.open("open") } }
             Seg { visible: Backend.hasDoc; icon: "download"; tip: "Save (Ctrl+S)"; onClicked: win.save(null) }
             Seg { visible: Backend.hasDoc; icon: "share"; tip: "Export (Ctrl+E)"; onClicked: { win.startBrowse(""); win.open("export", { name: Backend.suggestedName(), format: "png", quality: 0.9 }) } }
+            DragOut.Handle { visible: Backend.hasDoc; text: ""; tip: "Drag the picture to a folder or another app. A click copies all of it (Ctrl+Alt+C)"
+                out: dragger; ask: function (ticket) { Backend.dragOut(ticket) }; onClicked: Backend.copyWhole() }
             IslandGap { visible: Backend.hasDoc }
             Seg { visible: Backend.hasDoc; icon: "undo"; tip: "Undo (Ctrl+Z)" + (Backend.steps.length ? ": " + Backend.steps[Backend.steps.length - 1] : ""); enabled: Backend.canUndo; opacity: enabled ? 1 : 0.4; onClicked: Backend.undo() }
             Seg { visible: Backend.hasDoc; icon: "redo"; tip: "Redo (Ctrl+Shift+Z)"; enabled: Backend.canRedo; opacity: enabled ? 1 : 0.4; onClicked: Backend.redo() }

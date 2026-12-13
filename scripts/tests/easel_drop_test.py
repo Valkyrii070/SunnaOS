@@ -1,6 +1,7 @@
 """Easel: a picture dropped on its window becomes a layer, in one step of Undo, and a document of Easel's own kinds opens
-as before, with unsaved changes asked about first. Damaged and hostile files change nothing. What's dropped is handed to
-the page as GlassWindow does; a real drag from another app isn't proved here.
+as before, with unsaved changes asked about first. Damaged and hostile files change nothing. The whole picture is dragged
+out as a PNG by its Drag button, or copied. What's dropped is handed to the page as GlassWindow does, and with no screen a
+drag ends as soon as it begins: a real drag between two apps isn't proved here.
 
     QT_QPA_PLATFORM=offscreen python3 scripts/tests/easel_drop_test.py .
 """
@@ -19,8 +20,8 @@ os.environ.update(HOME=str(home), XDG_CONFIG_HOME=str(home / "config"), XDG_CACH
                   XDG_RUNTIME_DIR=str(home), QT_QPA_PLATFORM="offscreen", DBUS_SESSION_BUS_ADDRESS=f"unix:path={home}/none")
 ROOT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")
 sys.path[:0] = [ROOT + "/apps", ROOT + "/shell"]
-from PySide6.QtCore import QCoreApplication, QMimeData, QTimer, QUrl, qInstallMessageHandler  # noqa: E402
-from PySide6.QtGui import QColor, QColorSpace, QGuiApplication, QImage  # noqa: E402
+from PySide6.QtCore import QCoreApplication, QEvent, QMimeData, QPoint, QPointF, Qt, QTimer, QUrl, qInstallMessageHandler  # noqa: E402
+from PySide6.QtGui import QColor, QColorSpace, QGuiApplication, QImage, QMouseEvent  # noqa: E402
 from PySide6.QtQml import QQmlExpression, qmlContext  # noqa: E402
 import huginn_app as ha  # noqa: E402
 import huginn_easel as ez  # noqa: E402
@@ -132,6 +133,51 @@ def checks(engine):
     b.undo()
     drop("other.easel")
     check("with nothing unsaved it opens at once", b.docName == "other.easel", b.docName)
+
+    # out again: the whole picture, by its button
+    drop("red.png")
+    work, offered = run("dragger"), []
+    work.draggingChanged.connect(lambda: run("dragger.dragging") and offered.append(
+        (run('dragger.Drag.mimeData["text/uri-list"]'), run("dragger.Drag.supportedActions === Qt.CopyAction"), run("dropOpens"))))
+
+    def handle_at(item):
+        """The middle of the Drag button, in the window."""
+        if item.property("tile") is not None and item.metaObject().indexOfSignal("clicked()") >= 0 and item.property("visible"):
+            return item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint()
+        return next((at for at in map(handle_at, item.childItems()) if at is not None), None)
+
+    def pointer(kind, at):
+        """Posted, so it arrives by the event loop as a person's does. (QTest's own calls keep Python to themselves, and the
+        layers' small pictures, which are made in Python on another thread, would be waited for for ever.)"""
+        left, none = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
+        QCoreApplication.postEvent(root, QMouseEvent(kind, QPointF(at), QPointF(at), none if kind == QEvent.Type.MouseMove else left,
+                                                     none if kind == QEvent.Type.MouseButtonRelease else left, Qt.KeyboardModifier.NoModifier))
+        until(lambda: False, 0.02)
+
+    def pull():
+        offered.clear()
+        at = handle_at(root.contentItem())
+        pointer(QEvent.Type.MouseButtonPress, at)
+        for k in range(1, 6):
+            pointer(QEvent.Type.MouseMove, at + QPoint(0, 6 * k))
+        until(lambda: offered, 8)
+        pointer(QEvent.Type.MouseButtonRelease, at + QPoint(0, 30))
+        until(lambda: False, 0.1)
+        return QUrl(offered[0][0].strip()).toLocalFile() if len(offered) == 1 else ""
+    before = layers()
+    first = pull()
+    out = QImage(first)
+    check("dragged out by its button: a PNG of the whole picture, only to copy", Path(first).name == "other.png" and (out.width(), out.height()) == (60, 60)
+          and out.pixelColor(30, 30).name() == "#ff0000" and out.pixelColor(2, 2).name() == "#ffffff" and offered[0][1], (first, offered))
+    check("…which changes nothing here, and can't be dropped back on itself", layers() == before and offered and offered[0][2] is False, offered)
+    check("dragged again unchanged: the same file", pull() == first)
+    b.undo()
+    second = pull()
+    check("changed since: a new one, as it is now", second != first and QImage(second).pixelColor(30, 30).name() == "#ffffff", second)
+    QGuiApplication.clipboard().setText("before")
+    engine.rootContext().contextProperty("AppMenu").trigger("short:Ctrl+Alt+C")      # (sets that key's Shortcut off; QTest's keys: see pointer)
+    until(lambda: not QGuiApplication.clipboard().image().isNull())
+    check("without a mouse: Ctrl+Alt+C copies all of it", QGuiApplication.clipboard().image().width() == 60)
 
     b.closeDoc()
     said.clear()

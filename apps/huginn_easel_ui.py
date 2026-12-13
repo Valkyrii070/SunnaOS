@@ -21,6 +21,7 @@ from PySide6.QtQuick import QQuickImageProvider, QQuickPaintedItem
 
 import huginn_easel as ez
 import huginn_colour as hcolour
+from huginn_dragout import Shelf
 import huginn_easel_drop as drop
 import huginn_easel_more as more
 
@@ -107,6 +108,7 @@ class Easel(QObject):
     def __init__(self, demo: bool = False, target: str = ""):
         super().__init__()
         self._demo = demo
+        self.drag_shelf = Shelf(self, demo)                        # (what's dragged out of the window: huginn_easel_drop)
         self.doc = None
         # proofing (View › Proof Colours): the picture as it will come out on a press, a printer or another screen
         self._proof = {"on": False, "profile": "", "intent": "perceptual", "gamut": False, "paper": False}
@@ -183,6 +185,7 @@ class Easel(QObject):
             self.open(target)
 
     # ------------------------------------------------------------------ what the panels read
+    dragShelf = Property(QObject, lambda self: self.drag_shelf, constant=True)
     hasDoc = Property(bool, lambda self: self.doc is not None, notify=changed)
     docName = Property(str, lambda self: (Path(self.doc.path).name if self.doc and self.doc.path else "Untitled") if self.doc else "", notify=changed)
     docW = Property(int, lambda self: self.doc.w if self.doc else 0, notify=changed)
@@ -5182,6 +5185,14 @@ class Easel(QObject):
     def addPictures(self, paths: list) -> None:
         """Files dropped on the picture that's open: a layer each."""
         drop.add_pictures(self, list(paths))
+
+    @Slot(int)
+    def dragOut(self, ticket: int) -> None:
+        drop.drag_out(self, ticket)
+
+    @Slot()
+    def copyWhole(self) -> None:
+        drop.copy_whole(self)
 
     @Slot(str)
     def openDropped(self, path: str) -> None:

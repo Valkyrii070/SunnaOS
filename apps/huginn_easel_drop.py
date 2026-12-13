@@ -1,12 +1,16 @@
-"""Pictures brought into the picture that is open in Easel: dropped on the window, pasted as files, or placed.
+"""Pictures coming into Easel from other apps, and Easel's going out to them.
 
-Each becomes a smart object (a layer that keeps the picture as it was, however small it's shown), in the colours of the
+In: dropped on the window, pasted as files, or placed. Each becomes a smart object (a layer that keeps the picture as it was, however small it's shown), in the colours of the
 picture it joins. All that come at once are one step of Undo. They're read by huginn_dropin, which says what a file from
 anywhere has to be, on a thread: a big photo takes a second, and the window stays free meanwhile.
+
+Out: dragged by the Drag button, as a PNG of the whole picture, or copied whole.
 
 These are functions on the Easel object (huginn_easel_ui), which is big enough already.
 """
 import threading
+
+from PySide6.QtGui import QGuiApplication, QImage
 
 import huginn_colour
 import huginn_dropin
@@ -106,3 +110,52 @@ def open_dropped(easel, path: str) -> None:
             easel.said.emit(str(err), True)
             return
     easel.open(path)
+
+
+# ---------------------------------------------------------------- going out
+def _as_it_looks(easel):
+    """The open picture as it is on the screen now, to be worked on by a thread; None when none is open."""
+    if easel.doc is None:
+        return None
+    if easel._drag is not None:
+        easel._settle()                                           # (in the middle of a stroke: as far as it got)
+    if easel._xform is not None:
+        easel.applyTransform()
+    return easel.doc.still()
+
+
+def drag_out(easel, ticket: int) -> None:
+    """Have the whole picture written as a PNG for a drag, with its layers in one and its colour profile in it."""
+    still = _as_it_looks(easel)
+    if still is not None:
+        now = f"{easel._doc_key} {easel._sid} {still.state}"      # (the same until something in the picture changes)
+        easel.drag_shelf.put(ticket, now, f"{easel.suggestedName()}.png", still.export)
+
+
+def copy_whole(easel) -> None:
+    """Copy the whole picture, all its layers as one (Ctrl+C copies the layer, or what's selected on it)."""
+    still = _as_it_looks(easel)
+    if still is None:
+        return
+
+    def work() -> None:
+        try:
+            image = still.flattened()
+            if still.icc:                                         # (the clipboard has no room for a profile)
+                image = huginn_colour.to_srgb(image, still.icc)
+        except Exception:                                         # noqa: BLE001  (said below, as a picture that isn't there)
+            image = QImage()
+        try:
+            easel._call.emit(lambda: _copied(easel, image))
+        except RuntimeError:                                      # (Easel has closed meanwhile)
+            pass
+    threading.Thread(target=work, daemon=True, name="easel-copy").start()
+
+
+def _copied(easel, image) -> None:
+    if image.isNull():
+        easel.said.emit("The picture couldn't be copied.", True)
+        return
+    QGuiApplication.clipboard().setImage(image)
+    easel._copied_at = (0, 0)                                     # (pasted back, it goes where it was)
+    easel.said.emit("Copied the whole picture. Paste it in another app.", False)
