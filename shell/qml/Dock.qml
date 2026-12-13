@@ -305,7 +305,12 @@ Row {
         }
         DropArea {   // files dropped on a stack go into its folder
             anchors.fill: parent; keys: ["text/uri-list"]
-            onDropped: function (drop) { if (drop.hasUrls) { Stacks.dropInto(st.stack.folder, drop.urls); drop.accept() } }
+            onDropped: function (drop) {
+                if (!drop.hasUrls) return
+                var keep = !(drop.supportedActions & Qt.MoveAction)   // the app only lets it be copied: its own file stays
+                Stacks.dropInto(st.stack.folder, drop.urls, keep)
+                if (keep) drop.accept(Qt.CopyAction); else drop.accept()
+            }
             Rectangle { anchors.fill: parent; anchors.margins: -4; radius: 15; color: "transparent"; border.width: 2; border.color: Theme.t.accent; visible: parent.containsDrag }
         }
     }

@@ -6385,3 +6385,10 @@ computer, a real restart, real Steam, real hardware.
 
 Checked here (Ubuntu 24.04 in WSL, offscreen): the areas' suites, the theme tests and the smoke test of every app. Not
 checked: exports on a full disk or cut short by a power cut, real home networks and feeds, visible windows.
+
+## Integration wave: a copy-only drag is copied (2026-12-13)
+
+The desktop and the dock's stacks moved whatever was dropped on them, also when the app it came from only offered a copy. A
+photo dragged out of Photos would have left Pictures. Such a file is now copied, on a thread, and gets a number when its name
+is taken. Files from apps that allow a move still move. Checked offscreen with made-up drops on the desktop's page (the dock's
+tile has the same rule, not tried on its own); not checked: a real drag between two windows.

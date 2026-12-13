@@ -102,7 +102,7 @@ with TemporaryDirectory() as tmp:
         path.write_text("keep")
         (dest / path.name.upper()).write_text("existing")
         urls.append(QUrl.fromLocalFile(str(path)))
-    dock.dropInto(str(dest), urls)
+    dock.dropInto(str(dest), urls, False)
     assert len(notices) == 1 and len(notices[0][1].splitlines()) == 11
     assert notices[0][1].endswith("and 3 more")
     assert all(Path(url.toLocalFile()).read_text() == "keep" for url in urls)

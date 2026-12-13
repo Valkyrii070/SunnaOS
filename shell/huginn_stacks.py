@@ -236,8 +236,8 @@ def move_without_replace(source: Path, target: Path, *, copy_fallback: bool = Fa
                 raise
 
 
-def copy_then_remove(source: Path, target: Path) -> None:
-    """Copy to a private directory on the destination drive, then publish and remove."""
+def copy_without_replace(source: Path, target: Path) -> None:
+    """Copy to a private directory on the destination drive, then give the finished copy its name. The original stays."""
     saving = store()                              # locates the installed apps modules in the shell
     from huginn_app_core import copy_stat, fsync_dir
     source_info = {}
@@ -280,6 +280,11 @@ def copy_then_remove(source: Path, target: Path) -> None:
             raise OSError(errno.EAGAIN, "The original changed")
         move_without_replace(staging, target, copy_fallback=True)
         fsync_dir(target.parent)
+
+
+def copy_then_remove(source: Path, target: Path) -> None:
+    """A move to another drive."""
+    copy_without_replace(source, target)
     if source.is_dir() and not source.is_symlink():
         shutil.rmtree(source)
     else:
@@ -297,6 +302,15 @@ def _move_problem(err: OSError) -> str:
             errno.EPERM: "You don’t have permission to move it.",
             errno.ENOSPC: "There isn’t enough room.",
             errno.EAGAIN: "The original changed during the copy."}.get(err.errno, "The move couldn’t be finished.")
+
+
+def _copy_problem(err: OSError) -> str:
+    return {errno.EEXIST: "A file with this name is already there.",
+            errno.ENOENT: "The file or its destination is no longer there.",
+            errno.EACCES: "You don’t have permission to copy it here.",
+            errno.EPERM: "You don’t have permission to copy it here.",
+            errno.ENOSPC: "There isn’t enough room.",
+            errno.EAGAIN: "The original changed during the copy."}.get(err.errno, "The copy couldn’t be finished.")
 
 
 class Stacks(QObject):
@@ -537,7 +551,7 @@ class Stacks(QObject):
             else:
                 moved.append((at, source.name))
         if not copying:
-            self._finish_moves(moved, errors, (cell, ()))
+            self._finish_moves(moved, errors, (cell, (), "moved"))
             return bool(moved)
 
         def work():
@@ -548,17 +562,36 @@ class Stacks(QObject):
                     errors.append(f"{source.name} — {_move_problem(err)}")
                 else:
                     moved.append((at, source.name))
-            self._moved.emit(moved, errors, (cell, tuple(source for _, source, _ in copying)))
+            self._moved.emit(moved, errors, (cell, tuple(source for _, source, _ in copying), "moved"))
 
         threading.Thread(target=work, name="moving files from the dock").start()
         return True                        # the move was accepted; the dock is updated when copying finishes
 
+    def _copy_files(self, paths: list[Path], folder: Path, cell=None) -> None:
+        """Copy files in on a thread, as a photo or a video can be large. A name already taken gets a number."""
+        store()                              # locates the installed apps modules in the shell
+        from huginn_app_core import free_name
+
+        def work():
+            copied, errors = [], []
+            for at, source in enumerate(paths):
+                try:
+                    target = free_name(folder, source.name)
+                    copy_without_replace(source, target)
+                except OSError as err:
+                    errors.append(f"{source.name} — {_copy_problem(err)}")
+                else:
+                    copied.append((at, target.name))
+            self._moved.emit(copied, errors, (cell, (), "copied"))
+
+        threading.Thread(target=work, name="copying files from a drag").start()
+
     @Slot(object, object, object)
     def _finish_moves(self, moved, errors, details) -> None:
-        cell, copying = details
+        cell, copying, done = details             # done: "moved" or "copied", for the notice
         self._moving.difference_update(copying)
         if errors:
-            self._notice("Some items couldn’t be moved", _listed(errors))
+            self._notice(f"Some items couldn’t be {done}", _listed(errors))
         self.refresh()
         if cell is not None and moved:
             self.placeOnDesktop(min(moved)[1], *cell)
@@ -624,21 +657,24 @@ class Stacks(QObject):
             pass
         self.refresh()
 
-    @Slot(str, "QVariantList")
-    def dropInto(self, folder: str, urls: list) -> None:
-        """Files dropped on a stack's tile go into its folder."""
+    @Slot(str, "QVariantList", bool)
+    def dropInto(self, folder: str, urls: list, keep: bool) -> None:
+        """Files dropped on a stack's tile go into its folder. keep: the app they come from only lets them be copied."""
         if self._demo:
             return
-        self._drop_into(Path(folder), urls)
+        self._drop_into(Path(folder), urls, keep)
 
-    def _drop_into(self, folder: Path, urls: list, cell=None) -> None:
+    def _drop_into(self, folder: Path, urls: list, keep: bool, cell=None) -> None:
         paths = []
         for u in urls:
             src = QUrl(u).toLocalFile() if not isinstance(u, QUrl) else u.toLocalFile()
             if src and Path(src).parent != folder:
                 paths.append(Path(src))
-        if paths:
-            self._move_files(list(dict.fromkeys(paths)), folder, cell)
+        paths = list(dict.fromkeys(paths))
+        if paths and keep:
+            self._copy_files(paths, folder, cell)
+        elif paths:
+            self._move_files(paths, folder, cell)
 
     @Slot(str, result=bool)
     def addFolder(self, url: str) -> bool:
@@ -695,12 +731,13 @@ class Stacks(QObject):
             self._save_places()
         self.changed.emit()
 
-    @Slot("QVariantList", int, int)
-    def dropOnDesktop(self, urls: list, column: int, row: int) -> None:
-        """Files dropped on the desktop from somewhere else move into the Desktop folder, the first at that cell."""
+    @Slot("QVariantList", int, int, bool)
+    def dropOnDesktop(self, urls: list, column: int, row: int, keep: bool) -> None:
+        """Files dropped on the desktop from somewhere else go into the Desktop folder, the first at that cell. They
+        move there, or are copied (keep) when the app they come from only lets them be copied: a photo stays in Photos."""
         if self._demo:
             return
-        self._drop_into(self._desk_folder, urls, (column, row))
+        self._drop_into(self._desk_folder, urls, keep, (column, row))
 
     @Slot(result=str)
     def newDesktopFolder(self) -> str:

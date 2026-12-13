@@ -3,7 +3,7 @@ import QtQuick
 // The Desktop folder's files, on the desktop (Settings › Desktop & Dock › Files on the desktop): icons on a grid that
 // fills from the top right, downwards, so the widgets' side stays clear. Double-click opens; drag one to another cell
 // to move it there (it stays), or out to an app (it opens there), a folder or the dock; files dropped here move into
-// the Desktop folder. Drag on the empty desktop for a selection box; Ctrl-click adds one or takes it away; dragging
+// the Desktop folder (or are copied, when the app they come from only lets them be copied). Drag on the empty desktop for a selection box; Ctrl-click adds one or takes it away; dragging
 // one of several chosen takes them all. A right-click asks the shell for its menu (Open, Show in Files, Move to Trash).
 Item {
     id: desk
@@ -52,7 +52,10 @@ Item {
         onDropped: function (d) {
             var at = desk.cellAt(d.x, d.y)
             if (d.source && d.source.deskName) { Stacks.placeOnDesktop(d.source.deskName, at.c, at.r); d.accept(Qt.IgnoreAction) }
-            else if (d.hasUrls) { Stacks.dropOnDesktop(d.urls.map(function (u) { return u.toString() }), at.c, at.r); d.accept(Qt.MoveAction) }
+            else if (d.hasUrls) {
+                var keep = !(d.supportedActions & Qt.MoveAction)      // the app only lets it be copied: its own file stays
+                Stacks.dropOnDesktop(d.urls.map(function (u) { return u.toString() }), at.c, at.r, keep); d.accept(keep ? Qt.CopyAction : Qt.MoveAction)
+            }
         }
     }
 

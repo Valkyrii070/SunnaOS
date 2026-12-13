@@ -140,6 +140,7 @@ ship_test
 signin_handover_test
 slides_motion_test
 sound_test
+stacks_copy_drop_test
 store_sources_test
 storefront_test
 sun_follow_test
