@@ -73,8 +73,10 @@ damaged_state_safe_test
 desk_test
 devices_test
 disks_background_test
+drag_drop_test
 easel_background_save_test
 easel_background_save_ui
+easel_drop_test
 easel_layers_menu_test
 easel_round11_test
 easel_round13_test
@@ -86,6 +88,7 @@ easel_round9_test
 easel_subject_test
 everyday_round1_test
 feeds_public_addresses_test
+files_drag_test
 files_settings_test
 files_unlock_background_test
 fuzz_round3_test
@@ -120,9 +123,11 @@ passwords_background_test
 phone_discovery_test
 phone_test
 photoedit_safe_test
+photos_drag_test
 photos_json_safe_test
 pinentry_test
 pk_test
+plain_text_test
 pointers_test
 portal_more_test
 preview_workfiles_safe_test
