@@ -27,6 +27,7 @@ from PySide6.QtGui import QImage
 
 from huginn_lazy import Lazy
 import huginn_clips_drag
+import huginn_clips_edits
 import huginn_colour_panel
 import huginn_dragout
 import huginn_dropin
@@ -2657,6 +2658,7 @@ class Clips(QObject):
         self._demo, self._provider = demo, provider
         self.drag_shelf = huginn_dragout.Shelf(self, demo)
         self._colours = huginn_colour_panel.Colours(self, demo)
+        self._handoff = huginn_clips_edits.make(self)       # (pictures being edited in Easel)
         self._file = STORE / "project.json"                 # (the open project's file: set when it's opened)
         self._lock_fd, self._opened_elsewhere, self._seen, self._unsaved_new = -1, False, None, False
         self._backed_at = 0.0
@@ -2670,6 +2672,7 @@ class Clips(QObject):
         self._zoom = 60.0                                   # pixels a second on the timeline
         self._snapping = True                               # drags land on edges, markers, beats and the playhead
         self._thumbs, self._waves, self._proxies, self._proxying = {}, {}, {}, set()
+        self._pictured = {}                                 # media id -> the file those were made from
         self._export = {"busy": False, "share": 0.0, "path": "", "proc": None}
         self._dirty_xml, self._xml_size = True, None
         self._cairo = melt_has("transitions", "frei0r.cairoblend") if not demo else True
@@ -2706,6 +2709,7 @@ class Clips(QObject):
                 QTimer.singleShot(0, lambda: self.importFiles([str(target)]))
         self._root, self._path = self._p, []
         self._refresh_media()
+        huginn_clips_edits.arrive(self)
         QTimer.singleShot(0, self._show_frame)
 
     # ---------------------------------------------------------------- keeping the project
@@ -2950,6 +2954,7 @@ class Clips(QObject):
         self._root, self._path = snap[0], list(snap[1])
         self._view()
         self._dirty_xml = True
+        self._refresh_media()                                # (an item may have another file again: its new version was undone)
         self._save_file()
         self._picked = [x for x in self._picked if any(c["id"] == x for c in self._p["clips"])]
         self.changed.emit()
@@ -3001,6 +3006,10 @@ class Clips(QObject):
             if self._demo:
                 continue
             mid = m["id"]
+            if self._pictured.get(mid) != m["path"]:          # (another file now: the small pictures of the last one go)
+                self._pictured[mid] = m["path"]
+                for made in (self._thumbs, self._waves, self._proxies):
+                    made.pop(mid, None)
             if missing(m):
                 continue
             if mid not in self._thumbs and m["kind"] in ("video", "image"):
@@ -3045,7 +3054,8 @@ class Clips(QObject):
         threading.Thread(target=go, daemon=True).start()
 
     def _make_thumbs(self, m: dict) -> None:
-        folder = CACHE / "thumbs" / file_key(m["path"])            # (a different file at the same path: new pictures)
+        path = m["path"]
+        folder = CACHE / "thumbs" / file_key(path)            # (a different file at the same path: new pictures)
         self._thumbs[m["id"]] = []
 
         def make():
@@ -3063,7 +3073,7 @@ class Clips(QObject):
                     t = 0 if m["kind"] == "image" else m["duration"] * (i + 0.5) / n
                     try:
                         with huginn_store.staged_write(out, mode=0o600, suffix=".saving.jpg") as part:
-                            r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{t:.2f}", "-i", m["path"], "-frames:v", "1", "-vf", "scale=-2:120", str(part)],
+                            r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{t:.2f}", "-i", path, "-frames:v", "1", "-vf", "scale=-2:120", str(part)],
                                                capture_output=True, timeout=60)
                             if r.returncode != 0 or not part.is_file() or part.stat().st_size == 0 or QImage(str(part)).isNull():
                                 raise OSError("thumbnail failed")
@@ -3075,13 +3085,14 @@ class Clips(QObject):
             return got
 
         def done(got):
-            if isinstance(got, list):
+            if isinstance(got, list) and self._pictured.get(m["id"]) == path:
                 self._thumbs[m["id"]] = got
                 self.changed.emit()
         self._bg(make, done)
 
     def _make_wave(self, m: dict) -> None:
-        cache = CACHE / "waves" / (file_key(m["path"]) + ".json")
+        path = m["path"]
+        cache = CACHE / "waves" / (file_key(path) + ".json")
         self._waves[m["id"]] = []
 
         def make():
@@ -3092,13 +3103,13 @@ class Clips(QObject):
                         return old
                 except (OSError, ValueError):
                     pass
-            got = peaks(m["path"])
+            got = peaks(path)
             if got:                                           # (nothing read isn't kept: it's tried again next time)
                 huginn_store.write_text(cache, json.dumps(got), mode=0o600)
             return got
 
         def done(got):
-            if isinstance(got, list):
+            if isinstance(got, list) and self._pictured.get(m["id"]) == path:
                 self._waves[m["id"]] = got
                 self.changed.emit()
         self._bg(make, done)
@@ -3301,7 +3312,7 @@ class Clips(QObject):
     def _get_media(self) -> list:
         used = {c.get("media") for c in self._p["clips"]}
         return [dict(m, thumb=(self._thumbs.get(m["id"]) or [""])[0], length=clock(m.get("duration", 0)), used=m["id"] in used, missing=missing(m),
-                     proxy=m["id"] in self._proxies, proxying=m["id"] in self._proxying,
+                     proxy=m["id"] in self._proxies, editing=huginn_clips_edits.editing(self, m), proxying=m["id"] in self._proxying,
                      big=max(m.get("width", 0), m.get("height", 0)) > 1920) for m in self._p["media"]]
 
     def _get_clip(self) -> dict:
@@ -3384,6 +3395,11 @@ class Clips(QObject):
     @Slot(str)
     def copyMedia(self, media_id: str) -> None:
         huginn_clips_drag.copy(self, media_id)
+
+    @Slot(str)
+    def editElsewhere(self, media_id: str) -> None:
+        """Open a picture of the library in Easel; what's saved there shows in the film."""
+        huginn_clips_edits.begin(self, media_id)
 
     bins = Property("QStringList", lambda self: self._p["bins"], notify=changed)
     clip = Property("QVariantMap", _get_clip, notify=pickChanged)
@@ -4225,6 +4241,7 @@ class Clips(QObject):
         """Another project open: the last one is already saved; everything about it here is let go (its undo, its
         picks, its pictures), and work still running for it is set aside when it finishes (_same)."""
         self._flush()
+        self._handoff.leave()
         self.pause()
         if self._words["busy"]:
             self.stopTranscribing()
@@ -4255,6 +4272,7 @@ class Clips(QObject):
             self._remember()
             self._backup(True)
         self._refresh_media()
+        huginn_clips_edits.arrive(self)
         self.changed.emit()
         self.pickChanged.emit()
         self.projectChanged.emit()
@@ -6573,6 +6591,7 @@ class Clips(QObject):
         return [{"id": x["id"], "name": media_of(self._p, x["media"]).get("name", ""), "at": clock(x["at"])} for x in out[:8]]
 
     def leaving(self) -> None:
+        self._handoff.leave()
         self._gone = True                                    # (jobs still going on threads of their own answer no one now)
         self._engine.stop()
         # every helper still going (an export, its chapters, words being listened to, steadying, IAMF): stopped with
