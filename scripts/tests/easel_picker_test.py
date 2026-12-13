@@ -31,14 +31,27 @@ def change(w):
     w.spin()
 
 
+def starting(w):
+    """The start page goes when a picture opens. Once, its "New picture" box then came up over the picture."""
+    check("Easel starts on its start page", w.js("atStart") is True and w.backend.doc is None)
+    w.backend.newDoc(40, 30, "#FFFFFF")
+    w.spin()
+    check("the first picture made there opens with nothing over it", w.backend.doc is not None and w.js("sheet") == "", w.js("sheet"))
+    w.js('open("new")')
+    check("New, over an open picture, is a box as before", w.js("atStart") is False and w.js("sheet") == "new")
+    w.backend.closeDoc()
+    w.js('open("new")')
+    w.spin()
+    check("with that picture closed, the start page is back", w.js("atStart") is True and w.backend.doc is None)
+
+
 def opening(w):
-    w.js('sheet = ""')
     asked, said = w.asks("openPicture()")
     check("Open asks the desktop's window, for pictures", len(asked) == 1 and asked[0][0] == "OpenFile" and (0, "*.psd") in asked[0][2]["filters"].unpack()[0][1], asked)
     check("a closed window opens nothing", w.backend.doc is None and said == "")
     w.picker.will_choose(RED)
     w.asks("openPicture()")
-    check("a chosen picture opens", w.backend.doc is not None and w.backend.property("docW") == 40 and w.backend.suggestedName() == "red")
+    check("a chosen picture opens, with nothing over it", w.backend.doc is not None and w.js("sheet") == "" and w.backend.property("docW") == 40 and w.backend.suggestedName() == "red")
     first = w.backend.doc
     w.picker.will_choose(LETTER)
     _asked, said = w.asks("openPicture()")
@@ -161,4 +174,4 @@ def outside():
     check("Easel's own file browser is gone", "browseAt" not in page and not any(hasattr(huginn_easel_ui.Easel, name) for name in ("browse", "suggestedFolder", "fileExists")))
 
 
-pw.run("easel", make_files, [opening, saving, exporting, several], [demo], outside)
+pw.run("easel", make_files, [starting, opening, saving, exporting, several], [demo], outside)

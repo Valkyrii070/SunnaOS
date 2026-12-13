@@ -58,12 +58,17 @@ GlassWindow {
             if (good) win.replaceDoc(act) }                // (changed again meanwhile: asked about, as ever)
         function onEditText(text, x, y) { textBox.many = text; win.textOpen = true; textBox.focusIn() } }
     Component.onCompleted: if (!Backend.hasDoc) open("new")
+    // With no picture open, the "new" sheet is the start page itself. It ends when a picture opens: left open, it would
+    // come up again as a box over that picture.
+    readonly property bool atStart: sheet === "new" && !Backend.hasDoc
+    readonly property bool pictureOpen: Backend.hasDoc
+    onPictureOpenChanged: if (pictureOpen && sheet === "new") sheet = ""
 
     // shortcuts that hold the Control key (single keys belong to the canvas, so typing in a box is never taken). Not while a
     // sheet is open or a box has the keyboard (Ctrl+A, Ctrl+Z and Ctrl+C are the text's then), nor while a folder is worked through
     readonly property bool keysFree: win.sheet === "" && !win.typingText && !Backend.batchState.on
     // Escape: the picture's menu, then the main menu, then a sheet (Cancel); the canvas has its own Escape after that
-    Shortcut { sequence: "Escape"; enabled: win.ctxKind !== "" || win.menuOpen || (win.sheet !== "" && !(win.sheet === "new" && !Backend.hasDoc))
+    Shortcut { sequence: "Escape"; enabled: win.ctxKind !== "" || win.menuOpen || (win.sheet !== "" && !win.atStart)
         onActivated: { if (win.ctxKind !== "") win.ctxKind = ""; else if (win.menuOpen) win.menuOpen = false; else win.sheet = "" } }
     Shortcut { sequences: [StandardKey.Close]; enabled: win.sheet === "" && Backend.hasDoc && !Backend.batchState.on; onActivated: win.replaceDoc(function () { Backend.closeDoc(); win.open("new") }) }
     // the keyboard goes back to the canvas when a sheet or menu closes (so B, E and the other tool keys work at once)
@@ -96,7 +101,7 @@ GlassWindow {
     Shortcut { sequences: [StandardKey.Undo]; enabled: win.keysFree; onActivated: Backend.undo() }
     Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; enabled: win.keysFree; onActivated: Backend.redo() }
     Shortcut { sequences: [StandardKey.New]; enabled: win.sheet === "" && !Backend.batchState.on; onActivated: win.open("new") }
-    Shortcut { sequences: [StandardKey.Open]; enabled: win.sheet === "" && !Backend.batchState.on; onActivated: win.openPicture() }
+    Shortcut { sequences: [StandardKey.Open]; enabled: (win.sheet === "" || win.atStart) && !Backend.batchState.on; onActivated: win.openPicture() }
     Shortcut { sequences: [StandardKey.Save]; enabled: win.sheet === "" && !Backend.batchState.on; onActivated: if (Backend.hasDoc) win.save(null) }
     Shortcut { sequence: "Ctrl+Shift+S"; enabled: win.sheet === "" && !Backend.batchState.on; onActivated: if (Backend.hasDoc) win.saveAs(null) }
     Shortcut { sequence: "Ctrl+E"; enabled: win.sheet === "" && !Backend.batchState.on; onActivated: if (Backend.hasDoc) win.open("export", { format: "png" }) }
@@ -648,7 +653,7 @@ GlassWindow {
         Toast { id: toast; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: win.textOpen ? 160 : 70 } },
         // (sheets and the folder veil float above the islands, so nothing behind them can be clicked while they're open)
         // ---------------------------------------------------------------- sheets
-        Item { anchors.fill: parent; z: 40; visible: win.sheet !== "" && !(win.sheet === "new" && !Backend.hasDoc)
+        Item { anchors.fill: parent; z: 40; visible: win.sheet !== "" && !win.atStart
             Rectangle { anchors.fill: parent; radius: win.r; color: win.sheet === "styles" || win.sheet === "history" || win.sheet === "filter" || win.sheet === "range" ? "transparent" : Theme.t.scrim   // styles, history, a filter or colour range being tried: the picture stays in view
                 MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.sheet = "" } }
             Rectangle { id: card; radius: 20
