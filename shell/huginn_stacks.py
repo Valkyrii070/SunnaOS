@@ -144,6 +144,29 @@ def _rename_noreplace(source: Path, target: Path) -> None:
         raise OSError(error, os.strerror(error), target.name)
 
 
+def _copy_user_attrs(source: Path, target: Path) -> None:
+    """Keep download origins and other user attributes where the drive supports them."""
+    from huginn_app_core import fsync_file
+    try:
+        names = os.listxattr(source)
+    except OSError as err:
+        if err.errno in (errno.ENOTSUP, errno.ENOSYS):
+            return
+        raise
+    copied = False
+    for name in names:
+        if name.startswith("user."):
+            try:
+                os.setxattr(target, name, os.getxattr(source, name))
+                copied = True
+            except OSError as err:
+                if err.errno not in (errno.ENOTSUP, errno.ENOSYS):
+                    raise
+                break
+    if copied:
+        fsync_file(target)
+
+
 def move_without_replace(source: Path, target: Path, *, copy_fallback: bool = False) -> None:
     _check_name(target)
     try:
@@ -162,6 +185,11 @@ def move_without_replace(source: Path, target: Path, *, copy_fallback: bool = Fa
                     target.symlink_to(os.readlink(source))
                 elif copy_fallback:
                     store().copy_file(source, target, preserve_mode=True, preserve_times=True, overwrite=False)
+                    try:
+                        _copy_user_attrs(source, target)
+                    except OSError:
+                        target.unlink()
+                        raise
                 else:
                     raise OSError(errno.EXDEV, "This move requires copying") from link_error
             source.unlink()
@@ -210,6 +238,7 @@ def copy_then_remove(source: Path, target: Path) -> None:
                 os.link(links[key], b)
             else:
                 saving.copy_file(a, b, preserve_mode=True, preserve_times=True, overwrite=False)
+                _copy_user_attrs(a, b)
                 links[key] = b
         else:
             raise OSError(errno.EOPNOTSUPP, "Unsupported kind of file")
