@@ -74,6 +74,7 @@ desk_test
 devices_test
 disks_background_test
 drag_drop_test
+drag_lent_test
 easel_background_save_test
 easel_background_save_ui
 easel_drop_test
@@ -136,6 +137,7 @@ preview_workfiles_safe_test
 promote_workflow_test
 save_helper_test
 scenes_test
+screenshot_drag_test
 session_bus_test
 session_clean_restart_test
 settings_lock_test
@@ -144,6 +146,7 @@ sheets_cut_paste_test
 sheets_grid_test
 sheets_mround_dates_test
 sheets_named_ranges_test
+sheets_pictures_test
 ship_test
 signin_handover_test
 slides_motion_test
@@ -165,6 +168,7 @@ theme_names_test
 two_windows_project_test
 ubuntu_move_test always
 writer_docx_borders_test
+writer_drop_test
 writer_md_txt_keep_test
 writer_note_undo_test
 writer_table_widths_test
