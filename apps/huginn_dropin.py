@@ -2,9 +2,10 @@
 
     picture = huginn_dropin.read_picture(path)       # .name .image (a QImage) .data
     data = huginn_dropin.read_file(path, most)       # any other file's bytes
+    huginn_dropin.read_for_document(self, paths, done)       # several, off the window's thread, to keep inside a document
 
-Either gives back a sound answer or a Refused, whose words are for the person. They're slow for a big picture, so call them
-on a thread. What is made sure of:
+They give back a sound answer or a Refused, whose words are for the person. The first two are slow for a big picture, so call
+them on a thread. What is made sure of:
 
   - It's an ordinary file on this computer, by its whole path: no web address, folder, device or pipe (a pipe would hold
     the app up for ever, a device can do something just by being opened).
@@ -20,16 +21,18 @@ remembers where a file is, and doesn't put what's in it into its own document, m
 
     path = huginn_dropin.lasting(path, folder)       # a copy in `folder` if it's on the shelf, else `path` as it was
 """
+import base64
 import errno
 import os
 import re
 import stat
+import threading
 import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 from typing import NamedTuple
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QRectF, Qt
-from PySide6.QtGui import QImage, QImageReader, QPainter
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, QRectF, Qt, Signal
+from PySide6.QtGui import QImage, QImageIOHandler, QImageReader, QPainter
 
 import huginn_dragout
 import huginn_store
@@ -42,6 +45,8 @@ MOST_DRAWING_BYTES = 16 << 20                                     # a drawing is
 MOST_SIDE = 16384                                                 # pixels, as Easel's own pictures
 MOST_PIXELS = 64_000_000                                          # Qt itself stops at 256 MB, which is this many
 DRAWING_SIDE = 2048                                               # a small drawing is drawn this big, so it stays sharp
+MOST_AT_ONCE = 20                                                 # pictures put in a document in one go
+DOCUMENT_SIDE = 2400                                              # pixels: sharp across a printed page, without making the document huge
 MOST_DRAWN = 200_000                                              # parts drawn, counting one that's used again each time
 
 
@@ -53,6 +58,7 @@ class Picture(NamedTuple):
     name: str                                                     # without its ending
     image: QImage
     data: bytes                                                   # the file as it was read
+    turned: bool = False                                          # the camera's note says which way up it is: `image` is already turned, `data` isn't
 
 
 def shown_name(path: str) -> str:
@@ -94,8 +100,11 @@ def is_picture(path: str) -> bool:
 
 
 def read_picture(path: str) -> Picture:
-    name = shown_name(path)
-    data = read_file(path, MOST_PICTURE_BYTES)
+    return picture_in(shown_name(path), read_file(path, MOST_PICTURE_BYTES))
+
+
+def picture_in(name: str, data: bytes) -> Picture:
+    """The picture in these bytes, for one that came inside another file. `name` is what it's called in what's said."""
     if name.lower().endswith(".svg"):
         return Picture(Path(name).stem, _draw(name, data), data)
     buffer = QBuffer()
@@ -115,7 +124,7 @@ def read_picture(path: str) -> Picture:
     image = reader.read()
     if image.isNull():
         raise Refused(f"“{name}” is damaged.")
-    return Picture(Path(name).stem, image, data)
+    return Picture(Path(name).stem, image, data, reader.transformation() != QImageIOHandler.Transformation.TransformationNone)
 
 
 def _jpeg_cut_short(data: bytes) -> bool:
@@ -132,6 +141,66 @@ def _jpeg_cut_short(data: bytes) -> bool:
             return data.find(b"\xff\xd9", at) < 0                 # (oddly made, though Qt may read it: at least it has an end)
         at += 2 + length
     return data.find(b"\xff\xd9", at) < 0
+
+
+# ---------------------------------------------------------------- pictures kept inside a document
+def as_data_uri(picture: Picture, most_side: int = DOCUMENT_SIDE) -> tuple:
+    """(data URI, width, height) of a picture, for a document to keep. A JPEG or PNG stays as it was in its file, byte for
+    byte, unless it's very large or on its side; the other kinds become one of those two."""
+    image, data = picture.image, picture.data
+    kind = "jpeg" if data.startswith(b"\xff\xd8\xff") else "png" if data.startswith(b"\x89PNG\r\n\x1a\n") else ""
+    too_large = max(image.width(), image.height()) > most_side
+    if not kind or picture.turned or too_large:
+        if too_large:
+            image = image.scaled(most_side, most_side, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        kind = "png" if image.hasAlphaChannel() else "jpeg"
+        packed = QBuffer()
+        packed.open(QIODevice.OpenModeFlag.WriteOnly)
+        image.save(packed, kind.upper(), 88 if kind == "jpeg" else -1)
+        data = bytes(packed.data())
+    return f"data:image/{kind};base64," + base64.b64encode(data).decode(), image.width(), image.height()
+
+
+class _Reading(QObject):
+    """Brings what a thread has read back to the window's own."""
+    ready = Signal(object, object)
+
+    def __init__(self, owner: QObject, done):
+        super().__init__(owner)
+        self._done = done
+        self.ready.connect(self._hand_over)
+
+    def _hand_over(self, pictures: list, problems: list) -> None:
+        self.deleteLater()
+        self._done(pictures, problems)
+
+
+def read_for_document(owner: QObject, paths: list, done) -> None:
+    """Read picture files on a thread, then call done(pictures, problems) on `owner`'s: [(data URI, width, height)], and why
+    each of the others isn't taken."""
+    reading = _Reading(owner, done)
+
+    def work() -> None:
+        pictures, problems = [], []
+        for path in paths[:MOST_AT_ONCE]:
+            try:
+                pictures.append(as_data_uri(read_picture(path)))
+            except Refused as err:
+                problems.append(str(err))
+            except Exception as err:                              # noqa: BLE001  (a damaged file can fail in any way at all)
+                problems.append(f"“{shown_name(path)}” couldn't be put in: {err}")
+        if len(paths) > MOST_AT_ONCE:
+            problems.append(f"Up to {MOST_AT_ONCE} pictures can be put in at once.")
+        try:
+            reading.ready.emit(pictures, problems)
+        except RuntimeError:                                      # (the app has closed meanwhile)
+            pass
+    threading.Thread(target=work, daemon=True, name="pictures-for-document").start()
+
+
+def in_a_few_words(problems: list) -> str:
+    """What went wrong with several, in one line."""
+    return problems[0] + (f" ({len(problems) - 1} more couldn't be put in either.)" if len(problems) > 1 else "")
 
 
 # ---------------------------------------------------------------- drawings

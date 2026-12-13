@@ -9,7 +9,6 @@ into the PDF and Word files.
 Writer's own files are HTML (pictures inside as data URIs), with the page setup in a <meta> of its own. Word
 files are read and written by huginn_docx; older formats go through LibreOffice first (huginn_office.Bridge).
 """
-import base64
 import datetime as dt
 import html
 import json
@@ -20,17 +19,19 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from PySide6.QtCore import (Property, QBuffer, QByteArray, QDateTime, QIODevice, QLocale, QMarginsF, QObject, QPointF, QRectF, QSizeF, Qt, QTimer,
+from PySide6.QtCore import (Property, QDateTime, QLocale, QMarginsF, QObject, QPointF, QRectF, QSizeF, Qt, QTimer,
                             QUrl, Signal, Slot)
 from PySide6.QtGui import (QAbstractTextDocumentLayout, QBrush, QColor, QFont, QFontDatabase, QPageLayout, QPageSize,
                            QPainter, QPdfWriter, QSyntaxHighlighter, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument,
-                           QTextDocumentWriter, QTextFormat, QTextFrameFormat, QTextImageFormat, QTextLength, QTextListFormat,
+                           QTextDocumentWriter, QTextFormat, QTextFrameFormat, QTextLength, QTextListFormat,
                            QTextOption, QTextTable, QTextTableFormat)
 
 import huginn_docx as docx
+import huginn_dropin
 import huginn_review as rv
 from huginn_office import FileList, fresh_path, note_recent, read_text_file, stamp
 import huginn_store
+import huginn_writer_drop
 
 PX_PER_MM = 96 / 25.4
 GAP = 28                       # between two sheets of paper on screen (part of each page's bottom margin)
@@ -156,31 +157,10 @@ def field_text(text: str, page: int, pages: int, title: str) -> str:
 
 def image_data_uri(path: str, max_side: int = 2400) -> tuple:
     """(data URI, width, height) of a picture file; very large pictures are scaled down, others kept as they are."""
-    raw = Path(path).read_bytes()
-    from PySide6.QtGui import QImageIOHandler, QImageReader
-    buf_in = QBuffer()
-    buf_in.setData(QByteArray(raw))
-    buf_in.open(QIODevice.ReadOnly)
-    reader = QImageReader(buf_in)
-    size = reader.size()
-    if size.isValid() and size.width() * size.height() > 120_000_000:
-        raise OSError("that picture is too large to put in")
-    reader.setAutoTransform(True)                     # (a phone photo the right way up: it showed on its side)
-    img = reader.read()
-    if img.isNull():
-        raise OSError("that isn't a picture Writer can read")
-    turned = reader.transformation() != QImageIOHandler.Transformation.TransformationNone
-    kind = "jpeg" if raw[:3] == b"\xff\xd8\xff" else "png" if raw[:8] == b"\x89PNG\r\n\x1a\n" else ""
-    if not kind or turned or max(img.width(), img.height()) > max_side:
-        if max(img.width(), img.height()) > max_side:
-            img = img.scaled(max_side, max_side, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-        ba = QByteArray()
-        buf = QBuffer(ba)
-        buf.open(QIODevice.WriteOnly)
-        kind = "jpeg" if not img.hasAlphaChannel() else "png"
-        img.save(buf, kind.upper(), 88 if kind == "jpeg" else -1)
-        raw = bytes(ba)
-    return f"data:image/{kind};base64," + base64.b64encode(raw).decode(), img.width(), img.height()
+    try:
+        return huginn_dropin.as_data_uri(huginn_dropin.read_picture(path), max_side)
+    except huginn_dropin.Refused as err:
+        raise OSError(str(err)) from None
 
 
 # ---------------------------------------------------------------------------------------------- spelling
@@ -1823,15 +1803,18 @@ class Writer(FileList):
             uri, w, h = image_data_uri(path)
         except OSError as err:
             return str(err)
-        room = paper_px(self._setup)[0] - (self._setup["margins"][1] + self._setup["margins"][3]) * PX_PER_MM
-        scale = min(1.0, room / max(1, w))
-        fmt = QTextImageFormat()
-        fmt.setName(uri)
-        fmt.setWidth(round(w * scale))
-        fmt.setHeight(round(h * scale))
-        c = self._cursor(position, position)
-        c.insertImage(fmt)
+        huginn_writer_drop.place(self, self._cursor(position, position), uri, w, h)
         return ""
+
+    @Slot(int, "QStringList")
+    def dropPictures(self, position: int, paths: list) -> None:
+        """Pictures dropped on the window, put in at the cursor when they've been read."""
+        if self._doc is not None:
+            huginn_writer_drop.put_in(self, position, list(paths))
+
+    def text_width(self) -> float:
+        """How wide the text is on this paper, in the page's own pixels."""
+        return paper_px(self._setup)[0] - (self._setup["margins"][1] + self._setup["margins"][3]) * PX_PER_MM
 
     @Slot(int, int)
     def sizePicture(self, position: int, percent: int) -> None:

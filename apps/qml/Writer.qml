@@ -5,7 +5,15 @@ import QtQuick
 // The document list (or its headings) runs down the left; the page's own tools sit at the top right.
 GlassWindow {
     id: win
-    dropOpens: true                                     // a file dragged onto the window opens here
+    dropOpens: true                                     // a file dragged onto the window opens here, and pictures go into the document
+    readonly property var pictureKinds: /\.(png|jpe?g|webp|gif|bmp|tiff?|svg)$/i
+    function allPictures(paths) { return paths.length > 0 && paths.every(function (p) { return pictureKinds.test(p) }) }
+    dropLabel: !allPictures(dropPaths) ? "" : Backend.current === "" ? "Open a document first, to put a picture in it" : "Drop to put in where the cursor is"
+    openDropped: function (paths) {
+        if (!allPictures(paths)) Backend.open(paths.find(function (p) { return !pictureKinds.test(p) }))
+        else if (Backend.current === "") say("Open a document first, then drop the picture on it.")
+        else { Backend.dropPictures(editor.cursorPosition, paths); editor.forceActiveFocus() }
+    }
     title: "Writer"; glow: "top"; width: 1280; height: 840; minimumWidth: 820
     property var st: ({})
     property string notice: ""
