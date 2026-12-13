@@ -407,20 +407,17 @@ class Feeds(QObject):
             QDesktopServices.openUrl(QUrl(url))
 
     # ---- following and fetching
-    def _get(self, url: str, etag: str = "", modified: str = "") -> tuple:
+    def _get(self, url: str, etag: str = "", modified: str = "", *, private_origin=None) -> tuple:
         headers = {"User-Agent": AGENT, "Accept": "application/rss+xml, application/atom+xml, application/feed+json, application/json, application/xml, text/xml, text/html;q=0.8, */*;q=0.5"}
         if etag:
             headers["If-None-Match"] = etag
         if modified:
             headers["If-Modified-Since"] = modified
         try:
-            if not url.lower().startswith(("http://", "https://")):          # (a feed may name anything; only the web is fetched)
-                raise OSError("That isn't a web address.")
-            from huginn_extra import CheckedRedirects, reachable_host
-            if not reachable_host(url):                                     # (this computer, or the network's own)
-                raise OSError("That address is this computer's or the network's own, not a feed's.")
+            from huginn_extra import feed_open
+
             req = urllib.request.Request(url, headers=headers)
-            with urllib.request.build_opener(CheckedRedirects()).open(req, timeout=25) as reply:
+            with feed_open(req, timeout=25, private_origin=private_origin) as reply:
                 return reply.status, reply.read(15_000_000), reply.headers.get("ETag", ""), reply.headers.get("Last-Modified", ""), reply.geturl(), reply.headers.get("Content-Type", "")
         except urllib.error.HTTPError as err:
             if err.code == 304:
@@ -447,22 +444,25 @@ class Feeds(QObject):
             address = address[5:].lstrip("/") if address[5:].startswith("//") else address[5:]
         if address and not re.match(r"https?://", address, re.I):
             address = "https://" + address
-        if self._demo or not re.match(r"https?://[^\s/]+\.[^\s/]+", address) or re.search(r"\s", address):
+        if self._demo or not re.match(r"https?://[^\s/]+", address, re.I) or re.search(r"\s", address):
             if not self._demo:
                 self.said.emit("Type a web address, like example.com or example.com/feed.", True)
             return
 
         def look():
-            status, body, etag, modified, final, _ = self._get(address)
+            from huginn_extra import feed_origin
+
+            origin = feed_origin(address)
+            status, body, etag, modified, final, _ = self._get(address, private_origin=origin)
             try:
-                return final, parse_feed(body, "", final), etag, modified
+                return final, parse_feed(body, "", final), etag, modified, origin
             except ValueError:
                 pass
             tried = find_feeds(body, final) or [urllib.parse.urljoin(final, p) for p in ("/feed", "/rss.xml", "/atom.xml", "/feed.xml", "/index.xml", "/rss", "/feed.json")]
             for url in tried[:8]:
                 try:
                     status, raw, etag, modified, got, _ = self._get(url)
-                    return got, parse_feed(raw, "", got), etag, modified
+                    return got, parse_feed(raw, "", got), etag, modified, None
                 except (ValueError, urllib.error.URLError, OSError):
                     continue
             raise ValueError("No feed found there. Try the feed's own address (it often ends in /feed or .xml).")
@@ -471,14 +471,19 @@ class Feeds(QObject):
             if isinstance(result, Exception):
                 self.said.emit(str(result) if isinstance(result, ValueError) else _net_words(result), True)
                 return
-            url, parsed, etag, modified = result
-            if any(f["url"] == url for f in self._feeds):
+            url, parsed, etag, modified, origin = result
+            existing = next((f for f in self._feeds if f["url"] == url), None)
+            if existing:
+                if origin:
+                    existing["private_origin"] = list(origin)
+                    self._keep()
                 self.said.emit("You already follow that.", False)
-                self.setView(next(f["id"] for f in self._feeds if f["url"] == url))
+                self.setView(existing["id"])
                 return
             fid = uuid.uuid4().hex[:10]
             title = parsed["title"] or urllib.parse.urlparse(url).hostname or url
-            self._feeds.append({"id": fid, "url": url, "title": title, "site": parsed["site"], "etag": etag, "modified": modified, "checked": int(time.time()), "error": ""})
+            self._feeds.append({"id": fid, "url": url, "title": title, "site": parsed["site"], "etag": etag, "modified": modified,
+                                "checked": int(time.time()), "error": "", "private_origin": list(origin) if origin else []})
             self._merge(fid, parsed["items"], first=True)
             self._keep()
             self.setView(fid)
@@ -513,7 +518,9 @@ class Feeds(QObject):
             out = {}
             for f in feeds:
                 try:
-                    status, raw, etag, modified, _, _ = self._get(f["url"], f.get("etag", ""), f.get("modified", ""))
+                    origin = f.get("private_origin")
+                    status, raw, etag, modified, _, _ = self._get(f["url"], f.get("etag", ""), f.get("modified", ""),
+                                                                  private_origin=tuple(origin) if isinstance(origin, list) else None)
                     out[f["id"]] = ("same", etag, modified) if status == 304 else ("new", parse_feed(raw, "", f["url"]), etag, modified)
                 except ValueError as err:
                     out[f["id"]] = ("error", str(err))

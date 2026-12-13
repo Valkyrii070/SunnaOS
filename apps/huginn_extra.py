@@ -7,10 +7,12 @@ says so in plain words instead of pretending.
 """
 import datetime as dt
 import html
+import ipaddress
 import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -50,45 +52,110 @@ def web_only(url: str) -> str:
     return url
 
 
-def fetch(url: str, timeout: float = 20, limit: int = 8_000_000) -> bytes:
-    web_only(url)
-    if not reachable_host(url):                               # (a feed's say-so can't make it fetch this computer)
-        raise OSError("that address is this computer's or the network's own")
+def fetch(url: str, timeout: float = 20, limit: int = 8_000_000, *, private_origin=None) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": AGENT, "Accept": "*/*"})
-    with urllib.request.build_opener(CheckedRedirects()).open(req, timeout=timeout) as reply:
+    with feed_open(req, timeout=timeout, private_origin=private_origin) as reply:
         data = reply.read(limit + 1)
         if len(data) > limit:                          # (it was cut at the limit and parsed as if whole)
             raise OSError(f"the answer was larger than {limit // 1_000_000} MB")
         return data
 
 
+def feed_origin(url: str) -> tuple:
+    parsed = urllib.parse.urlsplit(web_only(url))
+    if not parsed.hostname or parsed.username is not None:
+        raise OSError("That isn't a web address.")
+    port = parsed.port if parsed.port is not None else (443 if parsed.scheme == "https" else 80)
+    if not port:
+        raise OSError("That web address has no usable port.")
+    return parsed.scheme, parsed.hostname.rstrip(".").lower(), port
+
+
+_HOME_NETWORKS = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")))
+
+
+def _feed_addresses(host: str, port: int, private) -> list:
+    """Return exactly the socket addresses that can be connected to."""
+    name = host.rstrip(".").lower()
+    if name in ("localhost", "localhost.localdomain") or name.endswith(".localhost"):
+        raise OSError("That address belongs to this computer.")
+    rows = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
+    for _, _, _, _, address in rows:
+        ip = ipaddress.ip_address(address[0].split("%", 1)[0])
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        public = ip.is_global and not (ip.is_multicast or ip.is_reserved or ip.is_unspecified or ip.is_link_local or ip.is_loopback)
+        allowed = private is True or (private and address in private)
+        if not public and not (allowed and any(ip in network for network in _HOME_NETWORKS)):
+            raise OSError("That address belongs to this computer or a private network.")
+    return rows
+
+
 def reachable_host(url: str) -> bool:
-    """A feed's, an episode's or a forecast's address may name this computer or the network's own plumbing
-    (localhost, 169.254.x.x, multicast): those aren't fetched, on a feed's say-so or after a redirect. (A web server of
-    your own on the home network still is.)"""
-    import ipaddress
-    import socket
-    import urllib.parse
-    host = urllib.parse.urlsplit(url).hostname or ""
-    if not host or host.lower() in ("localhost", "localhost.localdomain") or host.lower().endswith(".localhost"):
-        return False
+    """Check whether an address resolves to public hosts."""
     try:
-        infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
-    except (OSError, UnicodeError):
-        return True                                   # (not resolved: the fetch itself will say so)
-    for info in infos:
-        ip = ipaddress.ip_address(info[4][0].split("%")[0])
-        if ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip.is_reserved:
-            return False
-    return True
+        _, host, port = feed_origin(url)
+        return bool(_feed_addresses(host, port, False))
+    except (OSError, ValueError):
+        return False
 
 
 class CheckedRedirects(urllib.request.HTTPRedirectHandler):
-    """Redirects followed only to the web, and only to hosts reachable_host allows."""
+    """Each new HTTP connection independently checks and pins its address."""
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if not newurl.lower().startswith(("http://", "https://")) or not reachable_host(newurl):
+        if not newurl.lower().startswith(("http://", "https://")):
             raise urllib.error.HTTPError(newurl, code, "redirected somewhere that isn't fetched", headers, fp)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        follow = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if follow is not None:
+            follow._feed_redirect = True
+        return follow
+
+
+def feed_open(req: urllib.request.Request, timeout: float, *, private_origin=None):
+    """Open HTTP(S) directly, connecting to the checked address and verifying TLS for the URL's host."""
+    import http.client
+
+    original = set()
+
+    def connect(address, timeout, source_address, private):
+        host, port = address
+        problem = OSError("That address did not resolve.")
+        for family, kind, proto, _, target in _feed_addresses(host, port, private):
+            with socket.socket(family, kind, proto) as sock:
+                sock.settimeout(timeout)
+                try:
+                    if source_address:
+                        sock.bind(source_address)
+                    sock.connect(target)
+                    if private is True:
+                        original.add(target)
+                    return sock.dup()
+                except OSError as err:
+                    problem = err
+        raise problem
+
+    class Http(urllib.request.HTTPHandler):
+        def http_open(self, request):
+            return opened(self, http.client.HTTPConnection, request)
+
+    class Https(urllib.request.HTTPSHandler):
+        def https_open(self, request):
+            return opened(self, http.client.HTTPSConnection, request, context=self._context)
+
+    def opened(handler, cls, request, **kwargs):
+        private = None
+        if feed_origin(request.full_url) == private_origin:
+            private = original if getattr(request, "_feed_redirect", False) else True
+
+        def pinned(host, **options):
+            conn = cls(host, **options)
+            conn._create_connection = lambda address, timeout, source: connect(address, timeout, source, private)
+            return conn
+
+        return handler.do_open(pinned, request, **kwargs)
+
+    feed_origin(req.full_url)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), CheckedRedirects(), Http(), Https())
+    return opener.open(req, timeout=timeout)
 
 
 def plain_net_error(err: Exception) -> str:
@@ -1055,6 +1122,27 @@ def read_feed(raw: bytes) -> dict:
             "image": image if image.startswith("https://") else "", "about": strip_tags(text(channel, "description"), 400), "episodes": episodes}
 
 
+def _podcast_art(url: str) -> str:
+    """Put guarded raster artwork in the cache for Qt to render locally."""
+    import hashlib
+    from http.client import HTTPException
+
+    from huginn_store import write_bytes
+
+    try:
+        path = CACHE_HOME / "podcasts-art" / hashlib.sha256(url.encode()).hexdigest()
+        if not path.is_file():
+            data = fetch(url, timeout=8, limit=2_000_000)
+            raster = data.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n", b"GIF87a", b"GIF89a")) or (
+                data.startswith(b"RIFF") and data[8:12] == b"WEBP")
+            if not raster:
+                return ""
+            write_bytes(path, data)
+        return QUrl.fromLocalFile(str(path)).toString()
+    except (HTTPException, OSError, ValueError):
+        return ""
+
+
 class Podcasts(Worker):
     """Shows you follow. Finding one asks Apple's public podcast directory (only the words you type are sent);
     after that the app talks to each show's own feed and nobody else."""
@@ -1066,6 +1154,8 @@ class Podcasts(Worker):
         super().__init__()
         self._demo, self._file, self._found, self._busy, self._show, self._now = demo, DATA_HOME / "podcasts.json", [], False, "", {}
         self._fetching = set()
+        self._art, self._art_busy = {}, set()
+        self._play_request = 0
         if demo:
             eps = [{"id": f"e{i}", "title": t, "date": d, "stamp": 9 - i, "url": "", "length": ln, "about": a} for i, (t, d, ln, a) in enumerate([
                 ("Why small distros matter", "11 Nov 2026", "42 min", "A talk with the people behind three one-person Linux distributions."), ("The shape of a desktop", "4 Nov 2026", "38 min", "Docks, bars and islands."),
@@ -1081,6 +1171,32 @@ class Podcasts(Worker):
             self._shows = []
         self._show = self._shows[0]["id"] if self._shows else ""
         QTimer.singleShot(0, self.refreshAll)
+
+    def _load_art(self) -> None:
+        urls = (row.get("image") for row in self._shows + self._found)
+        pending = list(dict.fromkeys(url for url in urls if isinstance(url, str) and url and url not in self._art and url not in self._art_busy))
+        if not pending:
+            return
+        self._art_busy.update(pending)
+
+        def work():
+            for url in pending:
+                path = _podcast_art(url)
+                self._back.emit(lambda u=url, p=path: received(u, p))
+
+        def received(url, path):
+            self._art_busy.discard(url)
+            if path:
+                self._art[url] = path
+                if self._now and self._one(self._now.get("showId")).get("image") == url:
+                    self._now["image"] = path
+            self.changed.emit()
+
+        self.bg(work)
+
+    def _art_url(self, row: dict) -> str:
+        url = row.get("image")
+        return self._art.get(url, "") if isinstance(url, str) else ""
 
     def _keep(self) -> None:
         if self._demo:
@@ -1129,10 +1245,8 @@ class Podcasts(Worker):
             target.parent.mkdir(parents=True, exist_ok=True)
             part = target.with_name("." + target.name + ".part")
             try:
-                req = urllib.request.Request(web_only(e["url"]), headers={"User-Agent": AGENT})
-                if not reachable_host(e["url"]):                     # (an episode naming this computer or the network's own)
-                    raise OSError("that address isn't fetched")
-                with urllib.request.build_opener(CheckedRedirects()).open(req, timeout=40) as reply, open(part, "wb") as out:
+                req = urllib.request.Request(e["url"], headers={"User-Agent": AGENT})
+                with feed_open(req, timeout=40) as reply, open(part, "wb") as out:
                     total = 0
                     while True:
                         block = reply.read(262144)
@@ -1167,10 +1281,10 @@ class Podcasts(Worker):
             self._kept_path(s, e).unlink(missing_ok=True)
             self.changed.emit()
 
-    shows = Property("QVariantList", lambda self: [{"id": s["id"], "title": s["title"], "author": s.get("author", ""), "image": s.get("image", ""),
+    shows = Property("QVariantList", lambda self: [{"id": s["id"], "title": s["title"], "author": s.get("author", ""), "image": self._art_url(s),
                                                     "fresh": sum(1 for e in s.get("episodes", [])[:30] if not s.get("played", {}).get(e["id"]))} for s in self._shows], notify=changed)
     show = Property(str, lambda self: self._show, notify=changed)
-    found = Property("QVariantList", lambda self: self._found, notify=changed)
+    found = Property("QVariantList", lambda self: [dict(row, image=self._art_url(row)) for row in self._found], notify=changed)
     busy = Property(bool, lambda self: self._busy, notify=changed)
     now = Property("QVariantMap", lambda self: self._now, notify=changed)
 
@@ -1180,7 +1294,7 @@ class Podcasts(Worker):
     @Property("QVariantMap", notify=changed)
     def current(self):
         s = self._one()
-        return {"id": s.get("id", ""), "title": s.get("title", ""), "author": s.get("author", ""), "image": s.get("image", ""), "about": s.get("about", "")}
+        return {"id": s.get("id", ""), "title": s.get("title", ""), "author": s.get("author", ""), "image": self._art_url(s), "about": s.get("about", "")}
 
     @Property("QVariantList", notify=changed)
     def episodes(self):
@@ -1202,7 +1316,7 @@ class Podcasts(Worker):
             self.changed.emit()
             return
         if re.match(r"https?://", text):
-            self.follow(text)
+            self._follow(text, typed=True)
             return
         self._busy = True
         self.changed.emit()
@@ -1218,15 +1332,24 @@ class Podcasts(Worker):
                                for r in result.get("results", []) if isinstance(r, dict) and str(r.get("feedUrl", "")).startswith("https://")]
                 if not self._found:
                     self.said.emit("No show by that name. You can also paste a feed address.", False)
+                self._load_art()
             self.changed.emit()
         self.bg(lambda: json.loads(fetch(url, 20, 2_000_000).decode("utf-8")), then)
 
     @Slot(str)
     def follow(self, feed: str) -> None:
+        self._follow(feed, typed=False)
+
+    def _follow(self, feed: str, *, typed: bool) -> None:
         feed = feed.strip()
         if self._demo or not re.match(r"https?://", feed):
             return
-        if any(s["feed"] == feed for s in self._shows):
+        existing = next((s for s in self._shows if s["feed"] == feed), None)
+        if existing:
+            if typed and not existing.get("typed"):
+                existing["typed"] = True
+                self._keep()
+                self.refreshAll()
             self.said.emit("You already follow that one.", False)
             return
         self._busy = True
@@ -1237,13 +1360,14 @@ class Podcasts(Worker):
             if isinstance(result, Exception):
                 self.said.emit(str(result) if isinstance(result, ValueError) else "That address isn't a podcast feed." if "syntax" in str(result) or "token" in str(result) else plain_net_error(result), True)
             else:
-                show = dict(result, id=uuid.uuid4().hex[:10], feed=feed, played={}, spot={})
+                show = dict(result, id=uuid.uuid4().hex[:10], feed=feed, played={}, spot={}, typed=typed)
                 self._shows.append(show)
                 self._show, self._found = show["id"], []
                 self._keep()
+                self._load_art()
                 self.said.emit(f"Following “{show['title']}”.", False)
             self.changed.emit()
-        self.bg(lambda: read_feed(fetch(feed, 30)), then)
+        self.bg(lambda: read_feed(fetch(feed, 30, private_origin=feed_origin(feed) if typed else None)), then)
 
     @Slot(str)
     def unfollow(self, ident: str) -> None:
@@ -1257,15 +1381,16 @@ class Podcasts(Worker):
     def refreshAll(self) -> None:
         if self._demo or self._busy or not self._shows:
             return
+        self._load_art()
         self._busy = True
         self.changed.emit()
-        feeds = [(s["id"], s["feed"]) for s in self._shows]
+        feeds = [(s["id"], s["feed"], s.get("typed") is True) for s in self._shows]
 
         def work():
             out = {}
-            for ident, feed in feeds:
+            for ident, feed, typed in feeds:
                 try:
-                    out[ident] = read_feed(fetch(feed, 25))
+                    out[ident] = read_feed(fetch(feed, 25, private_origin=feed_origin(feed) if typed else None))
                 except Exception:                                  # one show's server being down shouldn't stop the rest
                     continue
             return out
@@ -1280,6 +1405,7 @@ class Podcasts(Worker):
                     new += sum(1 for e in fresh["episodes"] if e["id"] not in have) if have else 0
                     s.update(title=fresh["title"], author=fresh["author"], image=fresh["image"], about=fresh["about"], episodes=fresh["episodes"])
             self._keep()
+            self._load_art()
             if new:
                 self.said.emit("1 new episode." if new == 1 else f"{new} new episodes.", False)
             self.changed.emit()
@@ -1289,11 +1415,34 @@ class Podcasts(Worker):
     def play(self, episode: str) -> None:
         s = self._one()
         e = next((x for x in s.get("episodes", []) if x["id"] == episode), None)
-        if e:
-            local = self._kept_path(s, e) if not self._demo else None
-            self._now = dict(e, show=s["title"], showId=s["id"], image=s.get("image", ""), spot=int(s.get("spot", {}).get(e["id"], 0)),
-                             url=QUrl.fromLocalFile(str(local)).toString() if local is not None and local.exists() else e["url"])
+        if not e:
+            return
+        self._play_request += 1
+        requested = self._play_request
+
+        def then(result):
+            if requested != self._play_request or not self._one(s["id"]):
+                return
+            if isinstance(result, Exception):
+                self.said.emit(f"Couldn't play this episode. {plain_net_error(result)}", True)
+                return
+            self._now = dict(e, show=s["title"], showId=s["id"], image=self._art_url(s),
+                             spot=int(s.get("spot", {}).get(e["id"], 0)), url=result)
             self.changed.emit()
+
+        if self._demo:
+            then(e["url"])
+            return
+
+        def work():
+            local = self._kept_path(s, e)
+            if local.is_file():
+                return QUrl.fromLocalFile(str(local)).toString()
+            req = urllib.request.Request(e["url"], headers={"User-Agent": AGENT, "Range": "bytes=0-0"})
+            with feed_open(req, timeout=20) as reply:
+                return reply.geturl()
+
+        self.bg(work, then)
 
     @Slot(float, float)
     def heard(self, seconds: float, of: float) -> None:
