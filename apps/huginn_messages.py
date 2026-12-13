@@ -23,6 +23,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import threading
 import time
@@ -1041,28 +1042,33 @@ class Messages(QObject):
                                                       "body": text, "file": None})
         self.changed.emit()
 
-    @Slot(result="QVariantList")
-    def fileChoices(self) -> list:
-        out = []
-        for loc in (QStandardPaths.PicturesLocation, QStandardPaths.DownloadLocation, QStandardPaths.DocumentsLocation):
-            folder = Path(QStandardPaths.writableLocation(loc) or Path.home())
-            try:
-                out += [p for p in folder.iterdir() if p.is_file() and not p.name.startswith(".")]
-            except OSError:
-                continue
-        out.sort(key=lambda p: -p.stat().st_mtime)
-        return [{"name": p.name, "path": str(p), "where": p.parent.name, "size": _size(p.stat().st_size)} for p in out[:40]]
-
     @Slot(str)
     def sendFile(self, path: str) -> None:
+        if self._demo:
+            self.said.emit("Sending files isn't available in the preview.", False)
+            return
         if self._open.startswith("sms:"):
             self.said.emit("Pictures and files can't be sent as texts from here yet: send them from the phone.", True)
             return
-        path = QUrl(path).toLocalFile() if path.startswith("file:") else path
-        p = Path(path)
-        if self._demo or not self._open or not p.is_file():
+        if not self._open:
             return
-        if p.stat().st_size > FILE_LIMIT:
+        text_path = QUrl(path).toLocalFile() if path.startswith("file:") else path
+        if not text_path:
+            self.said.emit("That file isn't there any more.", True)
+            return
+        p = Path(text_path).expanduser()
+        try:
+            st = p.stat()
+        except OSError as err:
+            self.said.emit(f"Couldn't read it: {err.strerror or err}", True)
+            return
+        if not stat.S_ISREG(st.st_mode):
+            self.said.emit("That isn't a regular file.", True)
+            return
+        if st.st_size == 0:
+            self.said.emit("That file is empty.", True)
+            return
+        if st.st_size > FILE_LIMIT:
             self.said.emit("That file is over 100 MB; most servers won't take it.", True)
             return
         rid, client = self._open, self._client
@@ -1077,7 +1083,14 @@ class Messages(QObject):
             if must_hide and not (client.olm and room and room.encrypted):
                 return NOT_READY
             secret = bool(room and room.encrypted and ENCRYPTION_ENABLED)
-            data = p.read_bytes()
+            try:
+                if p.stat().st_size > FILE_LIMIT:
+                    return OSError("that file is over 100 MB")
+                data = p.read_bytes()
+            except OSError as err:
+                return err
+            if len(data) > FILE_LIMIT:
+                return OSError("that file is over 100 MB")
             up, keys = await client.upload(lambda *_: data, content_type=kind, filename=p.name, encrypt=secret, filesize=len(data))
             if not isinstance(up, nio.UploadResponse):
                 return up

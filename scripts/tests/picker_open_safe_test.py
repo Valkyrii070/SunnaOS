@@ -436,6 +436,75 @@ try:
     win_scd.close()
     del eng_sc, eng_scd
     QCoreApplication.processEvents()
+
+    # ====================================================================================== 5. Messages
+    import huginn_messages as hmsg
+    hmsg.HOME = home / "d" / "huginn" / "messages"
+
+    check("messages: old fileChoices() backend helper is removed", not hasattr(hmsg.Messages, "fileChoices"))
+    msg_qml = (ROOT / "apps" / "qml" / "Messages.qml").read_text(encoding="utf-8")
+    check("messages: QML uses Picker.open and has no fileChoices list",
+          "Picker.open(" in msg_qml and "fileChoices" not in msg_qml)
+
+    mgb = hmsg.Messages(demo=False)
+    mgb._open = "!room1:example.org"
+    said_msg = []
+    mgb.said.connect(lambda m, w: said_msg.append((m, w)))
+    eng_mg, win_mg, picker_mg, warns_mg = load_page("Messages.qml", mgb, demo=False)
+    check("messages: Messages.qml loads cleanly", win_mg is not None and not warns_mg, warns_mg)
+
+    # Cancel (empty paths) does nothing
+    picker_mg.next_paths = []
+    with patch.object(mgb, "sendFile") as mock_send:
+        win_mg.chooseFile()
+        QCoreApplication.processEvents()
+        check("messages: chooseFile opens Picker and cancel changes nothing",
+              len(picker_mg.calls) == 1 and picker_mg.calls[0][0] == "open" and mock_send.call_count == 0,
+              (picker_mg.calls, mock_send.call_count))
+
+    # --demo works without portal
+    mgb_demo = hmsg.Messages(demo=True)
+    eng_mgd, win_mgd, picker_mgd, warns_mgd = load_page("Messages.qml", mgb_demo, demo=True)
+    win_mgd.chooseFile()
+    QCoreApplication.processEvents()
+    check("messages: --demo chooseFile works without calling Picker",
+          win_mgd is not None and not warns_mgd and len(picker_mgd.calls) == 0,
+          (warns_mgd, picker_mgd.calls))
+
+    # Choosing a file via Picker calls Backend.sendFile(path)
+    sample_doc = tmp / "hello.txt"
+    sample_doc.write_text("hi", encoding="utf-8")
+    picker_mg.next_paths = [str(sample_doc)]
+    with patch.object(mgb, "sendFile") as mock_send:
+        win_mg.chooseFile()
+        QCoreApplication.processEvents()
+        check("messages: choosing a file via Picker forwards path to Backend.sendFile",
+              mock_send.call_count == 1 and mock_send.call_args[0][0] == str(sample_doc),
+              mock_send.call_args)
+
+    # Hostile files emit plain error and do not start an upload
+    huge_msg = tmp / "huge_attach.bin"
+    with open(huge_msg, "wb") as fh:
+        os.truncate(fh.fileno(), hmsg.FILE_LIMIT + 4096)
+    empty_msg = tmp / "empty_attach.bin"
+    empty_msg.write_bytes(b"")
+    for label, candidate in (
+        ("missing", str(tmp / "nope.bin")),
+        ("directory", str(bad_dir)),
+        ("empty", str(empty_msg)),
+        ("over 100 MB", str(huge_msg)),
+    ):
+        said_msg.clear()
+        with patch.object(mgb, "_run") as mock_run:
+            mgb.sendFile(candidate)
+            check(f"messages: rejects {label} with plain error and no upload",
+                  bool(said_msg) and said_msg[-1][1] is True and mock_run.call_count == 0 and mgb._busy == "",
+                  (label, said_msg, mock_run.call_count, mgb._busy))
+
+    win_mg.close()
+    win_mgd.close()
+    del eng_mg, eng_mgd
+    QCoreApplication.processEvents()
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

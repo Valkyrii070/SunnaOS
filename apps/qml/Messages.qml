@@ -24,6 +24,17 @@ GlassWindow {
     readonly property int stripY: filters ? 100 : 62
     function newChat() { sheet = { kind: "new" } }
     function account() { sheet = { kind: "account" } }
+    function chooseFile() {
+        if (demo) {
+            toast.say("Sending files isn't available in the preview.", false)
+            return
+        }
+        Picker.open("Send a file", [], function (paths) {
+            if (!paths.length)
+                return
+            Backend.sendFile(paths[0])
+        })
+    }
     function hue(s) { var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360; return h / 360 }
     function signIn() { why = Backend.signIn(addr.text, pass.text, master.text, otherServer ? server.text : ""); if (why === "") { pass.text = ""; master.text = "" } }
     Connections { target: Backend
@@ -43,11 +54,11 @@ GlassWindow {
             Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.sheet = null } }
             Rectangle { id: card; anchors.centerIn: parent; width: 480; radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 readonly property string kind: win.sheet ? win.sheet.kind : ""
-                height: kind === "new" ? 250 : kind === "files" ? Math.min(win.height - 80, 130 + Math.max(1, files.count) * 38) : kind === "leave" ? 180
+                height: kind === "new" ? 250 : kind === "leave" ? 180
                       : kind === "services" ? Math.min(win.height - 60, svcCol.height + 130) : kind === "devices" ? Math.min(win.height - 60, 190 + Backend.devices.length * 62) : 360
                 MouseArea { anchors.fill: parent }
                 Label { x: 24; y: 20; width: parent.width - 48; elide: Text.ElideRight; font.pixelSize: 17; font.weight: Font.DemiBold
-                    text: ({ "new": "Start a chat", "account": "Your account", "files": "Send a file", "leave": "Leave “" + (Backend.current.name || "") + "”?", "devices": "Devices in this chat",
+                    text: ({ "new": "Start a chat", "account": "Your account", "leave": "Leave “" + (Backend.current.name || "") + "”?", "devices": "Devices in this chat",
                              "services": "Chat services" })[card.kind] || "" }
                 Column { visible: card.kind === "new"; x: 24; y: 56; width: parent.width - 48; spacing: 10
                     Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true
@@ -91,12 +102,6 @@ GlassWindow {
                                 Btn { visible: !modelData.needsMatrix; primary: true; text: modelData.how === "phone" ? "Open Bifrost" : "Connect " + modelData.name
                                     onClicked: { win.why = Backend.connectService(modelData.id, botBox.text); if (win.why === "") { win.sheet = null; win.connecting = "" } } }
                                 Label { visible: win.why !== ""; width: parent.width; wrapMode: Text.WordWrap; color: Theme.t.danger; font.pixelSize: 12; text: win.why } } } } }
-                Repeater { id: files; model: card.kind === "files" ? win.sheet.list : []
-                    Pressable { required property var modelData; required property int index; x: 16; y: 56 + index * 38; width: card.width - 32; height: 36; radius: 9
-                        onClicked: { Backend.sendFile(modelData.path); win.sheet = null }
-                        Glyph { x: 10; anchors.verticalCenter: parent.verticalCenter; name: "file"; size: 15 }
-                        Label { x: 36; width: parent.width - 170; elide: Text.ElideMiddle; anchors.verticalCenter: parent.verticalCenter; text: modelData.name }
-                        Label { anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } text: modelData.where + " · " + modelData.size; secondary: true; font.pixelSize: 11 } } }
                 // each device the chat's keys go to: compare its key with what that person's app shows, then Verify;
                 // Block one that isn't theirs (it gets nothing more)
                 Column { visible: card.kind === "devices"; x: 24; y: 54; width: parent.width - 48; spacing: 8
@@ -115,7 +120,7 @@ GlassWindow {
                 Label { visible: card.kind === "leave"; x: 24; y: 56; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true; text: "You'll stop getting its messages. Someone in it can ask you back." }
                 Btn { visible: card.kind === "account"; anchors { left: parent.left; leftMargin: 22; bottom: parent.bottom; bottomMargin: 20 } danger: true; text: "Sign Out"; onClicked: { win.sheet = null; Backend.signOut() } }
                 Row { anchors { right: parent.right; rightMargin: 22; bottom: parent.bottom; bottomMargin: 20 } spacing: 8
-                    Btn { text: card.kind === "account" || card.kind === "files" || card.kind === "services" || card.kind === "devices" ? "Done" : "Cancel"; onClicked: { win.sheet = null; win.why = ""; win.connecting = "" } }
+                    Btn { text: card.kind === "account" || card.kind === "services" || card.kind === "devices" ? "Done" : "Cancel"; onClicked: { win.sheet = null; win.why = ""; win.connecting = "" } }
                     Btn { id: newOk; visible: card.kind === "new"; primary: true; text: "Start"; onClicked: { win.why = Backend.startChat(whoBox.text); if (win.why === "") win.sheet = null } }
                     Btn { visible: card.kind === "leave"; danger: true; text: "Leave"; onClicked: { var id = Backend.current.id; win.sheet = null; Backend.leave(id) } } } } }
     ]
@@ -244,7 +249,7 @@ GlassWindow {
     // ---------------- writing
     Rectangle { id: compose; visible: talk.visible; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 18 } width: Math.min(parent.width - 48, 760); height: Math.max(54, writer.height + 18); radius: 27
         color: Theme.t.island; border.width: 1; border.color: Theme.t.islandLine
-        Pressable { visible: !win.texting; x: 8; anchors.verticalCenter: parent.verticalCenter; width: 38; height: 38; radius: 19; onClicked: win.sheet = { kind: "files", list: Backend.fileChoices() }
+        Pressable { visible: !win.texting; x: 8; anchors.verticalCenter: parent.verticalCenter; width: 38; height: 38; radius: 19; onClicked: win.chooseFile()
             Glyph { anchors.centerIn: parent; name: "plus"; size: 17 } }
         TextBox { id: writer; objectName: "writer"; x: 52; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 52 - 56; placeholder: Backend.busy ? "Busy: " + Backend.busy + "…" : (win.texting ? "Text " : "Message ") + (Backend.current.name || "")
             onAccepted: { Backend.send(text); text = "" } }
