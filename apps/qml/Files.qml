@@ -142,9 +142,17 @@ GlassWindow {
         else Backend.drop(things, dest, copy, "keep")
     }
     function finishClash(mode) { var op = sheet.op; sheet = null; keys.forceActiveFocus(); if (op) Backend.drop(op.things, op.dest, op.copy, mode); else Backend.paste(mode) }
-    function startDrag(tile) {                // drag the selection: onto a folder here, or out to another app
+    function startDrag(tile, hand) {          // drag the selection: onto a folder here, or out to another app. hand: the area pulled on
         dragger.Drag.mimeData = { "text/uri-list": Backend.urls(sel).join("\r\n") + "\r\n" }
-        tile.grabToImage(function (shot) { dragger.Drag.imageSource = shot.url; dragger.Drag.startDrag(Qt.CopyAction | Qt.MoveAction) })
+        tile.grabToImage(function (shot) {
+            if (!hand || !hand.pressed) return         // (let go of, or gone, while the picture that follows the pointer was being made)
+            dragger.Drag.imageSource = shot.url
+            dragger.dragging = true
+            dragger.Drag.active = true        // Qt starts the drag here, and comes back when it is let go of. (startDrag() alone is refused)
+            dragger.Drag.active = false
+            dragger.dragging = false
+            if (hand) { hand.enabled = false; hand.enabled = true }   // the release went to the drag: switched off and on, the area is ready for the next press
+        })
     }
     // the top bar's menu (File, Edit, View, Go): each entry, and its key, does what the window's own controls do
     function newFolder() { run("folder") }
@@ -585,7 +593,7 @@ GlassWindow {
             } else e.accepted = false
         }
     }
-    Item { id: dragger; Drag.dragType: Drag.Automatic; Drag.supportedActions: Qt.CopyAction | Qt.MoveAction; Drag.hotSpot.x: 58; Drag.hotSpot.y: 40
+    Item { id: dragger; property bool dragging: false; Drag.dragType: Drag.Automatic; Drag.supportedActions: Qt.CopyAction | Qt.MoveAction; Drag.hotSpot.x: 58; Drag.hotSpot.y: 40
         Drag.onDragFinished: Backend.refresh() }
 
     component Entry: MouseArea {              // the clicks and drags every file and folder answers to, in both views
@@ -602,7 +610,7 @@ GlassWindow {
         }
         onPositionChanged: function (m) {
             if (!(pressedButtons & Qt.LeftButton) || dragged || win.trash || Math.abs(m.x - from.x) + Math.abs(m.y - from.y) < 12) return
-            dragged = true; if (!win.isSel(entry.path)) win.pick(at, false, false); win.startDrag(tile)
+            dragged = true; if (!win.isSel(entry.path)) win.pick(at, false, false); win.startDrag(tile, this)
         }
         onClicked: function (m) {
             if (m.button === Qt.RightButton) { if (!win.isSel(entry.path)) win.pick(at, false, false); win.popup(this, m.x, m.y, win.itemMenu()) }
