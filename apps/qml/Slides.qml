@@ -154,7 +154,8 @@ GlassWindow {
     function apply(what) {          // formatting: on the typing's selection, or on all the chosen items' text
         if (editId) {
             var a = editor.selectionStart, b = editor.selectionEnd, back = Backend.style(editId, a, b, what)
-            editor.forceActiveFocus(); if (back.length === 2) editor.select(back[0], back[1]); refreshFmt()
+            if (!colouring) editor.forceActiveFocus()        // (not from under someone choosing a colour with the keys)
+            if (back.length === 2) editor.select(back[0], back[1]); refreshFmt()
         } else if (sel.length) { Backend.styleItems(sel, what); refreshFmt() }
     }
     function refreshFmt() { fmtTimer.restart() }
@@ -688,7 +689,7 @@ GlassWindow {
     Rectangle { id: popBox; visible: win.pop !== "" && win.popFrom !== null; z: 60; radius: 14; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
         readonly property point at: win.popFrom ? win.popFrom.mapToItem(win.contentItem, 0, 0) : Qt.point(0, 0)
         readonly property bool below: at.y < win.height / 2
-        width: popGrid.visible ? Math.max(popGrid.width, win.pop === "bg" ? 230 : 0) + 16 : popSlides.visible ? popSlides.width + 16 : win.pop === "transition" || win.pop === "build" || win.pop === "footer" ? 360 : win.pop === "insertShape" || win.pop === "shape" ? 240 : win.pop === "insertTable" ? 8 * 26 + 28 : 250
+        width: popGrid.visible ? 308 : popSlides.visible ? popSlides.width + 16 : win.pop === "transition" || win.pop === "build" || win.pop === "footer" ? 360 : win.pop === "insertShape" || win.pop === "shape" ? 240 : win.pop === "insertTable" ? 8 * 26 + 28 : 250
         height: Math.min(win.height - 80, popCol.height + 12)
         x: Math.max(8, Math.min(win.width - width - 8, at.x + (win.popFrom ? win.popFrom.width / 2 : 0) - width / 2))
         y: below ? at.y + (win.popFrom ? win.popFrom.height : 0) + 12 : at.y - height - 12
@@ -705,7 +706,8 @@ GlassWindow {
                             font.family: win.pop === "font" ? parent.modelData[0] : Theme.t.font }
                         Label { visible: parent.modelData[0] !== "-"; anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } text: parent.modelData[2] || ""; font.pixelSize: 11; secondary: true } } }
                 // colours
-                Grid { id: popGrid; visible: win.pop === "ink" || win.pop === "fill" || win.pop === "line" || win.pop === "bg"; columns: 6; spacing: 6; padding: 4
+                Label { visible: win.colouring; leftPadding: 4; topPadding: 4; text: "THIS PRESENTATION'S"; font.pixelSize: 10; font.weight: Font.DemiBold; secondary: true }
+                Grid { id: popGrid; visible: win.colouring; columns: 8; spacing: 6; padding: 4
                     Repeater { model: popGrid.visible ? win.swatches() : []
                         Rectangle { required property var modelData; width: 26; height: 26; radius: 13; border.width: 1; border.color: Theme.t.islandLine
                             color: modelData[1] === "none" || modelData[1] === "theme" ? "transparent" : modelData[1]
@@ -798,6 +800,11 @@ GlassWindow {
                         Seg { text: "One paragraph at a time"; on: !!(buildCol.first.anim && buildCol.first.anim.byPara)
                             onClicked: { var a = buildCol.first.anim; Backend.setItems(win.sel, "anim", { kind: a.kind, byPara: !a.byPara, order: a.order, ms: a.ms }) } } }
                     Label { text: "Builds come in one click at a time while presenting, in the order of the numbers beside them."; wrapMode: Text.WordWrap; width: parent.width; font.pixelSize: 11; secondary: true } }
+                ColourPanel { id: colourPanel; visible: win.colouring; x: 4; width: parent.width - 8; colours: Backend.colours
+                    current: (win.tick, win.colourNow()); subject: [win.colourFor, Backend.index, win.editId, win.sel.join(",")].join(" ")
+                    own: win.colourFor === "bg" ? ["#FFFFFF", "#F1F3F5", "#101317", "#0F2624", "#1C2B4A", "#FFF4E6"]
+                                          : ["#FFFFFF", "#E9ECEF", "#868E96", "#343A40", "#000000", "#D93A3F", "#2B8A3E", "#1C7ED6", "#F08C00"]
+                    onSettled: function (c) { win.popPick(c, true) } }
                 // backgrounds: and for every slide
                 Row { visible: win.pop === "bg"; spacing: 4
                     Seg { text: "Every slide"; on: win.bgAll; onClicked: win.bgAll = !win.bgAll }
@@ -822,17 +829,25 @@ GlassWindow {
         if (p === "bg") return [["theme", "The theme's own", ""]]
         return []
     }
+    // what follows the theme, or is taken away: these stay right when the theme is changed
     function swatches() {
         var acc = Backend.look.accents || []
-        var themed = acc.map(function (c, i) { return ["accent" + (i + 1), c] })
-        if (pop === "bg") return [["", "theme"]].concat(acc.map(function (c) { return [c, c] })).concat([["#FFFFFF", "#FFFFFF"], ["#F1F3F5", "#F1F3F5"], ["#101317", "#101317"], ["#0F2624", "#0F2624"],
-                                ["#1C2B4A", "#1C2B4A"], ["#FFF4E6", "#FFF4E6"]])
-        var base = [["#FFFFFF", "#FFFFFF"], ["#E9ECEF", "#E9ECEF"], ["#868E96", "#868E96"], ["#343A40", "#343A40"], ["#000000", "#000000"], ["#D93A3F", "#D93A3F"]]
-        if (pop === "ink") return [["#" + "theme", "theme"]].concat(acc.map(function (c) { return [c, c] })).concat(base).concat([["#2B8A3E", "#2B8A3E"], ["#1C7ED6", "#1C7ED6"], ["#F08C00", "#F08C00"]])
-        return [["", "none"]].concat(themed).concat(base).concat([["#2B8A3E", "#2B8A3E"], ["#1C7ED6", "#1C7ED6"], ["#F08C00", "#F08C00"]])
+        if (pop === "bg") return [["", "theme"]].concat(acc.map(function (c) { return [c, c] }))
+        if (pop === "ink") return [["#" + "theme", "theme"]].concat(acc.map(function (c) { return [c, c] }))
+        return [["", "none"]].concat(acc.map(function (c, i) { return ["accent" + (i + 1), c] }))
     }
-    function popPick(key) {
-        var kind = pop
+    readonly property bool colouring: pop === "ink" || pop === "fill" || pop === "line" || pop === "bg"
+    // what the colour panel is for: kept when it closes, as a colour the arrow keys were still moving comes just then
+    property string colourFor: "ink"
+    onPopChanged: if (pop === "ink" || pop === "fill" || pop === "line" || pop === "bg") colourFor = pop
+    onColouringChanged: if (!colouring) (editId ? editor : canvasKeys).forceActiveFocus()
+    Shortcut { sequence: "Escape"; enabled: win.colouring; onActivated: win.pop = "" }
+    function colourNow() {
+        var first = chosen()[0] || {}
+        return (colourFor === "ink" ? fmt.color : colourFor === "fill" ? first.fillHex : colourFor === "line" ? first.lineHex : "") || ""
+    }
+    function popPick(key, stay) {      // stay: from the colour panel, which is left open
+        var kind = stay ? colourFor : pop
         if (kind === "font") apply("font:" + key)
         else if (kind === "size" || kind === "align") apply(key)
         else if (kind === "ink") apply(key === "#theme" ? "clear" : key)
@@ -851,7 +866,7 @@ GlassWindow {
         else if (kind === "chartKind") Backend.setItems(sel, "chart", key)
         else if (kind === "present") { pop = ""; if (key === "start") present(); else if (key === "here") presentHere(); else presenterView(); return }
         else if (kind === "bg") Backend.setBackground((bgAll ? "all:" : "") + key)
-        pop = ""
+        if (!stay) pop = ""
     }
 
     // ------------------------------------------------------------------ a table's cells, or a chart's data

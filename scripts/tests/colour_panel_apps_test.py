@@ -1,5 +1,5 @@
 """The apps that choose colours with the shared panel (ColourPanel.qml) and take them once they're settled:
-Flipbook, Writer and Sheets. What's chosen takes the colour in one step of Undo, and a colour from the screen that comes when
+Flipbook, Writer, Sheets and Slides. What's chosen takes the colour in one step of Undo, and a colour from the screen that comes when
 something else is chosen is dropped. (The panel itself, and Easel: colour_panel_test.py. Clips: clips_text_style_ui.py.)
 
     QT_QPA_PLATFORM=offscreen python3 scripts/tests/colour_panel_apps_test.py .
@@ -146,7 +146,32 @@ def sheets(w):
     check("…and can be taken away", not b.fmt_of(3, 1).get("color"), b.fmt_of(3, 1))
 
 
-TRY = {"animate": animate, "writer": writer, "sheets": sheets}
+def slides(w):
+    b = w.b
+    b.create()
+    ids = [b.addItem("shape", "rect") for _ in range(2)]
+
+    def item(at):
+        return next(it for it in b._slide["items"] if it["id"] == ids[at])
+    plain = item(1).get("fill")
+    w.run(f'sel = ["{ids[0]}"]; openPop("fill", contentItem)')
+    steps = len(b._undo)
+    w.drag()
+    check("Slides: the chosen shape is filled", item(0)["fill"].lower() == "#00ffff", item(0))
+    check("…in one step of Undo", len(b._undo) == steps + 1, len(b._undo) - steps)
+    w.from_screen_later(lambda: w.run(f'sel = ["{ids[1]}"]'))
+    check("…and one from the screen isn't given to another shape", item(1).get("fill") == plain, item(1))
+    w.run('pop = "line"')
+    close_while_moving(w)
+    check("…a line's colour still being moved when the menu closes is the line's", item(1)["line"].lower() == "#ff0000" and item(1).get("fill") == plain, item(1))
+    w.run('pop = "fill"; popPick("accent2")')
+    check("…a colour of the theme still follows the theme", item(1)["fill"] == "accent2", item(1))
+    w.run('pop = "bg"')
+    w.drag()
+    check("…the background too", (b._slide["bg"] or {}).get("color", "").lower() == "#00ffff", b._slide["bg"])
+
+
+TRY = {"animate": animate, "writer": writer, "sheets": sheets, "slides": slides}
 
 
 def go(engine):

@@ -11,9 +11,10 @@ import json
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Property, QByteArray, QMimeData, QStandardPaths, Qt, Signal, Slot
+from PySide6.QtCore import Property, QByteArray, QMimeData, QObject, QStandardPaths, Qt, Signal, Slot
 from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication, QImage, QTextCharFormat, QTextCursor
 
+import huginn_colour_panel
 import huginn_slides_model as sm
 from huginn_office import Bridge, FileList, fresh_path, stamp
 import huginn_store
@@ -118,6 +119,7 @@ class Slides(FileList):
 
     def __init__(self, target: Path = None, demo: bool = False):
         super().__init__(target, demo)
+        self._colours = huginn_colour_panel.Colours(self, demo)
         self._deck = sm.upgrade({"slides": [{"layout": "title"}]})
         self._index = 0
         self._views = {}                      # slide id → (key, the slide as the window shows it)
@@ -284,6 +286,7 @@ class Slides(FileList):
     def _steps(self, slide: dict) -> int:
         return sum(len(self._build_steps(it)) for it in slide.get("items", []))
 
+    colours = Property(QObject, lambda self: self._colours, constant=True)      # (what the colour panel shows and keeps)
     slides = Property("QVariantList", lambda self: self._all_views(), notify=deckChanged)
     index = Property(int, lambda self: self._index, notify=deckChanged)
     count = Property(int, lambda self: len(self._deck["slides"]), notify=deckChanged)
