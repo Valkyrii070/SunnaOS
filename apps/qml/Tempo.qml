@@ -1346,9 +1346,8 @@ GlassWindow {
                 property string level: "lufs-16"
                 property bool snake: true
                 property var loops: ({})                      // rows whose loop was set by hand
-                readonly property var place: Backend.gameFolder(gameDir.text)
                 readonly property var opts: ({ what: what, layers: layers && what !== "regions", loop: loop, format: format, rate: rate, mono: mono, loud: level === "none" ? "none" : level === "peak" ? "peak" : "lufs",
-                                               target: level === "peak" ? -1 : level === "lufs-23" ? -23 : -16, names: snake ? "snake" : "as", prefix: gamePrefix.text, folder: gameDir.text, loops: loops, track: Backend.selectedTrack })
+                                               target: level === "peak" ? -1 : level === "lufs-23" ? -23 : -16, names: snake ? "snake" : "as", prefix: gamePrefix.text, folder: gameDir.folder, loops: loops, track: Backend.selectedTrack })
                 readonly property var plan: visible && Backend.tracks.length >= 0 ? Backend.gamePlan(opts) : []
                 onVisibleChanged: if (visible) { loops = ({}); if (!Backend.sections.length && what === "sections") what = "song" }
                 Column { id: gameCol; width: parent.width; spacing: 7
@@ -1373,12 +1372,8 @@ GlassWindow {
                     Row { spacing: 10; height: 32
                         Label { width: 62; anchors.verticalCenter: parent.verticalCenter; secondary: true; font.pixelSize: 12; text: "Names" }
                         Field { id: gamePrefix; objectName: "gamePrefix"; width: 150; placeholder: "start with: mus_" }
-                        Seg { text: "snake_case"; on: game.snake; onClicked: game.snake = !game.snake }
-                        Field { id: gameDir; objectName: "gameDir"; width: 300; placeholder: "Folder (else Music/Tempo Exports)" } }
-                    Label { visible: game.place.kind !== "" || (gameDir.text !== "" && !game.place.there); width: parent.width; wrapMode: Text.WordWrap; font.pixelSize: 11; secondary: true
-                        text: game.place.kind === "godot" ? "A Godot project. " + game.place.note : game.place.kind === "unreal" ? "An Unreal project. " + game.place.note : "That folder will be made." }
-                    Seg { visible: game.place.kind !== "" && gameDir.text !== game.place.sound && gameDir.text.indexOf(game.place.sound) !== 0; anchors.verticalCenter: undefined; text: "Put them in " + game.place.sound.replace(game.place.root, "").replace(/^\//, "") + "/"
-                        onClicked: gameDir.text = game.place.sound } }
+                        Seg { text: "snake_case"; on: game.snake; onClicked: game.snake = !game.snake } }
+                    TempoGameFolder { id: gameDir; width: parent.width } }
                 ListView { id: planList; objectName: "gamePlan"; anchors { left: parent.left; right: parent.right; bottom: parent.bottom; top: gameCol.bottom; topMargin: 8 } clip: true; boundsBehavior: Flickable.StopAtBounds; model: game.plan; spacing: 1
                     delegate: Rectangle { id: planRow; required property var modelData; width: planList.width - 6; height: 30; radius: 8; color: Qt.alpha(Theme.t.text, 0.04)
                         Label { x: 10; width: parent.width - 220; elide: Text.ElideMiddle; anchors.verticalCenter: parent.verticalCenter; font.family: planRow.modelData.over ? Theme.t.font : Theme.t.fontMono; font.pixelSize: 12; color: planRow.modelData.over ? Theme.t.danger : Theme.t.text; text: planRow.modelData.file }

@@ -238,12 +238,6 @@ def parse_midi_bytes(state: dict, data: bytes) -> list:
     return out
 
 
-def _local_path(path: str) -> str:
-    """A folder or file as typed or picked: a file:// URL decoded (spaces and all), anything else as it is."""
-    path = (path or "").strip()
-    return QUrl(path).toLocalFile() if path.startswith("file:") else path
-
-
 def sound_server() -> bool:
     """Is there a sound server to talk to? (Asking Qt Multimedia without one can crash it.)"""
     run = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
@@ -3908,10 +3902,9 @@ class Tempo(QObject):
     @Slot(str, result="QVariantMap")
     def gameFolder(self, path: str) -> dict:
         """What a folder is, for the export sheet: a Godot or Unreal project (and where its sound goes), or just a folder."""
-        path = _local_path(path)
         if not path:
             return {"kind": "", "root": "", "sound": "", "note": "", "there": False, "path": ""}
-        here = Path(path).expanduser()
+        here = Path(path)
         return dict(tg.project_kind(here), there=here.is_dir(), path=str(here))
 
     def _game_items(self, opt: dict) -> list:
@@ -3951,8 +3944,8 @@ class Tempo(QObject):
         return items[:tg.MAX_FILES]
 
     def _game_dir(self, opt: dict) -> Path:
-        typed = _local_path(str(opt.get("folder") or ""))
-        return Path(typed).expanduser() if typed else self._exports() / tg.engine_name((self._p or {}).get("name", "Song") + " for a game", "as")
+        chosen = str(opt.get("folder") or "")
+        return Path(chosen) if chosen else self._exports() / tg.engine_name((self._p or {}).get("name", "Song") + " for a game", "as")
 
     @Slot("QVariantMap", result="QVariantList")
     def gamePlan(self, options) -> list:

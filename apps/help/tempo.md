@@ -28,6 +28,8 @@ A fader, pan, mute and solo for every track, with meters. Each track sends as mu
 ## Sharing
 Export makes WAV, FLAC, MP3, AAC or Ogg in Music/Tempo Exports, or stems (a file for each track) for another studio, or a MIDI file of the notes. MIDI files and sounds can be brought in, too: drop them on the window.
 
+Export › For a Game writes the song, each section or each region as files a game engine takes. Choose a Folder picks where they go (Music/Tempo Exports otherwise); in a Godot or Unreal project, Tempo offers the folder its sound goes in. Files of the same name there are replaced.
+
 ## Sections
 Mark the parts of your song with + above the bars: Intro, Verse, Chorus and so on, named as you go (double-click one to rename it, drag its end to make it longer). Pick a section to copy it straight after itself, move it earlier or later, or delete it with its music (the rest of the song closes up). Removing a marker keeps the music.
 
