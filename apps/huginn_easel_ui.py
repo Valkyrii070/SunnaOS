@@ -686,37 +686,15 @@ class Easel(QObject):
             self._opened_from = path
             self._remember(path)
 
-    @Slot(str, result="QVariantList")
-    def browse(self, folder: str):
-        """A folder's contents for the Open and Save sheets: folders first, then pictures Easel can open."""
-        base = Path(folder.replace("file://", "") or str(Path.home() / "Pictures")).expanduser()
-        out = []
-        try:
-            for p in sorted(base.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
-                if p.name.startswith("."):
-                    continue
-                if p.is_dir() or p.suffix.lower() in OPENABLE:
-                    out.append({"name": p.name, "path": str(p), "dir": p.is_dir()})
-        except OSError:
-            pass
-        return out[:600]
-
-    @Property(str, constant=True)
-    def home(self):
-        return str(Path.home())
+    # what the Open window shows, as it takes it, and which picture is open: another key, another picture
+    openPatterns = Property(str, lambda self: " ".join(f"*{ending} *{ending.upper()}" for ending in OPENABLE), constant=True)
+    pictureKey = Property(str, lambda self: self._doc_key, notify=changed)
 
     @Slot(result=str)
     def suggestedName(self):
         if self.doc and self.doc.path:
             return Path(self.doc.path).stem
         return Path(getattr(self, "_opened_from", "")).stem or "Untitled"
-
-    @Slot(result=str)
-    def suggestedFolder(self):
-        if self.doc and self.doc.path:
-            return str(Path(self.doc.path).parent)
-        src = getattr(self, "_opened_from", "")
-        return str(Path(src).parent) if src else str(Path.home() / "Pictures")
 
     @Slot(result=bool)
     def save(self) -> bool:
@@ -729,14 +707,6 @@ class Easel(QObject):
             return False                                            # the window asks where
         self.keepAs(path)
         return True
-
-    @Slot(str, result=bool)
-    def fileExists(self, path: str) -> bool:
-        """Whether there's a file of this name already (the save sheet asks before writing over it)."""
-        try:
-            return Path(str(path).replace("file://", "")).exists()
-        except (OSError, ValueError):
-            return False
 
     @Slot(str)
     def keepAs(self, path: str) -> None:

@@ -183,12 +183,7 @@ first_path = e._sel_path
 e._selection_changed()
 ok("…and the same selection isn't outlined twice", e._sel_path is first_path)
 
-# ================================================================ asking before replacing
-e, msgs = fresh()
-there = Path(home) / "pic.easel"
-ok("M-24: the save sheet can tell a file is there before writing over it", not e.fileExists(str(there)))
-e.saveAs(str(there))
-ok("…and is told once it is", e.fileExists(str(there)) and e.fileExists("file://" + str(there)))
+# (M-24, asking before a file is replaced: the desktop's Save window does that now, see easel_picker_test.py)
 
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

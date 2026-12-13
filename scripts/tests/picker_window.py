@@ -38,6 +38,11 @@ def check(what, good, extra=""):
     print("ok  " if good else "FAIL", what, "" if good else str(extra)[:500].replace("\n", " / "), flush=True)
 
 
+def uri(path):
+    """A file as the portal gives it."""
+    return "file://" + quote(str(path))
+
+
 def stand_in_picker():
     """The real Picker, with only its question to the portal answered here: closed, unless an answer is waiting."""
     import huginn_picker
@@ -55,7 +60,7 @@ def stand_in_picker():
             def answer():
                 if meanwhile:
                     meanwhile()
-                return CHOSEN, {"uris": ["file://" + quote(str(path))]}
+                return CHOSEN, {"uris": [uri(path)]}
             self.answers.append(answer)
     return StandIn
 
@@ -124,7 +129,7 @@ def _in_window(app, parts):
         except Exception:                                   # noqa: BLE001 (whatever it was, the window must still close)
             check("the window's checks ran through", False, traceback.format_exc()[-500:])
         check("no complaints from the page", not complaints, complaints[:3])
-        QCoreApplication.quit()
+        QCoreApplication.exit(0)                            # (not quit: a window with unsaved work may say no to that)
 
     class Engine(huginn_app.QQmlApplicationEngine):
         def load(self, *where):

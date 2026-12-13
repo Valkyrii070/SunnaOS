@@ -77,11 +77,11 @@ def checks(engine):
     os.makedirs(pics, exist_ok=True)
     for n in ("a.png", "b.png", "c.png"):
         q = QImage(64, 48, QImage.Format.Format_RGB32); q.fill(0xFF446688); q.save(os.path.join(pics, n))
-    root.startBrowse(pics)
     root.open("merge", {"how": "panorama", "picked": [os.path.join(pics, "a.png")]})
     settle()
     words = visible_text(root.contentItem())
-    check("Merge Photos: the three ways and the photos in the folder", "Merge photos" in words and "Panorama" in words and "Focus stack" in words and "b.png" in words, words[:30])
+    check("Merge Photos: the three ways, the photos chosen and a button for more", "Merge photos" in words and "Panorama" in words and "Focus stack" in words and "Choose Photos…" in words
+          and "1 chosen: a.png" in words, words[:30])
     from PySide6.QtCore import QObject
     def merge_btn():
         for w in root.findChildren(QObject):
@@ -92,12 +92,13 @@ def checks(engine):
     root.setProperty("sheetData", {"how": "focus", "picked": [os.path.join(pics, "a.png"), os.path.join(pics, "b.png")]})
     settle()
     words = visible_text(root.contentItem())
-    check("…two ticked: Merge can go, and focus stacking is explained", merge_btn().property("enabled") is True and any("sharpest" in w and "2 chosen" in w for w in words))
+    check("…two ticked: Merge can go, and focus stacking is explained", merge_btn().property("enabled") is True and any("sharpest" in w for w in words)
+          and "2 chosen: a.png, b.png" in words)
     shot(root, "easel-merge.png")
     root.open("batch", {"action": 0, "name": "Web-ready"})
     settle()
     words = visible_text(root.contentItem())
-    check("a batch: the folder, and where the results go", "Play “Web-ready” on a folder" in words and "Run on This Folder" in words and any("Edited by Easel" in w for w in words))
+    check("a batch: the folder, and where the results go", "Play “Web-ready” on a folder" in words and "Choose a Folder…" in words and any("Edited by Easel" in w for w in words))
     root.setProperty("sheet", "")
     b.batch(0, pics)
     settle(30)

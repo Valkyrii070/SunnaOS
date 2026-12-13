@@ -26,9 +26,8 @@ GlassWindow {
     Shortcut { sequence: "Tab"; enabled: win.sheet !== ""; onActivated: win.focusInSheet(true, win.activeFocusItem) }
     Shortcut { sequence: "Backtab"; enabled: win.sheet !== ""; onActivated: win.focusInSheet(false, win.activeFocusItem) }
     property bool proofOpen: false                // the proofing island beside the layers
-    property string sheet: ""                     // which sheet is open (new, open, save, export, colour, canvas, imagesize, filter, ...)
+    property string sheet: ""                     // which sheet is open (new, export, colour, canvas, imagesize, filter, ...)
     property var sheetData: ({})
-    property string browseAt: ""
     property bool menuOpen: false
     // the menu's six columns stay clear of the panel on the right: narrower columns, then (in a narrow window) two rows of them
     readonly property int menuRoom: width - 120 - 316 - 24
@@ -47,7 +46,9 @@ GlassWindow {
     function say(msg, bad) { toast.say(msg, bad) }
     function history() { if (Backend.hasDoc) open("history") }
     function open(kind, data) { sheet = kind; sheetData = data || ({}); menuOpen = false }
-    function startBrowse(folder) { browseAt = folder || Backend.suggestedFolder() }
+    EaselPlaces { id: places; onSaid: function (words, bad) { win.say(words, bad) } }
+    function openPicture() { places.choosePicture("Open a picture", function (path) { win.replaceDoc(function () { Backend.open(path) }) }) }
+    function placePicture() { places.choosePicture("Place a picture", function (path) { Backend.placeFile(path) }) }
     Connections { target: Backend
         function onSaid(msg, bad) { toast.say(msg, bad) }
         function onKept(good) {
@@ -74,10 +75,11 @@ GlassWindow {
         if (Backend.saving) { afterSave = act; say("Saving first…", false) }
         else if (Backend.hasDoc && Backend.dirty) open("discard", { act: act })
         else act() }
-    // Save, in the background; a picture with no file yet: the sheet asks where. `act` (or null) is done once it's saved.
+    // Save, in the background; a picture with no file yet: it asks where. `act` (or null) is done once it's saved.
     function save(act) {
         if (Backend.save()) { if (act) replaceDoc(act) }
-        else { startBrowse(""); open("save", { name: Backend.suggestedName(), act: act }) } }
+        else saveAs(act) }
+    function saveAs(act) { places.savePicture(function (path) { Backend.keepAs(path); if (act) win.replaceDoc(act) }) }
     openDropped: function (paths) {
         if (Backend.batchState.on) return
         sheet = ""
@@ -94,10 +96,10 @@ GlassWindow {
     Shortcut { sequences: [StandardKey.Undo]; enabled: win.keysFree; onActivated: Backend.undo() }
     Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; enabled: win.keysFree; onActivated: Backend.redo() }
     Shortcut { sequences: [StandardKey.New]; enabled: win.sheet === "" && !Backend.batchState.on; onActivated: win.open("new") }
-    Shortcut { sequences: [StandardKey.Open]; enabled: win.sheet === "" && !Backend.batchState.on; onActivated: { win.startBrowse(""); win.open("open") } }
+    Shortcut { sequences: [StandardKey.Open]; enabled: win.sheet === "" && !Backend.batchState.on; onActivated: win.openPicture() }
     Shortcut { sequences: [StandardKey.Save]; enabled: win.sheet === "" && !Backend.batchState.on; onActivated: if (Backend.hasDoc) win.save(null) }
-    Shortcut { sequence: "Ctrl+Shift+S"; enabled: win.sheet === "" && !Backend.batchState.on; onActivated: if (Backend.hasDoc) { win.startBrowse(""); win.open("save", { name: Backend.suggestedName() }) } }
-    Shortcut { sequence: "Ctrl+E"; enabled: win.sheet === "" && !Backend.batchState.on; onActivated: if (Backend.hasDoc) { win.startBrowse(""); win.open("export", { name: Backend.suggestedName(), format: "png", quality: 0.9 }) } }
+    Shortcut { sequence: "Ctrl+Shift+S"; enabled: win.sheet === "" && !Backend.batchState.on; onActivated: if (Backend.hasDoc) win.saveAs(null) }
+    Shortcut { sequence: "Ctrl+E"; enabled: win.sheet === "" && !Backend.batchState.on; onActivated: if (Backend.hasDoc) win.open("export", { format: "png" }) }
     Shortcut { sequences: [StandardKey.Copy]; enabled: win.keysFree && !win.textOpen; onActivated: Backend.copy(false) }
     Shortcut { sequence: "Ctrl+Alt+C"; enabled: win.keysFree && !win.textOpen; onActivated: Backend.copyWhole() }
     Shortcut { sequences: [StandardKey.Cut]; enabled: win.keysFree && !win.textOpen; onActivated: Backend.copy(true) }
@@ -175,7 +177,7 @@ GlassWindow {
     }
 
     // ---------------------------------------------------------------- the start: something new, or something to open
-    Item { visible: !Backend.hasDoc && win.sheet !== "open"; anchors.fill: parent
+    Item { visible: !Backend.hasDoc; anchors.fill: parent
         Column { anchors.centerIn: parent; spacing: 22; width: Math.min(parent.width - 120, 900)
             Column { spacing: 4
                 Label { text: "Start a picture"; font.pixelSize: 30; font.weight: Font.Light }
@@ -198,7 +200,7 @@ GlassWindow {
                 Label { text: "Background"; secondary: true; anchors.verticalCenter: parent.verticalCenter }
                 SetChoice { id: startBg; each: 104; value: "#FFFFFF"; options: [["#FFFFFF", "White"], ["#14171C", "Black"], ["transparent", "See-through"]]; onPicked: function (v) { value = v } }
                 Item { width: 24; height: 1 }
-                Btn { text: "Open a Picture…"; onClicked: { win.startBrowse(""); win.open("open") } } }
+                Btn { text: "Open a Picture…"; onClicked: win.openPicture() } }
             // pictures whose changes were never saved, from a time Easel didn't close properly
             Column { visible: Backend.recoverable.length > 0; spacing: 8; width: parent.width
                 Label { text: "NOT SAVED: RECOVERED"; secondary: true; font.pixelSize: 11; font.weight: Font.DemiBold }
@@ -230,9 +232,9 @@ GlassWindow {
                 width: Math.min(implicitWidth, 200); elide: Text.ElideMiddle; anchors.verticalCenter: parent.verticalCenter }
             Seg { icon: "list"; tip: "Menu"; on: win.menuOpen; onClicked: win.menuOpen = !win.menuOpen }
             Seg { icon: "plus"; tip: "New (Ctrl+N)"; onClicked: win.open("new") }
-            Seg { icon: "folder"; tip: "Open (Ctrl+O)"; onClicked: { win.startBrowse(""); win.open("open") } }
+            Seg { icon: "folder"; tip: "Open (Ctrl+O)"; onClicked: win.openPicture() }
             Seg { visible: Backend.hasDoc; icon: "download"; tip: "Save (Ctrl+S)"; onClicked: win.save(null) }
-            Seg { visible: Backend.hasDoc; icon: "share"; tip: "Export (Ctrl+E)"; onClicked: { win.startBrowse(""); win.open("export", { name: Backend.suggestedName(), format: "png", quality: 0.9 }) } }
+            Seg { visible: Backend.hasDoc; icon: "share"; tip: "Export (Ctrl+E)"; onClicked: win.open("export", { format: "png" }) }
             DragOut.Handle { visible: Backend.hasDoc; text: ""; tip: "Drag the picture to a folder or another app. A click copies all of it (Ctrl+Alt+C)"
                 out: dragger; ask: function (ticket) { Backend.dragOut(ticket) }; onClicked: Backend.copyWhole() }
             IslandGap { visible: Backend.hasDoc }
@@ -652,13 +654,12 @@ GlassWindow {
             Rectangle { id: card; radius: 20
                 x: kind === "styles" || kind === "history" || kind === "filter" || kind === "range" ? parent.width - width - 312 : (parent.width - width) / 2; y: kind === "styles" || kind === "history" ? 64 : kind === "filter" || kind === "range" ? parent.height - height - 28 : (parent.height - height) / 2; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 readonly property string kind: win.sheet
-                readonly property bool browsing: kind === "open" || kind === "save" || kind === "export" || kind === "merge" || kind === "batch"
-                width: browsing ? 620 : kind === "colour" ? 340 : kind === "new" ? 640 : kind === "styles" ? 460 : ["history", "brushes", "gradients", "blend", "fonts", "adjust", "layer", "arrange", "combine"].indexOf(kind) >= 0 ? 360 : 440
-                height: browsing ? Math.min(win.height - 80, 560) : kind === "actions" ? Math.min(win.height - 80, 130 + Math.max(1, Backend.actions.length) * 70) : kind === "styles" ? Math.min(win.height - 130, 620) : kind === "history" ? Math.min(win.height - 130, histList.contentHeight + 156) : kind === "colour" ? colourPanel.height + 128 : kind === "new" ? 300 : kind === "fonts" || kind === "blend" ? Math.min(win.height - 100, 520)
+                width: kind === "export" || kind === "merge" || kind === "batch" ? 480 : kind === "colour" ? 340 : kind === "new" ? 640 : kind === "styles" ? 460 : ["history", "brushes", "gradients", "blend", "fonts", "adjust", "layer", "arrange", "combine"].indexOf(kind) >= 0 ? 360 : 440
+                height: kind === "merge" ? 290 : kind === "actions" ? Math.min(win.height - 80, 130 + Math.max(1, Backend.actions.length) * 70) : kind === "styles" ? Math.min(win.height - 130, 620) : kind === "history" ? Math.min(win.height - 130, histList.contentHeight + 156) : kind === "colour" ? colourPanel.height + 128 : kind === "new" ? 300 : kind === "fonts" || kind === "blend" ? Math.min(win.height - 100, 520)
                       : ["brushes", "gradients", "adjust", "layer", "arrange", "combine"].indexOf(kind) >= 0 ? Math.min(win.height - 70, sheetList.contentHeight + 110) : kind === "canvas" ? 300 : kind === "profile" ? Math.min(win.height - 80, 520) : kind === "gradedit" ? 400 : kind === "range" ? 306 : kind === "strokesel" ? 264 : 220
                 MouseArea { anchors.fill: parent }
                 Label { x: 24; y: 20; font.pixelSize: 17; font.weight: Font.DemiBold
-                    text: ({ new: "New picture", custom: "New picture", open: "Open a picture", save: "Save as an Easel picture", export: "Export", colour: ({ fg: "Main colour", bg: "Second colour", fill: "Fill", fill2: "Gradient's second colour", stroke: "Line" })[win.colourFor],
+                    text: ({ new: "New picture", custom: "New picture", export: "Export", colour: ({ fg: "Main colour", bg: "Second colour", fill: "Fill", fill2: "Gradient's second colour", stroke: "Line" })[win.colourFor],
                              canvas: "Canvas size", imagesize: "Image size", filter: (Backend.filters.filter(function (f) { return f.id === win.sheetData.id })[0] || { name: "" }).name, feather: "Feather the selection", strokesel: "Outline the selection", smoothsel: "Smooth the selection", refinesel: "Refine the selection's edge", range: "Select by colour or tone", gradedit: "Make a gradient", bordersel: "Select a border", gradients: "Gradient",
                              grow: "Grow or shrink the selection", rename: "Rename the layer", brushes: "Brushes", blend: "Blend mode", fonts: "Font", adjust: "New adjustment layer",
                              layer: "Layer", arrange: "Arrange", combine: "Combine shapes", history: "History", actions: "Actions", keepaction: "Keep the recording as an action",
@@ -929,59 +930,39 @@ GlassWindow {
                             Label { text: modelData.count + (modelData.count === 1 ? " step: " : " steps: ") + modelData.steps.join(", "); secondary: true; font.pixelSize: 11; elide: Text.ElideRight; width: parent.width } }
                         Row { anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } spacing: 4
                             Btn { text: "Play"; enabled: Backend.hasDoc; onClicked: { var i = modelData.index; win.sheet = ""; Backend.playAction(i) } }
-                            Btn { text: "On a Folder…"; onClicked: { var m = modelData; win.startBrowse(""); win.open("batch", { action: m.index, name: m.name }) } }
+                            Btn { text: "On a Folder…"; onClicked: { var m = modelData; win.open("batch", { action: m.index, name: m.name }) } }
                             Seg { icon: "trash"; tip: "Delete"; onClicked: Backend.deleteAction(modelData.index) } } }
                     Label { visible: Backend.actions.length === 0; width: parent.width; wrapMode: Text.WordWrap; secondary: true
                         text: "No actions yet. Automate › Start Recording, do what you'd do to every picture (a size, a filter, an adjustment…), then Stop Recording to keep it." } }
-                // --- the file browser for open, save and export
-                Item { visible: card.browsing; x: 16; y: 54; width: parent.width - 32; height: parent.height - 54 - (card.kind === "open" ? 64 : card.kind === "export" ? 168 : 140)
-                    Row { id: crumbs; x: 8; spacing: 6; height: 30
-                        Seg { icon: "up"; tip: "Up a folder"; onClicked: { var p = win.browseAt.replace(/\/[^\/]+\/?$/, ""); win.browseAt = p || "/" } }
-                        Seg { icon: "home"; tip: "Home"; onClicked: win.browseAt = Backend.home }
-                        Seg { icon: "image"; tip: "Pictures"; onClicked: win.browseAt = Backend.home + "/Pictures" }
-                        Label { anchors.verticalCenter: parent.verticalCenter; text: win.browseAt.replace(Backend.home, "~"); width: card.width - 180; elide: Text.ElideLeft; font.pixelSize: 12 } }
-                    ListView { id: files; y: 36; width: parent.width; height: parent.height - 36; clip: true; boundsBehavior: Flickable.StopAtBounds
-                        model: card.browsing && win.browseAt ? Backend.browse(win.browseAt) : []
-                        delegate: Pressable { required property var modelData; width: files.width; height: 36; radius: 9; color: hovered ? Theme.t.hover : "transparent"
-                            onClicked: { var m = modelData                      // read first: closing the sheet ends this row
-                                if (m.dir) win.browseAt = m.path
-                                else if (card.kind === "open") { var place = win.sheetData.place, path = m.path; win.sheet = ""; if (place) Backend.placeFile(path); else win.replaceDoc(function () { Backend.open(path) }) }
-                                else if (card.kind === "merge") { var d = win.sheetData; var at = (d.picked || []).indexOf(m.path); d.picked = at >= 0 ? d.picked.filter(function (x) { return x !== m.path }) : (d.picked || []).concat([m.path]); win.sheetData = d }
-                                else if (card.kind !== "batch") saveName.text = m.name.replace(/\.(png|jpe?g|webp|tiff?|bmp|psd|ora|svg|pdf|gif|easel)$/i, "") }
-                            Glyph { visible: card.kind === "merge" && (win.sheetData.picked || []).indexOf(modelData.path) >= 0; anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter } name: "check"; size: 15; ink: Theme.t.accent }
-                            Glyph { x: 10; anchors.verticalCenter: parent.verticalCenter; name: modelData.dir ? "folder" : "image"; size: 15; ink: modelData.dir ? Theme.t.icon : Theme.t.accent }
-                            Label { x: 36; width: parent.width - 50; elide: Text.ElideMiddle; anchors.verticalCenter: parent.verticalCenter; text: modelData.name; font.pixelSize: 12 } } } }
-                Column { visible: card.kind === "save" || card.kind === "export"; x: 24; anchors { bottom: parent.bottom; bottomMargin: 70 } width: parent.width - 48; spacing: 8
-                    Row { spacing: 10
-                        TextBox { id: saveName; width: 240; text: win.sheetData.name || ""; placeholder: "Name"; onAccepted: okBtn.clicked()
-                            onEdited: if (win.sheetData.replacing) win.sheetData = Object.assign({}, win.sheetData, { replacing: "" }) }   // (a new name: asked again)
-                        Label { visible: !!win.sheetData.replacing; width: 300; wrapMode: Text.WordWrap; font.pixelSize: 12; color: Theme.t.danger
-                            text: "There's already a file called " + (win.sheetData.replacing || "").split("/").pop() + " here. Replace it?" }
-                        SetChoice { visible: card.kind === "export"; each: 46; value: win.sheetData.format || "png"
-                            options: [["png", "PNG"], ["jpg", "JPEG"], ["webp", "WebP"], ["svg", "SVG"], ["pdf", "PDF"], ["psd", "PSD"], ["ora", "ORA"]]
-                            onPicked: function (v) { var d = win.sheetData; d.format = v; win.sheetData = d } } }
-                    Label { visible: card.kind === "export"; secondary: true; font.pixelSize: 11; width: parent.width; wrapMode: Text.WordWrap
+                // --- export, merging and working through a folder: what's wanted, and then the desktop's window asks for files
+                Column { visible: card.kind === "export"; x: 24; y: 60; width: parent.width - 48; spacing: 12
+                    SetChoice { objectName: "exportFormat"; each: 60; value: win.sheetData.format || "png"
+                        options: [["png", "PNG"], ["jpg", "JPEG"], ["webp", "WebP"], ["svg", "SVG"], ["pdf", "PDF"], ["psd", "PSD"], ["ora", "ORA"]]
+                        onPicked: function (v) { win.sheetData = Object.assign({}, win.sheetData, { format: v }) } }
+                    Label { secondary: true; font.pixelSize: 11; width: parent.width; wrapMode: Text.WordWrap
                         text: ({ png: "Every pixel exactly, see-through parts kept.", jpg: "Small files for photos; no see-through parts.", webp: "Small files, see-through parts kept.",
                                  svg: "Shapes and type stay sharp at any size; pixel layers go in as pictures.", pdf: "For printing: shapes and type stay sharp.",
                                  psd: "Layers, blend modes and opacity, for Photoshop and anything that reads its files; shapes and type go in as pictures.",
-                                 ora: "Layers, blend modes and opacity, for Krita, GIMP and MyPaint." })[win.sheetData.format || "png"] }
-                    Label { visible: card.kind === "save"; secondary: true; font.pixelSize: 11; text: "An .easel file keeps every layer, group, style, smart object, mask and shape, ready to change later." } }
-                Column { visible: card.kind === "merge" || card.kind === "batch"; x: 24; anchors { bottom: parent.bottom; bottomMargin: 70 } width: parent.width - 48; spacing: 8
+                                 ora: "Layers, blend modes and opacity, for Krita, GIMP and MyPaint." })[win.sheetData.format || "png"] } }
+                Column { visible: card.kind === "merge" || card.kind === "batch"; x: 24; y: 60; width: parent.width - 48; spacing: 12
                     SetChoice { visible: card.kind === "merge"; each: 132; value: win.sheetData.how || "panorama"
                         options: Backend.merges.map(function (m) { return [m.id, m.name] }); onPicked: function (v) { var d = win.sheetData; d.how = v; win.sheetData = d } }
                     Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11
-                        text: card.kind === "batch" ? "Every picture in this folder, one after another; the results go in “Edited by Easel” beside them, in their own format. The pictures themselves aren't changed."
+                        text: card.kind === "batch" ? "Every picture in the folder you choose, one after another; the results go in “Edited by Easel” beside them, in their own format. The pictures themselves aren't changed."
                             : ({ panorama: "Overlapping shots joined into one wide picture. About a third in common between neighbours works best.",
                                  exposures: "The same scene shot darker and lighter (on a tripod or held steady), blended so the shadows and the sky both keep their detail.",
-                                 focus: "The same scene focused near, middle and far; each part comes from the photo where it's sharpest." })[win.sheetData.how || "panorama"]
-                              + "  " + (win.sheetData.picked || []).length + " chosen." } }
+                                 focus: "The same scene focused near, middle and far; each part comes from the photo where it's sharpest." })[win.sheetData.how || "panorama"] }
+                    Btn { objectName: "choosePhotos"; visible: card.kind === "merge"; text: "Choose Photos…"
+                        onClicked: places.choosePictures("Photos to merge", function (paths) { if (win.sheet === "merge") win.sheetData = Object.assign({}, win.sheetData, { picked: paths }) }) }
+                    Label { readonly property var photos: win.sheetData.picked || []; visible: card.kind === "merge" && photos.length > 0; width: parent.width; elide: Text.ElideRight; font.pixelSize: 12
+                        text: photos.length + " chosen: " + photos.map(function (path) { return path.split("/").pop() }).join(", ") } }
                 Row { anchors { right: parent.right; rightMargin: 20; bottom: parent.bottom; bottomMargin: 18 } spacing: 8
                     Btn { text: card.kind === "history" ? "Done" : "Cancel"; visible: card.kind !== "new" || Backend.hasDoc; onClicked: win.sheet = "" }
                     Btn { visible: card.kind === "discard"; text: "Save First"; onClicked: { var act = win.sheetData.act; win.sheet = ""; win.save(act) } }
-                    Btn { id: okBtn; primary: true; visible: ["custom", "canvas", "imagesize", "filter", "feather", "grow", "strokesel", "smoothsel", "refinesel", "bordersel", "rename", "save", "export", "range", "gradedit", "keepaction", "merge", "batch", "discard"].indexOf(card.kind) >= 0
-                        danger: card.kind === "discard" || !!win.sheetData.replacing
+                    Btn { id: okBtn; primary: true; visible: ["custom", "canvas", "imagesize", "filter", "feather", "grow", "strokesel", "smoothsel", "refinesel", "bordersel", "rename", "export", "range", "gradedit", "keepaction", "merge", "batch", "discard"].indexOf(card.kind) >= 0
+                        danger: card.kind === "discard"
                         enabled: card.kind !== "merge" || (win.sheetData.picked || []).length >= 2
-                        text: ({ discard: "Don't Save", keepaction: "Keep", merge: "Merge", batch: "Run on This Folder", custom: "Make", canvas: "Change", imagesize: "Resize", filter: "Apply", feather: "Feather", grow: "Change", strokesel: "Draw", smoothsel: "Smooth", refinesel: "Refine", bordersel: "Select", range: "Select", gradedit: "Keep", rename: "Rename", save: win.sheetData.replacing ? "Replace" : "Save", export: win.sheetData.replacing ? "Replace" : "Export" })[card.kind] || "OK"
+                        text: ({ discard: "Don't Save", keepaction: "Keep", merge: "Merge", batch: "Choose a Folder…", custom: "Make", canvas: "Change", imagesize: "Resize", filter: "Apply", feather: "Feather", grow: "Change", strokesel: "Draw", smoothsel: "Smooth", refinesel: "Refine", bordersel: "Select", range: "Select", gradedit: "Keep", rename: "Rename", export: "Export…" })[card.kind] || "OK"
                         onClicked: win.finishSheet() }
                     Btn { visible: card.kind === "styles"; text: "Clear All"; onClicked: Backend.clearFx() }
                     Btn { visible: card.kind === "colour" || card.kind === "styles"; text: "Done"; primary: true; onClicked: win.sheet = "" } }
@@ -1026,11 +1007,11 @@ GlassWindow {
                                              [Backend.colour.proofing ? "Stop Proofing" : "Proof Colours", "proof"], ["Proof Setup…", "proofsetup"],
                                              [(Backend.colour.gamut ? "Hide" : "Show") + " Gamut Warning", "gamut"]] },
                     { title: "Filters", items: Backend.filters.map(function (f) { return [f.name + ([ "invert", "desaturate", "autolevels"].indexOf(f.id) < 0 ? "…" : ""), "f:" + f.id] }) },
-                    { title: "Automate", items: [[Backend.recording ? "Stop Recording…" : "Start Recording", "record"], ["Actions…", "actions"], ["Merge Photos…", "merge"]] } ]
+                    { title: "Automate", items: [[Backend.recording ? "Stop Recording…" : "Start Recording", "record"], ["Actions…", "actions"], ["Merge Photos…", "mergephotos"]] } ]
                 Column { required property var modelData; spacing: 1; width: win.menuCol
                     Label { text: modelData.title.toUpperCase(); secondary: true; font.pixelSize: 10; font.weight: Font.DemiBold; bottomPadding: 4; leftPadding: 8 }
                     Repeater { model: modelData.items
-                        Pressable { required property var modelData; width: win.menuCol; height: 28; radius: 8; color: hovered ? Theme.t.hover : "transparent"; enabled: Backend.hasDoc || modelData[1] === "merge" || modelData[1] === "actions"; opacity: enabled ? 1 : 0.4
+                        Pressable { required property var modelData; width: win.menuCol; height: 28; radius: 8; color: hovered ? Theme.t.hover : "transparent"; enabled: Backend.hasDoc || modelData[1] === "mergephotos" || modelData[1] === "actions"; opacity: enabled ? 1 : 0.4
                             onClicked: win.act(modelData[1])
                             Label { x: 8; width: parent.width - 16 - menuKey.width; elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter; text: modelData[0]; font.pixelSize: 12 }
                             Label { id: menuKey; anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } text: win.keysFor[modelData[1]] || ""; font.pixelSize: 10; secondary: true } } } } } } }
@@ -1122,10 +1103,10 @@ GlassWindow {
         else if (what === "bordersel") open("bordersel", { v: 0.2 })
         else if (what === "adjust") open("adjust")
         else if (what === "styles") open("styles")
-        else if (what === "place") { startBrowse(""); open("open", { place: true }) }
+        else if (what === "place") placePicture()
         else if (what === "record") { if (Backend.recording) open("keepaction", { name: "" }); else Backend.startRecording() }
         else if (what === "actions") open("actions")
-        else if (what === "merge") { startBrowse(""); open("merge", { how: "panorama", picked: [] }) }
+        else if (what === "mergephotos") open("merge", { how: "panorama", picked: [] })
     }
 
 
@@ -1164,16 +1145,8 @@ GlassWindow {
         else if (k === "grow") { sheet = ""; Backend.growSelection(Math.round(((d.v !== undefined ? d.v : 0.5) - 0.5) * 60)) }
         else if (k === "rename") { sheet = ""; Backend.setLayer(d.id, "name", nameBox.text) }
         else if (k === "keepaction") { sheet = ""; Backend.stopRecording(nameBox.text) }
-        else if (k === "merge") { if ((d.picked || []).length < 2) return; sheet = ""; Backend.mergePhotos(d.how || "panorama", d.picked); view.fit() }
-        else if (k === "batch") { sheet = ""; Backend.batch(d.action, browseAt) }
-        else if (k === "save" || k === "export") {
-            if (!saveName.text.trim()) return
-            var f = d.format || "png"
-            var to = k === "save" ? browseAt + "/" + saveName.text.trim().replace(/\.easel$/i, "") + ".easel"
-                                  : browseAt + "/" + saveName.text.trim().replace(/\.(png|jpe?g|webp|tiff?|bmp|psd|ora|svg|pdf|gif|easel)$/i, "") + "." + f
-            // a file of that name there already: asked once, in the sheet, before it's written over (it was, without a word)
-            if (Backend.fileExists(to) && d.replacing !== to) { sheetData = Object.assign({}, d, { replacing: to }); return }
-            sheet = ""
-            if (k === "save") { Backend.keepAs(to); if (d.act) replaceDoc(d.act) } else Backend.exportAs(to, 90) }   // (only a picture's own ending comes off: my.photo stays my.photo)
+        else if (k === "merge") { if ((d.picked || []).length < 2) return; sheet = ""; replaceDoc(function () { Backend.mergePhotos(d.how || "panorama", d.picked); view.fit() }) }
+        else if (k === "batch") places.chooseFolder("A folder of pictures", function (folder) { if (win.sheet === "batch") { win.sheet = ""; Backend.batch(d.action, folder) } })
+        else if (k === "export") places.exportPicture(d.format || "png", function (path) { win.sheet = ""; Backend.exportAs(path, 90) })
     }
 }
