@@ -1757,6 +1757,9 @@ def run_backup(source: Path, dest: str, keep: int = 30, progress=None, stopped=N
             if parent not in made:
                 try:
                     target.parent.mkdir(parents=True, exist_ok=True)
+                except FileExistsError:
+                    result["skipped"] += 1
+                    continue
                 except OSError as err:
                     if err.errno in bad_name_errnos:
                         result["skipped"] += 1
@@ -1772,6 +1775,9 @@ def run_backup(source: Path, dest: str, keep: int = 30, progress=None, stopped=N
                         continue
                     try:
                         os.symlink(link_to, target)
+                    except FileExistsError:
+                        result["skipped"] += 1
+                        continue
                     except OSError as err:
                         if err.errno in (*bad_name_errnos, errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP):
                             result["skipped"] += 1
@@ -1784,6 +1790,9 @@ def run_backup(source: Path, dest: str, keep: int = 30, progress=None, stopped=N
                             result["shared"] += 1
                             # (a backup from before the sums were kept: its file is read once to know it)
                             sums[rel] = [last_sums[rel][0] if rel in last_sums else file_sha(target), S.S_IMODE(st.st_mode)]
+                        except FileExistsError:
+                            result["skipped"] += 1
+                            continue
                         except OSError:
                             same = False
                     if not same:
@@ -1795,7 +1804,10 @@ def run_backup(source: Path, dest: str, keep: int = 30, progress=None, stopped=N
                         digest, written = hashlib.sha256(), 0
                         try:
                             try:
-                                fout = open(target, "wb")
+                                fout = open(target, "xb")
+                            except (FileExistsError, IsADirectoryError):
+                                result["skipped"] += 1
+                                continue
                             except OSError as err:
                                 if err.errno in bad_name_errnos:
                                     result["skipped"] += 1
@@ -1860,6 +1872,8 @@ def run_backup(source: Path, dest: str, keep: int = 30, progress=None, stopped=N
             dirs[:] = [d for d in dirs if not _skipped(os.path.join(rel_dir, d), skip) and not os.path.islink(os.path.join(folder, d))]
             try:
                 (work / rel_dir).mkdir(parents=True, exist_ok=True)
+            except FileExistsError:
+                continue
             except OSError as err:
                 if err.errno in bad_name_errnos:
                     continue

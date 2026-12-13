@@ -181,6 +181,7 @@ class Editor(QObject):
         self._autosave_overdue = False
         self._autosave_cap_warned = False
         self._pending_recovery = None
+        self._recovered_fallback = None
         self._report = {}
         self._last = None             # the last effect run: (id, settings) for Repeat
         self._measure = {}
@@ -602,12 +603,23 @@ class Editor(QObject):
             except OSError:
                 pass
 
+    def _drop_recovered_fallback(self) -> None:
+        fb = self._recovered_fallback
+        if fb is not None:
+            self._recovered_fallback = None
+            shutil.rmtree(fb, ignore_errors=True)
+            try:
+                (self._autosave_root() / f"{fb.name}.lock").unlink(missing_ok=True)
+            except OSError:
+                pass
+
     def _clear_autosave(self) -> None:
         """Remove the live session's background recovery copy (called after normal save, clean undo, or close)."""
         self._autosave_timer.stop()
         self._autosave_gen += 1
         self._autosave_overdue = False
         self._autosaved_ver = -1
+        self._drop_recovered_fallback()
         slot = self._autosave_slot
         if slot:
             folder = self._autosave_root() / slot
@@ -637,10 +649,11 @@ class Editor(QObject):
                 self._run_autosave()
 
     @classmethod
-    def _prune_autosaves(cls, root: Path, *, keep_slot: str = "", reserve_bytes: int = 0) -> None:
+    def _prune_autosaves(cls, root: Path, *, keep_slot: str = "", keep_extra: str = "", reserve_bytes: int = 0) -> None:
         """Keep at most AUTOSAVE_MAX_COPIES unlocked recovery folders and stay under AUTOSAVE_MAX_TOTAL."""
         if not root.is_dir():
             return
+        keep = {s for s in (keep_slot, keep_extra) if s}
         # Rescue any complete .old.<slot>.<rand> left by a crash right between the two renames,
         # and only remove stale .staging/.old folders whose owning slot is not locked by a live window.
         for stale in list(root.glob(".old.*")):
@@ -648,7 +661,7 @@ class Editor(QObject):
                 continue
             parts = stale.name.split(".")
             slot = parts[2] if len(parts) >= 4 else ""
-            if slot and (slot == keep_slot or cls._slot_locked_by_other(root / f"{slot}.lock")):
+            if slot and (slot in keep or cls._slot_locked_by_other(root / f"{slot}.lock")):
                 continue
             if slot and not (root / slot).exists() and (stale / "Recording.wav").is_file() and (stale / "Recording.json").is_file():
                 try:
@@ -662,12 +675,12 @@ class Editor(QObject):
                 continue
             parts = stale.name.split(".")
             slot = parts[2] if len(parts) >= 4 else ""
-            if slot and (slot == keep_slot or cls._slot_locked_by_other(root / f"{slot}.lock")):
+            if slot and (slot in keep or cls._slot_locked_by_other(root / f"{slot}.lock")):
                 continue
             shutil.rmtree(stale, ignore_errors=True)
         entries = []
         for entry in root.iterdir():
-            if not entry.is_dir() or entry.name.startswith(".") or entry.name == keep_slot:
+            if not entry.is_dir() or entry.name.startswith(".") or entry.name in keep:
                 continue
             wav, meta = entry / "Recording.wav", entry / "Recording.json"
             pid = 0
@@ -703,11 +716,12 @@ class Editor(QObject):
     def _scan_recoveries(self) -> None:
         """Look for complete, unlocked recovery copies left behind by a previous crashed session."""
         root = self._autosave_root()
-        self._prune_autosaves(root, keep_slot=self._autosave_slot)
+        keep_extra = self._recovered_fallback.name if self._recovered_fallback is not None else ""
+        self._prune_autosaves(root, keep_slot=self._autosave_slot, keep_extra=keep_extra)
         found = []
         if root.is_dir():
             for entry in root.iterdir():
-                if not entry.is_dir() or entry.name.startswith(".") or entry.name == self._autosave_slot:
+                if not entry.is_dir() or entry.name.startswith(".") or entry.name in (self._autosave_slot, keep_extra):
                     continue
                 wav, meta = entry / "Recording.wav", entry / "Recording.json"
                 if not (wav.is_file() and meta.is_file()):
@@ -761,6 +775,7 @@ class Editor(QObject):
         if not self._autosave_slot:
             self._autosave_slot = f"session-{os.getpid()}-{uuid.uuid4().hex[:8]}"
         slot = self._autosave_slot
+        keep_extra = self._recovered_fallback.name if self._recovered_fallback is not None else ""
         self._acquire_autosave_lock(root, slot)
         clip = d.clip
         version = d.version
@@ -788,7 +803,7 @@ class Editor(QObject):
             target = root / slot
             try:
                 root.mkdir(parents=True, exist_ok=True, mode=0o700)
-                self._prune_autosaves(root, keep_slot=slot, reserve_bytes=est_bytes)
+                self._prune_autosaves(root, keep_slot=slot, keep_extra=keep_extra, reserve_bytes=est_bytes)
                 try:
                     free = shutil.disk_usage(root).free
                 except OSError:
@@ -843,9 +858,11 @@ class Editor(QObject):
     @Slot(int, int, str)
     def _on_autosave_done(self, gen: int, version: int, err_msg: str) -> None:
         self._autosave_busy = False
-        if gen != self._autosave_gen or self._doc is None or not self._doc.dirty:
-            if self._doc is None or not self._doc.dirty:
-                self._clear_autosave()
+        if self._doc is None or not self._doc.dirty:
+            self._clear_autosave()
+            return
+        if gen != self._autosave_gen:
+            self._schedule_autosave()
             return
         if err_msg == "space":
             if not self._autosave_cap_warned:
@@ -855,6 +872,7 @@ class Editor(QObject):
         if err_msg:
             return
         self._autosaved_ver = version
+        self._drop_recovered_fallback()
         if self._doc.version != version:
             self._schedule_autosave()
 
@@ -901,9 +919,10 @@ class Editor(QObject):
                     adopted = True
                     self._autosaved_ver = doc.version
                     self._autosave_timer.stop()
+                    (root / f"{folder.name}.lock").unlink(missing_ok=True)
                 except OSError:
-                    shutil.rmtree(folder, ignore_errors=True)
-            (root / f"{folder.name}.lock").unlink(missing_ok=True)
+                    # Keep the crashed folder on disk until a new recovery copy succeeds or the user saves/closes.
+                    self._recovered_fallback = folder
             self._scan_recoveries()
             self.changed.emit()
             if not adopted:

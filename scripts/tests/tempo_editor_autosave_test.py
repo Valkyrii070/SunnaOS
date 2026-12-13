@@ -334,7 +334,76 @@ try:
         holder.kill()
         holder.wait(timeout=5)
 
-    # ======================================================================================== 9. planCloseBackup remains independent in unsaved/
+    # ======================================================================================== 9. recoverUnsaved keeps folder if adopt rename fails (review #3)
+    shutil.rmtree(autosave_root, ignore_errors=True)
+    autosave_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    keep_dir = autosave_root / "crashed-keep"
+    keep_dir.mkdir()
+    shutil.copy2(src, keep_dir / "Recording.wav")
+    (keep_dir / "Recording.json").write_text(json.dumps({
+        "name": "KeepMe", "source": str(src), "region": "", "labels": [], "saved_at": 3000.0, "frames": 24000,
+    }), encoding="utf-8")
+    e8 = te.Editor(demo=False)
+    e8.AUTOSAVE_MS = 60_000
+    real_rename = os.rename
+
+    def _fail_adopt_rename(a, b, *args, **kw):
+        if Path(a) == keep_dir:
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        return real_rename(a, b, *args, **kw)
+
+    with patch("os.rename", side_effect=_fail_adopt_rename):
+        e8.recoverUnsaved()
+        wait_until(lambda: e8.open and not e8.busy)
+    check("recoverUnsaved keeps crashed folder on disk if adopt rename fails, until replaced or saved/closed",
+          keep_dir.is_dir() and (keep_dir / "Recording.wav").is_file() and not e8.hasRecovery,
+          (keep_dir.exists(), e8.hasRecovery))
+    # Once a new recovery copy is written for the session, the old fallback folder is cleaned up
+    e8.AUTOSAVE_MS = 40
+    e8._autosave_timer.start(40)
+    wait_until(lambda: (autosave_root / e8._autosave_slot / "Recording.wav").is_file() and not keep_dir.exists())
+    check("fallback recovery folder is removed once a new recovery copy succeeds",
+          (autosave_root / e8._autosave_slot / "Recording.wav").is_file() and not keep_dir.exists(),
+          (e8._autosave_slot, keep_dir.exists()))
+    e8.close()
+
+    # ======================================================================================== 10. _on_autosave_done reschedules after gen change while busy (review #4)
+    shutil.rmtree(autosave_root, ignore_errors=True)
+    e9 = te.Editor(demo=False)
+    e9.AUTOSAVE_MS = 40
+    e9.openFile(str(src))
+    wait_until(lambda: e9.open and not e9.busy)
+    started_ev = threading.Event()
+    release_ev = threading.Event()
+    orig_write_clip = ed.write_clip
+    first_call = [True]
+
+    def _slow_first_write(*args, **kw):
+        if first_call[0]:
+            first_call[0] = False
+            started_ev.set()
+            release_ev.wait(timeout=5.0)
+        return orig_write_clip(*args, **kw)
+
+    with patch.object(ed, "write_clip", side_effect=_slow_first_write):
+        e9.select(0, 100)
+        e9.silence()
+        wait_until(lambda: started_ev.is_set() and e9._autosave_busy, timeout=5.0)
+        # Switch to a new dirty document while the first autosave is still writing (changes _autosave_gen)
+        doc_b = ed.Doc.from_array(np.full((4800, 1), 0.25, np.float32), "DocB")
+        e9._set_doc(doc_b)
+        slot_b = e9._autosave_slot
+        e9.select(0, 100)
+        e9.silence()
+        # Now let the stale gen's worker finish; DocB must get its own recovery copy without any further edit
+        release_ev.set()
+        wait_until(lambda: (autosave_root / slot_b / "Recording.wav").is_file(), timeout=5.0)
+    check("_on_autosave_done schedules recovery copy when generation changed while previous write was in flight",
+          (autosave_root / slot_b / "Recording.wav").is_file() and (autosave_root / slot_b / "Recording.json").is_file(),
+          (slot_b, (autosave_root / slot_b).exists()))
+    e9.close()
+
+    # ======================================================================================== 11. planCloseBackup remains independent in unsaved/
     e6.openFile(str(src))
     wait_until(lambda: e6.open and not e6.busy)
     planned = Path(e6.planCloseBackup())

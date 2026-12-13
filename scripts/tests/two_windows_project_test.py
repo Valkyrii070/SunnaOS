@@ -340,8 +340,58 @@ try:
               and json.loads(song_json.read_text(encoding="utf-8"))["tempo"] == 120
               and json.loads((t2._folder / "project.json").read_text(encoding="utf-8"))["tempo"] == 145,
               (t2._folder, t2_said))
-        t1.leaving()
         t2.leaving()
+
+        # Window 2 "(my changes)" copy when copying audio fails (e.g. disk full): warns clearly and points regions at original audio
+        import numpy as np
+        import huginn_store
+        import huginn_tempo_engine as se
+        real_wav = song_folder / "audio" / "vocal.wav"
+        tone = (0.4 * np.sin(2 * np.pi * 440.0 * np.arange(se.SR // 4) / se.SR)).astype(np.float32)
+        se.write_wav(str(real_wav), np.column_stack([tone, tone]), 24)
+        t1._p["tracks"].append({"id": "t_aud", "kind": "audio", "name": "Vocal", "volume": 0.0, "pan": 0.0, "mute": False, "solo": False, "effects": []})
+        t1._p["regions"].append({
+            "id": "r_aud", "track": "t_aud", "start": 0.0, "length": 1.0, "kind": "audio", "name": "Vocal",
+            "file": "audio/vocal.wav", "offset": 0.0, "gain": 0.0,
+            "takes": [{"name": "Take 1", "file": "audio/vocal.wav"}], "take": 0,
+        })
+        t1._write()
+
+        t2_fail = ht.Tempo(demo=False)
+        t2_fail_said = []
+        t2_fail.said.connect(lambda m, w: t2_fail_said.append((m, w)))
+        t2_fail.openProject(str(song_folder))
+        t2_fail._p["tempo"] = 132
+        t2_fail._ver += 1
+        real_link = os.link
+        real_copy = huginn_store.copy_file
+
+        def _fail_vocal_link(a, b, *args, **kw):
+            if Path(a).name == "vocal.wav":
+                raise OSError(errno.EXDEV, "cross-device")
+            return real_link(a, b, *args, **kw)
+
+        def _fail_vocal_copy(a, b, *args, **kw):
+            if Path(a).name == "vocal.wav":
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return real_copy(a, b, *args, **kw)
+
+        with patch("os.link", side_effect=_fail_vocal_link), \
+                patch.object(huginn_store, "copy_file", side_effect=_fail_vocal_copy):
+            t2_fail._write()
+        saved_copy_doc = json.loads((t2_fail._folder / "project.json").read_text(encoding="utf-8"))
+        saved_reg = next((r for r in saved_copy_doc.get("regions", []) if r["id"] == "r_aud"), {})
+        expected_orig = str(real_wav.resolve())
+        mixer = se.Mixer(saved_copy_doc, t2_fail._folder)
+        rendered = mixer.track_block(next(t for t in saved_copy_doc["tracks"] if t["id"] == "t_aud"), 0, 2048)
+        check("Tempo '(my changes)' warns when audio copy fails and points affected regions/takes at original file so sound still plays",
+              any(w and "couldn't be copied" in m.lower() for m, w in t2_fail_said)
+              and saved_reg.get("file") == expected_orig
+              and (saved_reg.get("takes") or [{}])[0].get("file") == expected_orig
+              and float(np.max(np.abs(rendered))) > 0.1,
+              (t2_fail_said, saved_reg, float(np.max(np.abs(rendered)))))
+        t1.leaving()
+        t2_fail.leaving()
 
         # Crashed process holding Tempo lock (SIGKILL) must NOT leave song locked
         song_lock = song_folder / ".huginn-open.lock"

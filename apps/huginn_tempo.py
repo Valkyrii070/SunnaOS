@@ -472,10 +472,22 @@ def _try_song_lock(folder: Path) -> tuple:
         return ("unsupported", -1)
 
 
-def _copy_audio_dir(src_audio: Path, dst_audio: Path) -> None:
-    dst_audio.mkdir(parents=True, exist_ok=True)
+def _copy_audio_dir(src_audio: Path, dst_audio: Path) -> dict:
+    """Copy a song's audio/ folder into a new copy; returns {filename: original_path} for any files that failed."""
+    failed = {}
     if not src_audio.is_dir():
-        return
+        try:
+            dst_audio.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        return failed
+    try:
+        dst_audio.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        for item in src_audio.iterdir():
+            if item.is_file() and not item.is_symlink():
+                failed[item.name] = item.resolve()
+        return failed
     for item in src_audio.iterdir():
         if item.is_file() and not item.is_symlink():
             target = dst_audio / item.name
@@ -486,7 +498,8 @@ def _copy_audio_dir(src_audio: Path, dst_audio: Path) -> None:
                     import huginn_store
                     huginn_store.copy_file(item, target, preserve_mode=True, preserve_times=True, verify=False, overwrite=False)
                 except OSError:
-                    pass
+                    failed[item.name] = item.resolve()
+    return failed
 
 
 class Tempo(QObject):
@@ -615,7 +628,25 @@ class Tempo(QObject):
                 old_folder = self._folder
                 parent = old_folder.parent if os.access(old_folder.parent, os.W_OK) else self._root()
                 new_folder = _claim_song_folder(parent, f"{old_folder.stem} (my changes)")
-                _copy_audio_dir(old_folder / "audio", new_folder / "audio")
+                failed_audio = _copy_audio_dir(old_folder / "audio", new_folder / "audio")
+                if failed_audio:
+                    def _repoint(val):
+                        if isinstance(val, str) and not os.path.isabs(val):
+                            parts = Path(val).parts
+                            if len(parts) == 2 and parts[0] == "audio" and parts[1] in failed_audio:
+                                return str(failed_audio[parts[1]])
+                        return val
+
+                    for r in self._p.get("regions") or []:
+                        if "file" in r:
+                            r["file"] = _repoint(r["file"])
+                        for tk in r.get("takes") or []:
+                            if "file" in tk:
+                                tk["file"] = _repoint(tk["file"])
+                    for t in self._p.get("tracks") or []:
+                        inst = t.get("instrument")
+                        if isinstance(inst, dict) and "file" in inst:
+                            inst["file"] = _repoint(inst["file"])
                 self._folder = new_folder
                 self._p["name"] = new_folder.stem
                 self._opened_elsewhere = False
@@ -627,6 +658,13 @@ class Tempo(QObject):
                     f"“{new_folder.stem}”; the original is untouched.",
                     True,
                 )
+                if failed_audio:
+                    n_bad = len(failed_audio)
+                    self.said.emit(
+                        f"{'One recording' if n_bad == 1 else f'{n_bad} recordings'} couldn't be copied to "
+                        f"“{new_folder.stem}”, so {'it still uses' if n_bad == 1 else 'they still use'} the original folder.",
+                        True,
+                    )
             import huginn_store
             huginn_store.write_json(pfile, self._p, mode=None)
             self._seen = _song_stamp(pfile)

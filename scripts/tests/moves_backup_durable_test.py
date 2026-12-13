@@ -753,10 +753,10 @@ try:
 
     def _fat_open(file, mode="r", *a, **kw):
         name = Path(file).name
-        if "w" in mode and name == "badname.txt":
+        if ("w" in mode or "x" in mode) and name == "badname.txt":
             raise OSError(errno.EILSEQ, "Invalid or incomplete multibyte or wide character", str(file))
         fh = real_open(file, mode, *a, **kw)
-        if "w" in mode and name == "huge.bin":
+        if ("w" in mode or "x" in mode) and name == "huge.bin":
             return _EfbigWriter(fh)
         return fh
 
@@ -787,7 +787,7 @@ try:
 
     def _enospc_open(file, mode="r", *a, **kw):
         fh = real_open(file, mode, *a, **kw)
-        if "w" in mode and Path(file).name == "huge.bin":
+        if ("w" in mode or "x" in mode) and Path(file).name == "huge.bin":
             return _EnospcWriter(fh)
         return fh
 
@@ -831,6 +831,119 @@ try:
             r_adv = more.run_backup(bk_adv_src, str(bk_adv_dst), keep=2)
         check("backup best-effort read-back calls posix_fadvise(POSIX_FADV_DONTNEED)",
               r_adv["ok"] and os.POSIX_FADV_DONTNEED in adv_calls, (r_adv, adv_calls))
+
+    # ======================================================================================== 13. Backup on case-insensitive drive (review #1b)
+    @contextlib.contextmanager
+    def ci_backup_fs(ci_root: Path):
+        """Simulate a case-insensitive filesystem (FAT/exFAT/SMB) under `ci_root` for Backup ops."""
+        root_str = str(ci_root.resolve())
+        real_mkdir = os.mkdir
+        real_os_open = os.open
+        real_link = os.link
+        real_symlink = os.symlink
+        real_stat = os.stat
+        real_lstat = os.lstat
+        real_chmod = os.chmod
+        real_utime = os.utime
+
+        def _ci(p):
+            s = os.fspath(p)
+            if not (s == root_str or s.startswith(root_str + os.sep)):
+                return p
+            rel = os.path.relpath(s, root_str)
+            if rel == ".":
+                return p
+            cur = Path(root_str)
+            for part in Path(rel).parts:
+                want = part.casefold()
+                matched = None
+                try:
+                    for existing in os.listdir(cur):
+                        if existing.casefold() == want:
+                            matched = existing
+                            break
+                except OSError:
+                    pass
+                cur = cur / (matched if matched is not None else part)
+            return str(cur) if isinstance(p, str) else cur
+
+        def _ci_open(file, mode="r", *a, **kw):
+            return real_open(_ci(file) if isinstance(file, (str, os.PathLike)) else file, mode, *a, **kw)
+
+        def _ci_os_open(p, *a, **kw):
+            return real_os_open(_ci(p) if isinstance(p, (str, os.PathLike)) else p, *a, **kw)
+
+        def _ci_mkdir(p, *a, **kw):
+            return real_mkdir(_ci(p), *a, **kw)
+
+        def _ci_link(src_p, dst_p, *a, **kw):
+            return real_link(_ci(src_p), _ci(dst_p), *a, **kw)
+
+        def _ci_symlink(src_p, dst_p, *a, **kw):
+            return real_symlink(src_p, _ci(dst_p), *a, **kw)
+
+        def _ci_stat(p, *a, **kw):
+            return real_stat(_ci(p) if isinstance(p, (str, os.PathLike)) else p, *a, **kw)
+
+        def _ci_lstat(p, *a, **kw):
+            return real_lstat(_ci(p) if isinstance(p, (str, os.PathLike)) else p, *a, **kw)
+
+        def _ci_chmod(p, *a, **kw):
+            return real_chmod(_ci(p) if isinstance(p, (str, os.PathLike)) else p, *a, **kw)
+
+        def _ci_utime(p, *a, **kw):
+            return real_utime(_ci(p) if isinstance(p, (str, os.PathLike)) else p, *a, **kw)
+
+        with patch("builtins.open", side_effect=_ci_open), \
+                patch("os.open", side_effect=_ci_os_open), \
+                patch("os.mkdir", side_effect=_ci_mkdir), \
+                patch("os.link", side_effect=_ci_link), \
+                patch("os.symlink", side_effect=_ci_symlink), \
+                patch("os.stat", side_effect=_ci_stat), \
+                patch("os.lstat", side_effect=_ci_lstat), \
+                patch("os.chmod", side_effect=_ci_chmod), \
+                patch("os.utime", side_effect=_ci_utime):
+            yield
+
+    bk_ci_src = tmp_home / "bk_ci_src"
+    bk_ci_dst = tmp_home / "bk_ci_dst"
+    (bk_ci_src / "Docs").mkdir(parents=True)
+    (bk_ci_src / "docs").mkdir(parents=True)
+    bk_ci_dst.mkdir()
+    (bk_ci_src / "Photo.txt").write_text("FIRST", encoding="utf-8")
+    (bk_ci_src / "photo.txt").write_text("SECOND", encoding="utf-8")
+    (bk_ci_src / "z.txt").write_text("z", encoding="utf-8")
+    (bk_ci_src / "Docs" / "a.txt").write_text("A", encoding="utf-8")
+    (bk_ci_src / "docs" / "b.txt").write_text("B", encoding="utf-8")
+    os.symlink("z.txt", bk_ci_src / "Link.txt")
+    os.symlink("z.txt", bk_ci_src / "link.txt")
+
+    with ci_backup_fs(bk_ci_dst):
+        r_ci1 = more.run_backup(bk_ci_src, str(bk_ci_dst), keep=3)
+    ci_snap1 = Path(r_ci1["path"]) if r_ci1["path"] else None
+    ci_sums1 = more.read_sums(ci_snap1) if ci_snap1 else {}
+    check("backup on case-insensitive drive skips clashing file and symlink, keeps first copy, handles case-clashing folders, and omits skipped from sums",
+          r_ci1["ok"] and r_ci1["copied"] == 4 and r_ci1["skipped"] == 2
+          and ci_snap1 is not None
+          and (ci_snap1 / "Photo.txt").read_text(encoding="utf-8") == "FIRST"
+          and (ci_snap1 / "z.txt").read_text(encoding="utf-8") == "z"
+          and (ci_snap1 / "Docs" / "a.txt").read_text(encoding="utf-8") == "A"
+          and (ci_snap1 / "Docs" / "b.txt").read_text(encoding="utf-8") == "B"
+          and "Photo.txt" in ci_sums1 and "photo.txt" not in ci_sums1,
+          (r_ci1, ci_sums1))
+
+    # Incremental second backup on case-insensitive drive: os.link clash must skip instead of falling through or failing
+    time.sleep(1.1)
+    with ci_backup_fs(bk_ci_dst):
+        r_ci2 = more.run_backup(bk_ci_src, str(bk_ci_dst), keep=3)
+    ci_snap2 = Path(r_ci2["path"]) if r_ci2["path"] else None
+    ci_sums2 = more.read_sums(ci_snap2) if ci_snap2 else {}
+    check("incremental backup on case-insensitive drive skips hard-link clash without overwriting or adding to sums",
+          r_ci2["ok"] and r_ci2["shared"] == 4 and r_ci2["copied"] == 0 and r_ci2["skipped"] == 2
+          and ci_snap2 is not None
+          and (ci_snap2 / "Photo.txt").read_text(encoding="utf-8") == "FIRST"
+          and "Photo.txt" in ci_sums2 and "photo.txt" not in ci_sums2,
+          (r_ci2, ci_sums2))
 
 finally:
     shutil.rmtree(tmp_home, ignore_errors=True)
