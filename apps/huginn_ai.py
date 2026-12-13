@@ -848,13 +848,29 @@ def openrouter_signin(open_url, timeout: float = 300) -> str:
     computer receives the answer. Returns the key."""
     import http.server
     verifier = secrets.token_urlsafe(48)
+    state = secrets.token_urlsafe(32)
+    callback_path = "/huginn"
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
     got = {}
 
     class Back(http.server.BaseHTTPRequestHandler):
+        timeout = 1
+
         def do_GET(self):                                             # noqa: N802
-            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-            got["code"] = (q.get("code") or [""])[0]
+            try:
+                parsed = urllib.parse.urlsplit(self.path)
+                q = urllib.parse.parse_qs(parsed.query, keep_blank_values=True, max_num_fields=16)
+            except ValueError:
+                self.send_error(400)
+                return
+            states, codes = q.get("state", []), q.get("code", [])
+            if parsed.path != callback_path or parsed.scheme or parsed.netloc:
+                self.send_error(404)
+                return
+            if len(states) != 1 or not secrets.compare_digest(states[0].encode("utf-8"), state.encode("ascii")) or len(codes) != 1 or not codes[0]:
+                self.send_error(400)
+                return
+            got["code"] = codes[0]
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.end_headers()
@@ -863,15 +879,15 @@ def openrouter_signin(open_url, timeout: float = 300) -> str:
 
         def log_message(self, *_):
             pass
-    srv = http.server.HTTPServer(("127.0.0.1", 0), Back)
-    srv.timeout = 1
-    port = srv.server_address[1]
-    open_url("https://openrouter.ai/auth?" + urllib.parse.urlencode({"callback_url": f"http://localhost:{port}/huginn",
-                                                                     "code_challenge": challenge, "code_challenge_method": "S256"}))
-    end = time.time() + timeout
-    while not got.get("code") and time.time() < end:
-        srv.handle_request()
-    srv.server_close()
+    with http.server.HTTPServer(("127.0.0.1", 0), Back) as srv:
+        port = srv.server_address[1]
+        open_url("https://openrouter.ai/auth?" + urllib.parse.urlencode({"callback_url": f"http://127.0.0.1:{port}{callback_path}",
+                                                                         "state": state, "code_challenge": challenge,
+                                                                         "code_challenge_method": "S256"}))
+        end = time.monotonic() + timeout
+        while not got and (remaining := end - time.monotonic()) > 0:
+            srv.timeout = min(1, remaining)
+            srv.handle_request()
     if not got.get("code"):
         raise Failed("Signing in to OpenRouter didn't finish.")
     with _open("https://openrouter.ai/api/v1/auth/keys", {"code": got["code"], "code_verifier": verifier, "code_challenge_method": "S256"}, {}, 30) as resp:
