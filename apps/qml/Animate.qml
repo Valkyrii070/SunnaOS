@@ -52,7 +52,15 @@ GlassWindow {
     onHereChanged: if (!labelBox.input.activeFocus) labelBox.text = here.label || ""
     onClosing: function (close) { close.accepted = Backend.leaving() }      // (kept open when it can't be saved anywhere)
     function exportAs(kind) { Backend.exportTo(kind, Backend.suggestedExport(kind)) }     // (into Videos or Pictures; the notice says where)
-    function saveElsewhere() { Picker.openFolder("Where the animation goes", function (p) { if (p.length) Backend.saveAs(p[0] + "/" + (Backend.title || "Animation") + ".hanim") }) }
+    function saveAs() {
+        var asked = Backend.opened
+        Picker.save("Save the animation as", Backend.title + ".hanim", [["Animations", "*.hanim"]], function (path, problem) {
+            if (problem) toast.say(problem, true)
+            // the name, and perhaps the Replace, was for the animation open then: another one isn't written there
+            else if (path && Backend.opened !== asked) toast.say("Another animation was opened while you chose a place, so nothing was saved.", true)
+            else if (path) Backend.saveAs(path, true)
+        })
+    }
     function openFile() { Picker.open("Open an animation", [["Animations", "*.hanim"]], function (p) { if (p.length) Backend.open(p[0]) }) }
     function addSound() { Picker.open("Add a sound", [["Sounds", "*.wav *.mp3 *.ogg *.oga *.opus *.flac *.m4a *.aac *.WAV *.MP3"]], function (p) { if (p.length) Backend.addSound(p[0]) }) }
 
@@ -91,7 +99,7 @@ GlassWindow {
     Shortcut { sequences: [StandardKey.Undo]; enabled: !win.busy; onActivated: Backend.undo() }
     Shortcut { sequences: [StandardKey.Redo, "Ctrl+Shift+Z"]; enabled: !win.busy; onActivated: Backend.redo() }
     Shortcut { sequences: [StandardKey.Save]; onActivated: Backend.save() }
-    Shortcut { sequence: "Ctrl+Shift+S"; enabled: win.keysFree; onActivated: win.saveElsewhere() }
+    Shortcut { sequence: "Ctrl+Shift+S"; enabled: win.keysFree; onActivated: win.saveAs() }
     Shortcut { sequence: "Ctrl+D"; enabled: !win.busy; onActivated: Backend.duplicateChosen() }
     Shortcut { sequences: [StandardKey.SelectAll]; enabled: !win.busy; onActivated: Backend.selectAll() }
     Shortcut { sequence: "Ctrl+N"; enabled: win.keysFree; onActivated: Backend.showStartScreen() }
@@ -625,7 +633,7 @@ GlassWindow {
                                                    ["Animated PNG", "web", "x:apng"], ["Animated SVG", "web, vector", "x:svg"], ["Sprite Sheet", "games, Godot", "x:sheet"], ["PNG Frames", "", "x:png"], ["-"],
                                                    ["See-Through Background", menuCol.opts.bg ? "" : "✓", "o:bg"], ["Size " + Math.round((menuCol.opts.scale || 1) * 100) + "%", "change", "o:scale"],
                                                    ["Only the Chosen Frames", menuCol.opts.range === "chosen" ? "✓" : "", "o:range"]]
-                    : menuCol.kind === "file" ? [["New…", "Ctrl+N", "new"], ["Open…", "Ctrl+O", "open"], ["Save", "Ctrl+S", "save"], ["Save In Another Folder…", "Ctrl+Shift+S", "saveas"], ["Name It…", "", "name"], ["-"],
+                    : menuCol.kind === "file" ? [["New…", "Ctrl+N", "new"], ["Open…", "Ctrl+O", "open"], ["Save", "Ctrl+S", "save"], ["Save As…", "Ctrl+Shift+S", "saveas"], ["Name It…", "", "name"], ["-"],
                                                  ["Add a Sound…", "", "sound"], ["Lip Sync…", "", "lipsync"], ["Background Colour…", "", "bg"], ["Show the Tips Again", "", "tips"]] : []
                 Item { required property var modelData; width: menuCol.width; height: modelData[0] === "-" ? 9 : 30
                     Rectangle { visible: parent.modelData[0] === "-"; y: 4; width: parent.width; height: 1; color: Theme.t.islandLine }
@@ -658,7 +666,7 @@ GlassWindow {
         else if (what === "new") Backend.showStartScreen()
         else if (what === "open") openFile()
         else if (what === "save") Backend.save()
-        else if (what === "saveas") saveElsewhere()
+        else if (what === "saveas") saveAs()
         else if (what === "name") { naming = true; nameBox.text = Backend.title; nameBox.input.forceActiveFocus(); nameBox.input.selectAll() }
         else if (what === "sound") addSound()
         else if (what === "bg") colourFor = "bg"

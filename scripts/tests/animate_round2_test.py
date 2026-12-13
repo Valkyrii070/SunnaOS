@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Flipbook (Animate), the bug hunt's findings: files with words where numbers go; a save that fails never loses the
-animation; Save In Another Folder only once it's written; exports that fail loudly, leave nothing behind, stay within
+animation; Save As only once it's written; exports that fail loudly, leave nothing behind, stay within
 memory and can be stopped; a keyframe replaced by a move is said; the camera's wheel is one undo step; a hidden
 folder's sounds aren't heard; what loading leaves out is said; lip sync's helpers with odd mouths; no symbol pasted
 inside itself; and no undo step for nothing.  Usage: animate_round2_test.py <kit root>  (not as root)"""
@@ -94,7 +94,7 @@ ok("…the copy holds the drawing", kept and json.loads(kept[0].read_text())["la
 a, said = app_with()
 a._dirty = True
 before = a._path
-ok("Save In Another Folder that can't be written: the animation stays where it was", a.saveAs("/proc/no/such/place/x.hanim") is False and a._path == before)
+ok("Save As that can't be written: the animation stays where it was", a.saveAs("/proc/no/such/place/x.hanim") is False and a._path == before)
 target = Path(home) / "Elsewhere" / "Copy.hanim"
 ok("…and one that can: written, then it's the file worked on", a.saveAs(str(target)) and a._path == target and target.is_file() and not a._dirty)
 a._dirty = True

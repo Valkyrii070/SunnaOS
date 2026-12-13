@@ -155,6 +155,7 @@ class Animate(QObject):
         self._range = None                                # frames chosen in a run: (layer index, first, last)
         self._clip = None                                 # frames copied: {"len", "keys"}
         self._lock_fd, self._opened_elsewhere, self._seen = -1, False, None
+        self._opened_count = 0
         self._onion, self._before, self._after = False, 2, 2
         self._loop = True
         self._cam_view = False
@@ -236,6 +237,7 @@ class Animate(QObject):
     selection = Property("QVariantList", lambda self: list(self._sel), notify=changed)
     canUndo = Property(bool, lambda self: bool(self._undo), notify=changed)
     canRedo = Property(bool, lambda self: bool(self._redo), notify=changed)
+    opened = Property(int, lambda self: self._opened_count, notify=changed)     # another number: another animation is open
     title = Property(str, lambda self: (self._path.stem if self._path else "Untitled Animation"), notify=changed)
     openedElsewhere = Property(bool, lambda self: self._opened_elsewhere, notify=changed)
     exporting = Property(float, lambda self: self._export[1] if self._export else -1.0, notify=changed)
@@ -2066,6 +2068,7 @@ class Animate(QObject):
         self._release_lock()
         self._opened_elsewhere, self._seen = False, None
         self._doc, self._path, self._dirty = doc, None, False
+        self._opened_count += 1
         self._frame, self._layer, self._sel, self._range, self._undo, self._redo = 0, 0, [], None, [], []
         self._sym, self._cam_view = "", False
         self._clip = None                                           # (frames copied from the last animation don't paste into this one)
@@ -2222,7 +2225,7 @@ class Animate(QObject):
             )
         elif notes:                                                 # (said before anything is saved over it)
             self.said.emit(f"Opened, but Flipbook left out {notes[0]}" + (f" and {len(notes) - 1} more like it" if len(notes) > 1 else "")
-                           + ". Saving keeps it without them: Save In Another Folder keeps the original.", True)
+                           + ". Saving keeps it without them: Save As keeps the original.", True)
         self._remember()
         self.changed.emit()
 
@@ -2307,13 +2310,22 @@ class Animate(QObject):
         self.changed.emit()
 
     @Slot(str, result=bool)
-    def saveAs(self, path: str) -> bool:
+    @Slot(str, bool, result=bool)
+    def saveAs(self, path: str, replace: bool = False) -> bool:
         """A copy somewhere else, which is then the file being worked on: only once it's written (a folder that
-        can't be written leaves the animation where it was)."""
+        can't be written leaves the animation where it was). `replace`: the person was asked about this very file and
+        said Replace. Without it, a file that's there is left alone and the copy gets the next free name."""
         path = _local(path)
         if not path.endswith(".hanim"):
-            path += ".hanim"
+            path, replace = path + ".hanim", False                  # (another name than the one asked about)
         target = Path(path)
+        replace = replace and target.is_file()
+        lock_status, lock_fd = "held", -1
+        if replace and not (target == self._path and self._lock_fd >= 0):
+            lock_status, lock_fd = _try_open_lock(target)
+            if lock_status == "busy":
+                self.said.emit(f"“{target.stem}” is open in another window, so it wasn't replaced. Close it there, or choose another name.", True)
+                return False
         # sounds named from the old folder are named from the new one (or in full): they still play from there
         moved = copy.deepcopy(self._doc)
         for la in moved["layers"]:
@@ -2326,7 +2338,7 @@ class Animate(QObject):
         claimed = None
         try:
             import huginn_store
-            if target != self._path:
+            if target != self._path and not replace:
                 claimed = _claim_file(target.parent, target.stem, target.suffix or ".hanim")
                 target = claimed
             huginn_store.write_json(target, moved, mode=None)
@@ -2334,12 +2346,18 @@ class Animate(QObject):
         except OSError as err:
             if claimed is not None:
                 claimed.unlink(missing_ok=True)
+            if lock_fd >= 0:
+                os.close(lock_fd)
             self.said.emit(f"Couldn't save it there: {err.strerror or err}", True)
             return False
         self._doc = moved
         self._path, self._dirty = target, False
         self._opened_elsewhere = False
-        self._take_lock(target)
+        if lock_fd >= 0:                                            # the replaced file's lock is this window's already
+            self._release_lock()
+            self._lock_fd = lock_fd
+        else:
+            self._take_lock(target)
         self._seen = _stamp(str(target))
         self._remember()
         self.changed.emit()
