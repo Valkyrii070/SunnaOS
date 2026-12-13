@@ -196,6 +196,28 @@ try:
 
     after_mine = sorted(p.name for p in hf.MINE.rglob("*")) if hf.MINE.exists() else []
     check("fonts: hostile inputs leave MINE unchanged", before_mine == after_mine, (before_mine, after_mine))
+
+    # A failed .zip install with the same name must never delete or overwrite an already-installed font
+    keep_dir = hf.MINE / "mypack"
+    keep_dir.mkdir(parents=True, exist_ok=True)
+    keep_font = keep_dir / "keep.ttf"
+    keep_font.write_bytes(b"ORIGINAL-INSTALLED-FONT")
+    bad_overwrite_zip = tmp / "mypack.zip"
+    with zipfile.ZipFile(bad_overwrite_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("keep.ttf", b"\x00" * (hf.MAX_FONT_BYTES + 1024 * 1024))
+    err_overwrite = fb.install(str(bad_overwrite_zip))
+    check("fonts: failed .zip with colliding font name keeps already-installed font intact",
+          bool(err_overwrite) and keep_font.exists() and keep_font.read_bytes() == b"ORIGINAL-INSTALLED-FONT",
+          (err_overwrite, keep_font.exists(), keep_font.read_bytes() if keep_font.exists() else None))
+    bad_second_zip = tmp / "mypack.zip"
+    with zipfile.ZipFile(bad_second_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("keep.ttf", b"REPLACEMENT-FROM-BAD-ZIP")
+        zf.writestr("second.ttf", b"\x00" * (hf.MAX_FONT_BYTES + 1024 * 1024))
+    err_second = fb.install(str(bad_second_zip))
+    check("fonts: .zip failing on a later entry leaves earlier colliding font untouched",
+          bool(err_second) and keep_font.exists() and keep_font.read_bytes() == b"ORIGINAL-INSTALLED-FONT",
+          (err_second, keep_font.read_bytes() if keep_font.exists() else None))
+    shutil.rmtree(keep_dir, ignore_errors=True)
     win.close()
     win_d.close()
     del eng, eng_d

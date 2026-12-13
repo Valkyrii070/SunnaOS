@@ -18,6 +18,8 @@ from pathlib import Path
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QFontDatabase, QGuiApplication
 
+import huginn_store
+
 HOME = Path.home()
 MINE = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share") / "fonts"
 OLD_MINE = HOME / ".fonts"
@@ -162,21 +164,27 @@ def _safe_folder_name(stem: str) -> str:
 
 def unpack_zip(path: Path, into: Path) -> list:
     """Font files inside a .zip go into `into` (flattened, no paths from the archive are trusted). Returns them.
-    Raises ValueError if the archive expands past the size limit (zip bomb protection)."""
-    got, total = [], 0
-    with zipfile.ZipFile(path) as z:
-        for info in z.infolist():
-            name = Path(info.filename).name
-            if info.is_dir() or "__MACOSX" in info.filename or name.startswith(".") or not name.lower().endswith(FONT_EXT):
-                continue
-            if len(got) >= MAX_ZIP_FILES:
-                break
-            into.mkdir(parents=True, exist_ok=True)
-            target = into / name
-            # Copy in bounded chunks rather than trusting the archive's declared file_size header.
-            written = 0
-            try:
-                with z.open(info) as src, open(target, "wb") as dst:
+
+    Unpacks into a sibling temporary folder first and only commits files into `into` once the whole archive
+    succeeds, so a damaged or oversized .zip never overwrites or deletes an already-installed font.
+    Raises ValueError if the archive expands past the size limit (zip bomb protection).
+    """
+    into.parent.mkdir(parents=True, exist_ok=True)
+    staged: dict[str, Path] = {}
+    total = 0
+    with tempfile.TemporaryDirectory(prefix=".unpack-", dir=str(into.parent)) as stage_dir:
+        stage_root = Path(stage_dir)
+        with zipfile.ZipFile(path) as z:
+            for info in z.infolist():
+                name = Path(info.filename).name
+                if info.is_dir() or "__MACOSX" in info.filename or name.startswith(".") or not name.lower().endswith(FONT_EXT):
+                    continue
+                if name not in staged and len(staged) >= MAX_ZIP_FILES:
+                    break
+                stage_path = stage_root / name
+                # Copy in bounded chunks rather than trusting the archive's declared file_size header.
+                written = 0
+                with z.open(info) as src, open(stage_path, "wb") as dst:
                     while True:
                         chunk = src.read(65536)
                         if not chunk:
@@ -186,11 +194,16 @@ def unpack_zip(path: Path, into: Path) -> list:
                         if written > MAX_FONT_BYTES or total > MAX_ZIP_UNPACKED:
                             raise ValueError("That .zip is too large to unpack safely.")
                         dst.write(chunk)
-            except BaseException:
-                target.unlink(missing_ok=True)
-                raise
+                staged[name] = stage_path
+        if not staged:
+            return []
+        into.mkdir(parents=True, exist_ok=True)
+        got = []
+        for name, stage_path in staged.items():
+            target = into / name
+            huginn_store.commit_file(stage_path, target, mode=0o644)
             got.append(target)
-    return got
+        return got
 
 
 class Fonts(QObject):
