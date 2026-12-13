@@ -2,14 +2,14 @@ import QtQuick
 
 // Search everything (Super+Space, or the magnifier in the top bar): one bar in the middle of the screen, and what it
 // finds arrives as islands. On the left, the top hit, big; on the right, in a fixed order so nothing jumps while
-// results come in: apps, files, Settings pages and Huginn's open tabs; along the bottom, the web, always last.
+// results come in: apps, projects, files, Settings pages and Huginn's open tabs; along the bottom, the web, always last.
 // Before you type: pick up where you left off, the apps you use, and a few quick actions.
 // Everything is found on this computer; only "Search the web" sends what you typed anywhere, and "Ask" when Huginn AI
 // is on (Settings › AI): to the account chosen there, or to nobody when it runs on this computer.
 //
 // Keys: Up/Down move through every result, Enter opens, Shift+Enter searches the web, Ctrl+Enter asks Huginn AI
 // (and again, with the answer showing, asks a follow-up; Escape goes back to the results), Tab narrows it down
-// (All, Apps, Files, Settings, Huginn), the Menu key or Shift+F10 (or right-click) opens an app's island, Escape
+// (All, Apps, Projects, Files, Settings, Huginn), the Menu key or Shift+F10 (or right-click) opens an app's island, Escape
 // clears and then closes.
 Item {
     id: root
@@ -19,7 +19,7 @@ Item {
     property string startText: ""              // what it opens with (from the start menu's Tab), set by the host
     property int current: 0
     property string scope: "All"
-    readonly property var scopes: ["All", "Apps", "Files", "Settings", "Huginn"]
+    readonly property var scopes: ["All", "Apps", "Projects", "Files", "Settings", "Huginn"]
     readonly property bool typing: text.trim() !== ""
     readonly property bool still: Theme.t.openMs === 0
     readonly property real presence: bar.opacity
@@ -73,15 +73,19 @@ Item {
         if (!q || !want("Huginn")) return []
         return Tabs.list.filter(function (t) { return (t.title + " " + t.url).toLowerCase().indexOf(q) >= 0 }).slice(0, 4)
     }
-    readonly property var files: want("Files") ? SearchData.files : []
+    readonly property var projects: want("Projects") ? SearchData.projects : []
+    readonly property var files: want("Files") ? SearchData.files.filter(function (f) {
+        return !projects.some(function (p) { return p.path === f.path })
+    }) : []
     readonly property var pages: want("Settings") ? SearchData.settings : []
     readonly property var sum: scope === "All" ? SearchData.answer : ({})
-    // The best match: a sum, an app whose name starts so, then a file, then a Settings page.
+    // Prefer a sum, a matching app name, or a project before suggesting ordinary files.
     readonly property var best: {
         if (!typing) return null
         if (sum.value) return { kind: "answer", data: sum }
         var q = text.trim().toLowerCase()
         if (apps.length && apps[0].name.toLowerCase().indexOf(q) === 0) return { kind: "app", data: apps[0] }
+        if (projects.length) return { kind: "project", data: projects[0] }
         if (files.length) return { kind: "file", data: files[0] }
         if (apps.length) return { kind: "app", data: apps[0] }
         if (pages.length) return { kind: "setting", data: pages[0] }
@@ -98,6 +102,7 @@ Item {
         }
         if (t) out.push(t)
         for (i = 0; i < apps.length; i++) if (!(t && t.kind === "app" && t.data === apps[i])) out.push({ kind: "app", data: apps[i] })
+        for (i = 0; i < projects.length; i++) if (!(t && t.kind === "project" && t.data === projects[i])) out.push({ kind: "project", data: projects[i] })
         for (i = 0; i < files.length; i++) if (!(t && t.kind === "file" && t.data === files[i])) out.push({ kind: "file", data: files[i] })
         for (i = 0; i < pages.length; i++) if (!(t && t.kind === "setting" && t.data === pages[i])) out.push({ kind: "setting", data: pages[i] })
         for (i = 0; i < tabs.length; i++) if (!(t && t.kind === "tab" && t.data === tabs[i])) out.push({ kind: "tab", data: tabs[i] })
@@ -111,6 +116,7 @@ Item {
         if (it.kind === "ask") { root.ask(it.data.text); return }          // the answer shows here: Search stays open
         if (it.kind === "app") Apps.launch(it.data.exec)
         else if (it.kind === "file") SearchData.openFile(it.data.path)
+        else if (it.kind === "project") SearchData.openProject(it.data.app, it.data.path)
         else if (it.kind === "setting") SearchData.openSetting(it.data.id)
         else if (it.kind === "tab") Tabs.open(it.data.url)
         else if (it.kind === "web") SearchData.web(it.data.text)
@@ -398,6 +404,7 @@ Item {
                         Label {
                             width: parent.width; elide: Text.ElideMiddle; font.pixelSize: 13; color: Theme.t.text_secondary
                             text: !topIsl.hit ? "" : topIsl.hit.kind === "app" ? (topIsl.hit.data.about || "App") : topIsl.hit.kind === "setting" ? "Settings · " + topIsl.hit.data.sub
+                                  : topIsl.hit.kind === "project" ? "Project · " + topIsl.hit.data.sub
                                   : topIsl.hit.kind === "tab" ? "Open tab in Huginn · " + topIsl.hit.data.site : (topIsl.hit.data.where || "") + (topIsl.hit.data.when ? " · " + topIsl.hit.data.when : "")
                         }
                     }
@@ -424,22 +431,27 @@ Item {
                 delegate: ResultRow { required property var modelData; kind: "app"; item: modelData; app: modelData; title: modelData.name; sub: modelData.about || "" }
             }
             List {
-                title: "Files"; order: 2
+                title: "Projects"; order: 2
+                model: root.projects.filter(function (p) { return !(root.best && root.best.kind === "project" && root.best.data === p) })
+                delegate: ResultRow { required property var modelData; kind: "project"; item: modelData; title: modelData.name; sub: modelData.sub; glyph: "folder" }
+            }
+            List {
+                title: "Files"; order: 3
                 model: root.files.filter(function (f) { return !(root.best && root.best.kind === "file" && root.best.data === f) }).slice(0, 5)
                 delegate: ResultRow { required property var modelData; kind: "file"; item: modelData; title: modelData.name; sub: modelData.where + " · " + modelData.when; glyph: modelData.kind }
             }
             List {
-                title: "Settings"; order: 3
+                title: "Settings"; order: 4
                 model: root.pages.filter(function (p) { return !(root.best && root.best.kind === "setting" && root.best.data === p) })
                 delegate: ResultRow { required property var modelData; kind: "setting"; item: modelData; title: modelData.label; sub: modelData.sub; glyph: modelData.glyph }
             }
             List {
-                title: "Huginn · open tabs"; order: 4
+                title: "Huginn · open tabs"; order: 5
                 model: root.tabs.filter(function (t) { return !(root.best && root.best.kind === "tab" && root.best.data === t) })
                 delegate: ResultRow { required property var modelData; kind: "tab"; item: modelData; title: modelData.title; sub: modelData.site; glyph: "globe" }
             }
             Label {
-                visible: !root.best && SearchData.files.length === 0
+                visible: !root.best
                 width: parent.width; horizontalAlignment: Text.AlignHCenter; topPadding: 20
                 text: "Nothing on this computer matches “" + root.text.trim() + "”."; color: Theme.t.text_secondary; font.pixelSize: 13
             }

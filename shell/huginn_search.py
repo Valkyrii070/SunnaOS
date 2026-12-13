@@ -189,19 +189,25 @@ def file_row(path: str) -> dict:
 class Search(QObject):
     """The data behind Search everything (qml/Search.qml)."""
     changed = Signal()
-    _found = Signal(str, "QVariantList")
+    _found = Signal(int, "QVariantList", "QVariantList")
+    _project_launch = Signal("QStringList")
 
     def __init__(self, apps, tabs, demo: bool):
         super().__init__()
         self._apps, self._tabs, self._demo = apps, tabs, demo
         self._text = ""
         self._files = []
+        self._projects = []
+        self._query_id = 0
+        self._looking = False
         self._answer = {}
         self._settings = []
         self._resume = []
         self._pages = settings_pages()
         self._index = FileIndex()
         self._found.connect(self._got_files)
+        self._project_launch.connect(self._launch_project)
+        self._lookup = QTimer(self, interval=120, singleShot=True, timeout=self._start_lookup)
         if not demo:
             threading.Thread(target=self._index.build, daemon=True).start()
             self._refresh = QTimer(self, interval=600000, timeout=lambda: threading.Thread(target=self._index.build, daemon=True).start())
@@ -214,6 +220,7 @@ class Search(QObject):
     # what QML reads
     text = Property(str, lambda self: self._text, notify=changed)
     files = Property("QVariantList", lambda self: self._files, notify=changed)
+    projects = Property("QVariantList", lambda self: self._projects, notify=changed)
     answer = Property("QVariantMap", lambda self: self._answer, notify=changed)
     settings = Property("QVariantList", lambda self: self._settings, notify=changed)
     resume = Property("QVariantList", lambda self: self._resume, notify=changed)
@@ -266,11 +273,14 @@ class Search(QObject):
 
     @Slot(str)
     def find(self, text: str) -> None:
+        self._query_id += 1
+        self._lookup.stop()
         self._text = text
         q = text.strip().lower()
         self._answer = answer(text) if q else {}
         self._settings = self._find_settings(q) if q else []
         self._files = []
+        self._projects = []
         self.changed.emit()
         if not q:
             return
@@ -281,15 +291,33 @@ class Search(QObject):
                 self.changed.emit()
             return
 
-        def look(t=text):
-            paths = self._index.find(t)
-            self._found.emit(t, [file_row(p) for p in paths])
+        self._lookup.start()
+
+    def _start_lookup(self) -> None:
+        if self._looking:
+            return
+        self._looking = True
+        request, query = self._query_id, self._text
+
+        def look():
+            files, projects = [], []
+            try:
+                import huginn_projects
+                projects = huginn_projects.find(query)
+                files = [file_row(p) for p in self._index.find(query)]
+            finally:
+                self._found.emit(request, files, projects)
+
         threading.Thread(target=look, daemon=True).start()
 
-    def _got_files(self, text: str, rows: list) -> None:
-        if text == self._text:                             # (an answer for something typed since is dropped)
-            self._files = rows
+    @Slot(int, "QVariantList", "QVariantList")
+    def _got_files(self, request: int, files: list, projects: list) -> None:
+        self._looking = False
+        if request == self._query_id:
+            self._files, self._projects = files, projects
             self.changed.emit()
+        elif self._text.strip() and not self._lookup.isActive():
+            self._start_lookup()
 
     def _find_settings(self, q: str) -> list:
         out = []
@@ -306,6 +334,22 @@ class Search(QObject):
     def openFile(self, path: str) -> None:
         if path and not self._demo:
             QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
+    @Slot(str, str)
+    def openProject(self, app: str, path: str) -> None:
+        if self._demo or not any(row["app"] == app and row["path"] == path for row in self._projects):
+            return
+
+        def prepare():
+            import huginn_projects
+            self._project_launch.emit(huginn_projects.launch_args(app, path))
+
+        threading.Thread(target=prepare, daemon=True).start()
+
+    @Slot("QStringList")
+    def _launch_project(self, args: list) -> None:
+        if args:
+            QProcess.startDetached("python3", args)
 
     @Slot(str)
     def reveal(self, path: str) -> None:
