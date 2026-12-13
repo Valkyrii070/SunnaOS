@@ -188,30 +188,30 @@ F47–F76, not queued yet. Some may already be partly fixed by later work, so ch
 |---|---|---|---|
 | 108 | F47: Office and Forge check whether another program changed a file, then save a moment later; a change made in between is still overwritten. | The check happens as part of the save. | open |
 | 109 | F48: frequent automatic saves (Office, Clips, Flipbook, Notes, Tempo and others) run where you type, so large files can stutter. | Automatic saves run in the background, in order; Notes keeps a recovery copy if saving keeps failing. | open |
-| 110 | F49: exporting over an earlier export destroys the good copy before the new one is finished. | The new export replaces the old one only when it's complete. | open |
-| 111 | F50: damaged alarms, dock preferences, calculator history or recent files read as empty, and the emptiness is then saved. | The damaged file is kept and reported, and nothing is wiped. | open |
+| 110 | F49: exporting over an earlier export destroys the good copy before the new one is finished. | The new export replaces the old one only when it's complete. | in progress (Queue 10, Antigravity) |
+| 111 | F50: damaged alarms, dock preferences, calculator history or recent files read as empty, and the emptiness is then saved. | The damaged file is kept and reported, and nothing is wiped. | in progress (Queue 10, Antigravity) |
 | 112 | F51: many failed saves say nothing (unsaved work in Forge, mail drafts, Clock changes, sign-in tokens and more). | You're told once when a save fails, and what's on screen isn't lost. | open |
 | 113 | F52: about 30 small settings and state files still skip the safe save. | They all use it, a few files at a time. | open |
 | 114 | F53: temporary files use fixed names or are never deleted, including copies of mail photos and prints. | Private folders, random names, and leftovers cleared. | open |
 | 115 | F54: a "free" file name is chosen and used a moment later, so a file made in between is overwritten; two phones sending the same photo name can mix them up. | Names are reserved as they're chosen, and each transfer has its own temporary file. | open |
-| 116 | F55: previews and work files share one fixed name, so two windows can show the wrong picture or a torn one. | Each window has its own, and a broken one is made again. | open |
+| 116 | F55: previews and work files share one fixed name, so two windows can show the wrong picture or a torn one. | Each window has its own, and a broken one is made again. | in progress (Queue 10, Antigravity; Books: Codex) |
 | 117 | F56: weak spots around the Passwords vault: its backup, its sharing setting, the wrong-guess limit, and keys left in memory after locking. | The backup is safe and used when needed, sharing stays off when in doubt, the limit can't be bypassed, and keys are wiped. | open |
 | 118 | F57: some private files (mail, clipboard, weather places, container settings, sign-in pictures) are made readable first and locked down afterwards. | They're private from the first byte. | open |
 | 119 | F58: some downloads have no size limit, and Feeds quietly cuts off long ones. | Too-large downloads stop with a clear message. | open |
 | 120 | F59: some AI, speech, Godot and Proton downloads are checked only against a fingerprint from the same place they came from. | Fingerprints are written in the source, or you're told it can't be checked. | open |
-| 121 | F60: a malicious feed can make Sunna OS contact devices on your home network. | Feed addresses can't reach private addresses. | open |
-| 122 | F61: the AI sign-in accepts any code sent to it on this computer, so it could be tied to someone else's account. | It only accepts the answer to its own request, as Mail does. | open |
+| 121 | F60: a malicious feed can make Sunna OS contact devices on your home network. | Feed addresses can't reach private addresses. | in progress (Queue 10, Codex) |
+| 122 | F61: the AI sign-in accepts any code sent to it on this computer, so it could be tied to someone else's account. | It only accepts the answer to its own request, as Mail does. | in progress (Queue 10, Codex) |
 | 123 | F62: remote desktop passwords and an AI server token can be seen in the list of running programs; new servers are trusted without asking. | Secrets never appear there, and you confirm a new server's fingerprint first. | open |
 | 124 | F63: some desktop controls don't check which program is asking; a phone remote can type at the lock screen. | Each request is checked, and the lock screen refuses phone input. | open (partly compositor) |
-| 125 | F64: any program on the computer can take over Forge's link to a running game. | Forge checks that the connection comes from the game it started. | open |
-| 126 | F65: updating Godot, Proton or a tool deletes the working copy before the new one is in place. | The old copy comes back if anything fails. | open |
+| 125 | F64: any program on the computer can take over Forge's link to a running game. | Forge checks that the connection comes from the game it started. | in progress (Queue 10, Codex) |
+| 126 | F65: updating Godot, Proton or a tool deletes the working copy before the new one is in place. | The old copy comes back if anything fails. | in progress (Queue 10, Codex) |
 | 127 | F66: test history, shipping recipes and KDE settings can lose entries when two programs save at once. | Changes happen one at a time. | open |
 | 128 | F67: background work in several apps changes things the window is using, causing stale results, double playback or errors. | Results are handed back to the window properly. | open |
 | 129 | F68: Flipbook's and Tempo's recent lists and preferences can be lost in a crash. | They're saved when they change. | open |
 | 130 | F69: a huge colour profile or one internal error can freeze or end the desktop, and screen sharing can say it started when it didn't. | Large files are refused, errors are survived, and sharing reports the truth. | open (compositor) |
 | 131 | F70: the installer can leave the disk recovery key or private details behind in logs or on disk. | The key stays in memory and is wiped, and logs are private and leave it out. | open |
 | 132 | F71: turning off a program that starts at sign-in can fail half-way and leave it on. | The change is saved in one safe step. | open |
-| 133 | F72: opening a folder from a hostile Perforce server can crash the app, or worse. | Its replies are read in a safe way. | open |
+| 133 | F72: opening a folder from a hostile Perforce server can crash the app, or worse. | Its replies are read in a safe way. | in progress (Queue 10, Codex) |
 | 134 | F73: notebooks quietly drop early output when there's a lot, and merging a Godot scene can overwrite a newer edit. | The notebook says output was left out, and a changed scene isn't overwritten. | open |
 | 135 | F74: the administrator password prompt allows unlimited fast guesses. | Wrong guesses wait longer each time. | open |
 | 136 | F75: the dock and top bar can freeze when the desktop is busy, and opening notifications gets slower as history grows. | No waiting on the desktop, and only recent history is read. | open |
