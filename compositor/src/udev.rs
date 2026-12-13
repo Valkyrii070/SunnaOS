@@ -19,7 +19,6 @@ use crate::{
     shell::WindowRenderElement,
     state::{DndIcon, SurfaceDmabufFeedback},
 };
-#[cfg(feature = "renderer_sync")]
 use smithay::backend::drm::compositor::PrimaryPlaneElement;
 #[cfg(feature = "debug")]
 use smithay::backend::renderer::{ImportMem, multigpu::MultiTexture};
@@ -2871,11 +2870,15 @@ fn render_surface<'a>(
         .drm_output
         .render_frame(renderer, &elements, clear_color, frame_mode)
         .map(|render_frame_result| {
-            #[cfg(feature = "renderer_sync")]
-            if let PrimaryPlaneElement::Swapchain(element) = render_frame_result.primary_element {
-                if let Err(err) = element.sync.wait() {
-                    warn!(?err, "Waiting for the frame to finish failed");
-                }
+            // Where the screen's driver can't be handed a fence to wait for (a virtual machine without 3D, "safe
+            // graphics", an old Nvidia driver), the drawing is waited for here: queued sooner, the screen would be given
+            // a half-drawn picture, and a driver that copies it once keeps showing that until the next frame. Other
+            // drivers wait for the fence by themselves, so this costs them nothing.
+            if render_frame_result.needs_sync()
+                && let PrimaryPlaneElement::Swapchain(element) = render_frame_result.primary_element
+                && let Err(err) = element.sync.wait()
+            {
+                warn!(?err, "Waiting for the frame to finish failed");
             }
             (!render_frame_result.is_empty, render_frame_result.states)
         })

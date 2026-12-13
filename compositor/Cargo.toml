@@ -74,7 +74,6 @@ udev = [
 ]
 winit = ["smithay/backend_winit", "smithay/backend_drm"]
 xwayland = ["smithay/xwayland", "x11rb", "smithay/x11rb_event_source", "xcursor"]
-renderer_sync = []
 
 [profile.release]
 # Function names stay in (a crash's backtrace names them); the rest of the debugging information doesn't (it's 80 MB).
