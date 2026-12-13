@@ -574,6 +574,98 @@ try:
     win_mld.close()
     del eng_ml, eng_mld
     QCoreApplication.processEvents()
+
+    # ====================================================================================== 7. Passwords
+    import huginn_more as hmore
+    import huginn_vault as hvault
+    hmore.DATA_HOME = home / "d" / "huginn"
+
+    check("passwords: old importChoices() backend helper is removed", not hasattr(hmore.Vault, "importChoices"))
+    pw_qml = (ROOT / "apps" / "qml" / "Passwords.qml").read_text(encoding="utf-8")
+    check("passwords: QML uses Picker.open and has no importChoices sheet",
+          "Picker.open(" in pw_qml and "importChoices" not in pw_qml)
+
+    with patch.object(hvault, "sharing_on", return_value=False):
+        pwb = hmore.Vault(tmp / "test.vault", demo=False)
+        pwb._step.stop()
+        # Wait briefly for any initial background check to settle before creating the vault.
+        import time as _t
+        deadline = _t.monotonic() + 3.0
+        while pwb._check_token is not None and _t.monotonic() < deadline:
+            QCoreApplication.processEvents()
+            _t.sleep(0.01)
+        created_err = pwb.create("sunna-test-master-pass", "sunna-test-master-pass")
+        check("passwords: test vault created and unlocked", created_err == "" and not pwb.locked, created_err)
+
+        pw_failed = []
+        pwb.failed.connect(pw_failed.append)
+
+        eng_pw, win_pw, picker_pw, warns_pw = load_page("Passwords.qml", pwb, demo=False)
+        check("passwords: Passwords.qml loads cleanly", win_pw is not None and not warns_pw, warns_pw)
+
+        # Cancel (empty paths) imports nothing
+        picker_pw.next_paths = []
+        win_pw.importPasswords()
+        QCoreApplication.processEvents()
+        check("passwords: importPasswords opens Picker with CSV filter and cancel changes nothing",
+              len(picker_pw.calls) == 1 and picker_pw.calls[0][0] == "open"
+              and any("*.csv" in pat for _, pat in picker_pw.calls[0][2])
+              and len(pwb.entries) == 0,
+              (picker_pw.calls, len(pwb.entries)))
+
+        # --demo works without portal
+        pwb_demo = hmore.Vault(tmp / "demo.vault", demo=True)
+        eng_pwd, win_pwd, picker_pwd, warns_pwd = load_page("Passwords.qml", pwb_demo, demo=True)
+        win_pwd.importPasswords()
+        QCoreApplication.processEvents()
+        check("passwords: --demo importPasswords works without calling Picker",
+              win_pwd is not None and not warns_pwd and len(picker_pwd.calls) == 0,
+              (warns_pwd, picker_pwd.calls))
+
+        # Valid CSV via Picker imports logins
+        good_pw_csv = tmp / "logins.csv"
+        good_pw_csv.write_text(
+            "name,url,username,password,note\n"
+            "Example,https://example.com,alice,S3cr3t!Pass,imported\n",
+            encoding="utf-8",
+        )
+        picker_pw.next_paths = [str(good_pw_csv)]
+        win_pw.importPasswords()
+        QCoreApplication.processEvents()
+        check("passwords: valid CSV via Picker adds entries",
+              len(pwb.entries) == 1 and pwb.entries[0]["title"] == "Example", pwb.entries)
+
+        # Hostile files rejected cleanly without changing vault entries
+        empty_pw = tmp / "empty_pw.csv"
+        empty_pw.write_bytes(b"")
+        huge_pw = tmp / "huge_pw.csv"
+        with open(huge_pw, "wb") as fh:
+            os.truncate(fh.fileno(), hmore.MAX_PASSWORD_CSV_BYTES + 4096)
+        bin_pw = tmp / "bin_pw.csv"
+        bin_pw.write_bytes(b"name,username,password\n\x00\xff\xfe\x00")
+        wrong_cols_pw = tmp / "notes.csv"
+        wrong_cols_pw.write_text("date,amount,memo\n2026-01-01,10.00,coffee\n", encoding="utf-8")
+        headers_only_pw = tmp / "headers_only.csv"
+        headers_only_pw.write_text("name,url,username,password\n", encoding="utf-8")
+        for label, candidate in (
+            ("missing", str(tmp / "nope.csv")),
+            ("directory", str(bad_dir)),
+            ("empty", str(empty_pw)),
+            ("over 10 MB", str(huge_pw)),
+            ("binary/NUL", str(bin_pw)),
+            ("wrong CSV columns", str(wrong_cols_pw)),
+            ("headers only", str(headers_only_pw)),
+        ):
+            pw_failed.clear()
+            count = pwb.importCsv(candidate)
+            check(f"passwords: rejects {label} with plain error and no state change",
+                  count == 0 and bool(pw_failed) and len(pwb.entries) == 1,
+                  (label, count, pw_failed, len(pwb.entries)))
+
+        win_pw.close()
+        win_pwd.close()
+        del eng_pw, eng_pwd
+        QCoreApplication.processEvents()
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

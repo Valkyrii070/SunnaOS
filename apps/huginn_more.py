@@ -15,6 +15,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import string
 import subprocess
 import sys
@@ -78,6 +79,11 @@ def recent_files(suffixes: tuple, limit: int = 6) -> list:
 
 
 # ================================================================================================ Passwords
+# Caps untrusted CSV password imports before loading them into memory.
+MAX_PASSWORD_CSV_BYTES = 10 * 1024 * 1024
+PASSWORD_CSV_CRED_COLS = frozenset({"username", "login_username", "login", "email", "password", "login_password"})
+
+
 def copy_secret(board, text: str) -> None:
     """A password or a code onto the clipboard, marked as a secret the way password managers mark them
     (x-kde-passwordManagerHint), so clipboard history never keeps it."""
@@ -626,16 +632,58 @@ class Vault(QObject):
         """Bring in what a browser or another manager exported (name/title, url, username, password, note columns)."""
         if self.locked or self._demo:
             return 0
-        path = QUrl(path).toLocalFile() if path.startswith("file:") else path
+        raw_path = QUrl(path).toLocalFile() if path.startswith("file:") else path
+        if not raw_path:
+            self.failed.emit("No file was chosen.")
+            return 0
+        target = Path(raw_path)
         try:
-            with open(path, newline="", encoding="utf-8-sig") as f:
-                rows = list(csv.DictReader(f))
-        except (OSError, csv.Error, UnicodeDecodeError) as err:
-            self.failed.emit(f"Couldn't read that file: {getattr(err, 'strerror', None) or err}")
+            st = os.stat(target)
+        except OSError as err:
+            self.failed.emit(f"Couldn't open that file: {err.strerror or err}")
+            return 0
+        if not stat.S_ISREG(st.st_mode):
+            self.failed.emit("Please choose a CSV file, not a folder or device.")
+            return 0
+        if st.st_size == 0:
+            self.failed.emit("That file is empty.")
+            return 0
+        if st.st_size > MAX_PASSWORD_CSV_BYTES:
+            self.failed.emit("That file is too large to import (limit 10 MB).")
+            return 0
+        try:
+            with open(target, "rb") as fh:
+                raw = fh.read(MAX_PASSWORD_CSV_BYTES + 1)
+        except OSError as err:
+            self.failed.emit(f"Couldn't read that file: {err.strerror or err}")
+            return 0
+        if not raw:
+            self.failed.emit("That file is empty.")
+            return 0
+        if len(raw) > MAX_PASSWORD_CSV_BYTES:
+            self.failed.emit("That file is too large to import (limit 10 MB).")
+            return 0
+        # Reject binary files early so random files chosen in the Open window fail cleanly.
+        if b"\x00" in raw:
+            self.failed.emit("That doesn't look like a plain CSV file.")
+            return 0
+        try:
+            text = raw.decode("utf-8-sig")
+            reader = csv.DictReader(io.StringIO(text, newline=""))
+            headers = {(name or "").strip().lower() for name in (reader.fieldnames or [])}
+            if not (headers & PASSWORD_CSV_CRED_COLS):
+                self.failed.emit("That CSV doesn't have username or password columns.")
+                return 0
+            rows = list(reader)
+        except (csv.Error, UnicodeDecodeError) as err:
+            self.failed.emit(f"Couldn't read that file as CSV: {err}")
+            return 0
+        if not rows:
+            self.failed.emit("No passwords were found in that file.")
             return 0
 
         def pick(row, *names):
-            low = {(k or "").strip().lower(): (v or "") for k, v in row.items()}
+            low = {k.strip().lower(): (v if isinstance(v, str) else "") for k, v in row.items() if k is not None}
             return next((low[n] for n in names if low.get(n)), "")
         hv = self._hv
         self._file.refresh()
@@ -660,6 +708,7 @@ class Vault(QObject):
             self._file.entries = before
             added = 0
             self.failed.emit(f"Couldn't save, so nothing was brought in: {getattr(err, 'strerror', None) or err}")
+            return 0
         self._touch()
         self.changed.emit()
         self.said.emit(f"{added} added." + (" That file holds your passwords in the open: delete it once you've checked they're all here." if added else " Nothing new was in that file."))
@@ -702,10 +751,6 @@ class Vault(QObject):
             except (self._hv.VaultError, OSError) as err:
                 return str(err)
         return "" if self.exportCsv(path) else "Couldn't write the file."
-
-    @Slot(result="QVariantList")
-    def importChoices(self):
-        return recent_files((".csv",))
 
     exportPath = Property(str, lambda self: str(Path(QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation) or Path.home()) / "Sunna passwords.csv"), constant=True)
 

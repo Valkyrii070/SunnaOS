@@ -12,10 +12,22 @@ GlassWindow {
     property bool shown: false                 // the password is in the open
     // the password, fetched only while it's shown (it sat in the window, masked, for whichever entry was chosen)
     readonly property string seen: shown && !editing && at !== "" ? Backend.secret(at) : ""
-    property var sheet: null                   // { kind: "delete" | "import" | "export" | "master" }
+    property var sheet: null                   // { kind: "delete" | "export" | "master" }
     property string doorWhy: ""
     property var rows: Backend.entries.filter(function (e) { var q = query.toLowerCase(); return q === "" || (e.title + " " + e.user + " " + e.site).toLowerCase().indexOf(q) >= 0 })
     function open(id) { at = id; one = id === "" ? ({}) : Backend.entry(id); editing = false; shown = false }
+    function importPasswords() {
+        // Demo mode shows sample passwords without asking the portal for a real file.
+        if (demo) {
+            toast.say("In demo mode, sample passwords are already shown.", false)
+            return
+        }
+        Picker.open("Import passwords", [["CSV files", "*.csv *.CSV"]], function (paths) {
+            if (!paths || paths.length === 0)
+                return
+            Backend.importCsv(paths[0])
+        })
+    }
     function startNew() { at = ""; one = ({ title: "", user: "", password: Backend.generate(18, true, true), site: "", notes: "" }); editing = true; shown = true; fill() }
     function fill() { fTitle.text = one.title || ""; fUser.text = one.user || ""; fPass.text = at === "" ? (one.password || "") : Backend.secret(at); fSite.text = one.site || ""; fNotes.many = one.notes || "" }
     function keep() { var id = Backend.save(at, { title: fTitle.text, user: fUser.text, password: fPass.text, site: fSite.text, notes: fNotes.many }); if (id !== "") open(id) }
@@ -44,7 +56,7 @@ GlassWindow {
                 text: Backend.entries.length + (Backend.entries.length === 1 ? " password" : " passwords") + (Backend.troubled ? " · " + Backend.troubled + " weak or reused" : " · all in good shape")
                       + (Backend.mailCount ? " · " + Backend.mailCount + (Backend.mailCount === 1 ? " mail account" : " mail accounts") + " kept here" : "") }
             IslandGap {}
-            Seg { text: "Import"; onClicked: win.sheet = { kind: "import", files: Backend.importChoices() } }
+            Seg { text: "Import"; onClicked: win.importPasswords() }
             Seg { text: "Export"; onClicked: win.sheet = { kind: "export" } }
             Seg { text: "Master password"; onClicked: win.sheet = { kind: "master", why: "" } }
             Seg { text: "Unlock once"; on: Backend.shared; tip: Backend.shared ? "Unlocking here also unlocks the browser and Mail, until you lock or an hour passes unused. Click to turn off."
@@ -55,23 +67,15 @@ GlassWindow {
             Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons } }
             Rectangle { id: card; anchors.centerIn: parent; width: 440; radius: 16; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 readonly property string kind: win.sheet ? win.sheet.kind : ""
-                height: kind === "master" ? 290 : kind === "import" ? 150 + Math.max(1, choices.count) * 34 : kind === "export" ? 262 : 176
+                height: kind === "master" ? 290 : kind === "export" ? 262 : 176
                 Label { x: 22; y: 20; width: parent.width - 44; font.pixelSize: 16; font.weight: Font.DemiBold; elide: Text.ElideRight
-                    text: card.kind === "delete" ? "Delete “" + (win.one.title || "this entry") + "”?" : card.kind === "import" ? "Import passwords" : card.kind === "export" ? "Export every password?" : "Change the master password" }
+                    text: card.kind === "delete" ? "Delete “" + (win.one.title || "this entry") + "”?" : card.kind === "export" ? "Export every password?" : "Change the master password" }
                 Label { visible: card.kind === "delete" || card.kind === "export"; x: 22; y: 52; width: parent.width - 44; wrapMode: Text.WordWrap; secondary: true
                     text: card.kind === "delete" ? "This can't be undone." : "The file is written in the open, so anyone who gets it can read them all. Use it to move to another app, then delete it. It is saved as “Sunna passwords.csv” in Documents." }
                 // every password out in the open asks for the master password again (an unlocked window was enough)
                 Column { visible: card.kind === "export"; x: 22; y: 140; spacing: 6
                     TextBox { id: eMaster; width: card.width - 44; secret: true; placeholder: "Master password"; onAccepted: exportBtn.clicked() }
                     Label { visible: !!(win.sheet && win.sheet.why); width: card.width - 44; wrapMode: Text.WordWrap; font.pixelSize: 12; color: Theme.t.danger; text: win.sheet && win.sheet.why ? win.sheet.why : "" } }
-                Column { visible: card.kind === "import"; x: 16; y: 52; width: parent.width - 32
-                    Label { x: 6; height: 24; secondary: true; font.pixelSize: 12; width: parent.width - 12; elide: Text.ElideRight
-                        text: choices.count ? "Files a browser or another app exported (.csv):" : "Export your passwords from the browser as a .csv into Downloads, then come back." }
-                    Repeater { id: choices; model: card.kind === "import" ? win.sheet.files : []
-                        Pressable { required property var modelData; width: parent.width; height: 34; radius: 9; onClicked: { var p = modelData.path; var be = Backend; win.sheet = null; be.importCsv(p) }
-                            Glyph { x: 10; anchors.verticalCenter: parent.verticalCenter; name: "doc"; size: 15 }
-                            Label { x: 36; width: parent.width - 170; elide: Text.ElideMiddle; anchors.verticalCenter: parent.verticalCenter; text: modelData.name }
-                            Label { anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } text: modelData.where + " · " + modelData.when; secondary: true; font.pixelSize: 11 } } } }
                 Column { visible: card.kind === "master"; x: 22; y: 56; spacing: 8
                     TextBox { id: mOld; width: card.width - 44; secret: true; placeholder: "Current master password"; onAccepted: mNew.focusIn() }
                     TextBox { id: mNew; width: card.width - 44; secret: true; placeholder: "New master password"; onAccepted: mNew2.focusIn() }
