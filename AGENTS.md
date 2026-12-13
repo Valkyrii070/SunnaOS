@@ -59,6 +59,7 @@ The working branch is **`dev`** (to be the GitHub default). `stable` is what ins
 | `ruff.toml` | Python lint rules | ARCHITECT |
 | `native/`, `patches/` | `huginn-grab.c`; xwayland-satellite patch | ARCHITECT |
 | `docs/notes.md`, `README.md` | Project's detailed log / overview | ARCHITECT (workers propose text in their final message) |
+| `docs/product_plan.md` | Where the Pro apps are going, in what order, and what moves to Rust | ARCHITECT |
 
 ## 3. Build, test and lint commands
 
@@ -253,6 +254,27 @@ security-sensitive.
 - [ ] No unrelated formatting changes: no reflowing, re-aligning comments, reordering imports or whitespace edits outside the lines
       you changed. No formatter runs (§3).
 - [ ] No new dependencies (pip, apt package lists, crates) unless the ARCHITECT approves them.
+
+### Readable code (mandatory, everywhere)
+
+The human's rule of 2026-12-13, for all code: compositor, shell, apps and scripts. The ARCHITECT sends work back that breaks
+it, even when every test passes.
+
+- **No monoliths.** New work goes in a module with one job, not at the end of a huge file. If a feature can only be added
+  safely by splitting a large file first, do the split first, as a commit of its own that changes no behaviour.
+  `apps/` and `shell/` ship without subfolders (§5, item 5), so for now split into files beside each other that share a prefix
+  (`huginn_clips_export.py`). A real subpackage needs `scripts/build.sh` and `huginn_osupdate.py` changed first (ARCHITECT).
+- **Comments say why.** Explain the intent, the limits and the trade-offs. Don't repeat what the line already says.
+- **No clever tricks.** No dense one-liners, obscure syntax or unexplained numbers: name them. Someone new to the project,
+  or a new AI model, should follow it on first reading.
+- **Docs are part of the task.** A new module or a changed structure updates this file (§2, §4) and `docs/`. A worker who may
+  not edit those gives the exact text in the final message, and the ARCHITECT adds it before the task counts as done.
+- **Old code** is brought up to this as it's worked on. Don't rewrite files a task doesn't need.
+
+### New features
+
+- A feature comes with a test that fails without it, and no quick hacks: if the right way is bigger than the task, stop and say so.
+- Say in the final message what the feature can now read, run, download or send, and how that is kept safe.
 
 ## 7. Branches, commits and PRs
 
