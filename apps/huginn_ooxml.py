@@ -14,6 +14,8 @@ opens it:
 import xml.etree.ElementTree as ET
 import zipfile
 
+import huginn_unpack
+
 MOST_ENTRIES = 20000                  # parts in one file
 MOST_EXPANDED = 1536 * 1024 * 1024    # all its parts together, expanded (as the zip says)
 MOST_READ = 1024 * 1024 * 1024        # what one reading may actually decompress
@@ -35,8 +37,10 @@ class SafeZip:
     def __init__(self, path, kind: str = "file", most_part: int = 96 * 1024 * 1024):
         self.kind, self.most_part, self.read_bytes, self._cache = kind, most_part, 0, {}
         try:
-            self.z = zipfile.ZipFile(path)
+            self.z = huginn_unpack.open_zip(path)
             infos = self.z.infolist()
+        except huginn_unpack.TooBig:
+            raise TooBig(f"This {kind} has too many parts to open safely.")
         except (zipfile.BadZipFile, zipfile.LargeZipFile, OSError, ValueError, EOFError, NotImplementedError):
             raise Refused(f"This isn't a readable {kind}.")
         if len(infos) > MOST_ENTRIES:
@@ -86,7 +90,9 @@ class SafeZip:
         if self.read_bytes + info.file_size > MOST_READ:
             raise TooBig(f"This {self.kind} expands to more than can be opened safely.")
         try:
-            data = self.z.read(info)
+            data = huginn_unpack.unpacked_part(self.z, name, info.file_size)     # (counted: what it claims may not be so)
+        except huginn_unpack.TooBig as err:
+            raise TooBig(str(err))
         except (zipfile.BadZipFile, OSError, EOFError, RuntimeError, ValueError, NotImplementedError) as err:
             raise Refused(f"This {self.kind} is damaged ({type(err).__name__}).")
         self.read_bytes += len(data)

@@ -1,7 +1,8 @@
 """The small pictures Files and Photos draw (image://filethumb, roundthumb and photoedit): made off the window's thread,
 and kept for the next time. A document's is its first page, read with Writer's, Sheets' and Slides' own modules.
 
-It never imports huginn_app.
+These are drawn of every file in a folder as it's shown, also of one a stranger sent: each is opened by huginn_thumb_files,
+which says what's made sure of. It never imports huginn_app.
 """
 import os
 import shutil
@@ -10,9 +11,11 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QColor, QImage, QImageReader, QPainter, QPainterPath
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath
 from PySide6.QtQuick import QQuickImageProvider
 
+import huginn_thumb_files
+import huginn_unpack
 from huginn_app_core import VIDEO
 
 OFFICE_THUMBS = {".odt", ".ods", ".odp", ".odg", ".docx", ".xlsx", ".pptx", ".hslides", ".html", ".htm", ".hsheet"}   # documents shown by their first page
@@ -65,6 +68,8 @@ class FileThumb(QQuickImageProvider):
             st = os.stat(path)
         except OSError:
             return none
+        if not huginn_thumb_files.ordinary(path):                 # (a pipe would never end)
+            return none
         kept = self._cache / (hashlib.sha1(f"{path}|{st.st_mtime_ns}|{st.st_size}".encode()).hexdigest() + ".png")
         if big and self._last[0] == kept.name:
             return self._last[1]                                   # Qt asks twice when the preview opens; don't decode twice
@@ -80,30 +85,11 @@ class FileThumb(QQuickImageProvider):
                     pass
                 return saved
         suffix = os.path.splitext(path)[1].lower()
-        if suffix == ".pdf":
-            picture = self._pdf(path, 1100 if big else self.W * 2)
-        elif suffix in OFFICE_THUMBS:
-            picture = self._office(path, suffix)
-        elif suffix in VIDEO:
-            picture = self._video(path, 960 if big else self.W * 2)
-        elif big:
-            reader = QImageReader(path)
-            reader.setAutoTransform(True)
-            full = reader.size()
-            if not full.isValid() or full.width() * full.height() > 120_000_000:
-                return none
-            if full.width() > 1400 or full.height() > 1000:
-                reader.setScaledSize(full.scaled(QSize(1400, 1000), Qt.AspectRatioMode.KeepAspectRatio))
-            picture = reader.read()
-        else:
-            reader = QImageReader(path)
-            reader.setAutoTransform(True)
-            full = reader.size()
-            if not full.isValid() or full.width() * full.height() > 120_000_000:  # not a picture, or too big to be worth it
-                return none
-            reader.setScaledSize(full.scaled(QSize(self.W * 2, self.H * 2), Qt.AspectRatioMode.KeepAspectRatioByExpanding))
-            picture = reader.read()
-        if picture is None or picture.isNull():
+        try:
+            picture = self._picture(path, suffix, big)
+        except Exception:                                         # noqa: BLE001  (damaged or hostile: the icon shows)
+            return none
+        if picture is None or picture.isNull() or not huginn_thumb_files.can_cover(picture.size(), self.W, self.H):
             return none
         if big:
             self._last = (kept.name, picture)
@@ -143,21 +129,29 @@ class FileThumb(QQuickImageProvider):
         return out
 
 
+    def _picture(self, path: str, suffix: str, big: bool):
+        if suffix == ".pdf":
+            return self._pdf(path, 1100 if big else self.W * 2)
+        if suffix in OFFICE_THUMBS:
+            return self._office(path, suffix)
+        if suffix in VIDEO:
+            return self._video(path, 960 if big else self.W * 2)
+        if big:
+            return huginn_thumb_files.picture(path, 1400, 1000, whole=True)
+        return huginn_thumb_files.picture(path, self.W * 2, self.H * 2)
+
     def _office(self, path: str, suffix: str):
         """The picture an office file keeps of its first page (OpenDocument always does; Word, Excel and PowerPoint when
         asked, and PowerPoint by default), or for a Slides presentation its first slide, drawn."""
         import zipfile
         if suffix in (".html", ".htm"):                           # only Writer's own (a web page saved from a browser keeps its icon)
             try:
-                if os.path.getsize(path) > 4_000_000:
-                    return None
-                text = Path(path).read_text(encoding="utf-8", errors="replace")
-                if 'name="huginn-writer"' not in text[:4000]:
+                text = huginn_thumb_files.web_page(path)
+                if text is None:
                     return None
                 from PySide6.QtCore import QRectF
-                from PySide6.QtGui import QTextDocument
                 page_w, page_h, margin = 794, 1123, 96               # A4 at 96 dpi, an inch of margin: near enough for a picture
-                doc = QTextDocument()
+                doc = huginn_thumb_files.Page()
                 doc.setHtml(text)
                 doc.setTextWidth(page_w - 2 * margin)
                 img = QImage(self.W * 2, round(self.W * 2 * page_h / page_w), QImage.Format.Format_RGB32)
@@ -177,9 +171,10 @@ class FileThumb(QQuickImageProvider):
                 return grid
         if suffix == ".hslides":
             try:
-                import json
                 import huginn_slides_model as sm
-                deck = json.loads(Path(path).read_text(encoding="utf-8"))
+                deck = huginn_thumb_files.first_slide(path)
+                if deck is None:
+                    return None
                 if deck.get("format") != "huginn-slides-2" or not deck.get("slides"):
                     deck = sm.upgrade(deck)
                 first = next((sl for sl in deck["slides"] if not sl.get("hidden")), deck["slides"][0])
@@ -195,15 +190,13 @@ class FileThumb(QQuickImageProvider):
             except Exception:                                     # noqa: BLE001  (no picture: the icon shows)
                 return None
         try:
-            with zipfile.ZipFile(path) as z:
+            with huginn_unpack.open_zip(path) as z:
                 names = set(z.namelist())
                 inside = next((n for n in ("Thumbnails/thumbnail.png", "docProps/thumbnail.jpeg", "docProps/thumbnail.png") if n in names), None)
                 if inside is None:
                     return None
-                img = QImage()
-                img.loadFromData(z.read(inside))
-                return None if img.isNull() else img
-        except (OSError, zipfile.BadZipFile, KeyError):
+                return huginn_thumb_files.inside(huginn_unpack.unpacked_part(z, inside, huginn_thumb_files.INSIDE_BYTES))
+        except (OSError, zipfile.BadZipFile, KeyError, ValueError):
             return None
 
     def _sheet(self, path: str, suffix: str):
@@ -217,6 +210,9 @@ class FileThumb(QQuickImageProvider):
                 sheets, front = hs.read_hsheet(Path(path).read_text(encoding="utf-8"))
             else:
                 import huginn_xlsx
+                with huginn_unpack.open_zip(path) as z:           # (no part gives more than it claims here)
+                    if sum(part.file_size for part in z.infolist() if part.filename.endswith((".xml", ".rels"))) > huginn_thumb_files.MOST_SHEET_XML:
+                        return None
                 sheets, _dropped = huginn_xlsx.read(Path(path))
                 front = 0
             if not sheets:
@@ -276,6 +272,8 @@ class FileThumb(QQuickImageProvider):
             if page.width() <= 0 or page.height() <= 0:
                 return None
             scale = width / page.width()
+            if width * page.height() * scale > huginn_thumb_files.MOST_PAGE_PIXELS:  # (one point wide and 200 inches long)
+                return None
             shot = doc.render(0, QSize(int(page.width() * scale), int(page.height() * scale)))
         finally:
             doc.close()
@@ -293,9 +291,13 @@ class FileThumb(QQuickImageProvider):
         tool = shutil.which("ffmpeg")
         if not tool:
             return None
+        # only this file (a list of other files is a film to ffmpeg, whatever it's called), and no frame beyond any camera's.
+        # One far taller than it's wide is squeezed: kept in shape, 2 × 8,000 became 256 × a million
+        limits = ["-protocol_whitelist", "file", "-format_whitelist", huginn_thumb_files.FILMS, "-max_pixels", str(huginn_thumb_files.MOST_PIXELS)]
+        shape = f"scale={width}:'if(gt(ih,iw*8),{width * 8},-2)'"
         for at in ("3", "0"):
             try:
-                done = subprocess.run([tool, "-v", "error", "-nostdin", "-ss", at, "-i", path, "-frames:v", "1", "-vf", f"scale={width}:-2",
+                done = subprocess.run([tool, "-v", "error", "-nostdin", "-ss", at, *limits, "-i", path, "-frames:v", "1", "-vf", shape,
                                        "-f", "image2pipe", "-vcodec", "png", "-"], capture_output=True, timeout=20)
             except (OSError, subprocess.SubprocessError):
                 return None
@@ -336,6 +338,7 @@ class RoundThumb(QQuickImageProvider):
     """image://roundthumb/<path>: a picture for the Photos wall, cropped to 4:3 and cut to rounded corners here.
     Doing it in the picture, not with a shader, means it looks the same whichever way the desktop draws."""
     W, H, R = 420, 315, 19
+    MOST_PIXELS = 250_000_000                            # (phones take 200-megapixel photos)
 
     def __init__(self):
         super().__init__(QQuickImageProvider.ImageType.Image)
@@ -344,15 +347,13 @@ class RoundThumb(QQuickImageProvider):
         from urllib.parse import unquote
         name = ident.rsplit("?", 1)[0]                   # "?<stamp>" only makes the address new after a rotate
         path = name if os.path.exists(name) else unquote(name)
-        reader = QImageReader(path)
-        reader.setAutoTransform(True)
-        full = reader.size()
-        if full.isValid():                               # decode small: these are thumbnails
-            reader.setScaledSize(full.scaled(QSize(self.W * 2, self.H * 2), Qt.AspectRatioMode.KeepAspectRatioByExpanding))
-        picture = reader.read()
+        try:                                             # decode small: these are thumbnails
+            picture = huginn_thumb_files.picture(path, self.W * 2, self.H * 2, most=self.MOST_PIXELS)
+        except Exception:                                # noqa: BLE001  (damaged or hostile: an empty place)
+            picture = None
         out = QImage(self.W, self.H, QImage.Format.Format_ARGB32_Premultiplied)
         out.fill(Qt.GlobalColor.transparent)
-        if picture.isNull():
+        if picture is None or picture.isNull():
             return out
         picture = picture.scaled(self.W, self.H, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
         painter = QPainter(out)
