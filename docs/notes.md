@@ -6327,3 +6327,20 @@ real hardware.
 Checked here (Ubuntu 24.04 in WSL, offscreen), with throwaway files, made-up Steam folders, drives and extensions, and
 several real processes saving at once: each area's suites and the smoke test of every app. Not checked: real online
 accounts, two real computers syncing, real Steam, a real drive, a full disk, visible windows, real hardware.
+
+## Queue 7, second part: moves, themes, two windows and Tempo's recovery copy (2026-12-13)
+
+- **Files, Trash and Backup** (backlog 83): data is forced to disk before an original or an older backup goes. The helpers
+  (`fsync_file`, `fsync_dir`, `copy_stat`) are in `huginn_app_core.py`. On a drive that ignores capitals, two names that
+  differ only by capitals are told apart when moving; a backup keeps the first and counts the other as skipped, along with
+  files the drive can't hold. A full or failing drive still stops the backup. Don't promote `73ab08a` alone: it can lose a file.
+- **Themes** (84): `huginn_look.py` writes KDE's and GTK's files through `huginn_store`, changing only its own lines.
+- **Clips, Flipbook and Tempo** (77): an open project is held with a kernel lock, which a crash lets go of, and its file is
+  checked for changes before each save. The second window saves to "(my changes)". Where a drive has no locks, only the
+  check for changes protects it. A recording that can't be copied is used from the original song's folder, in Undo too.
+- **Tempo's recording editor** (78): recovery copies are in `~/.cache/huginn/tempo/autosave`, written on a thread of their
+  own 30 seconds after an edit, and not while playing, recording or drawing. At most three from crashes are kept.
+
+Checked here (Ubuntu 24.04 in WSL, offscreen): each area's suites, the smoke test of every app, processes killed part-way,
+and moves and backups to a Windows drive. Not checked: a real power cut, a full disk, real USB or network drives, a real
+KDE session, real sound or a microphone, visible windows, real hardware.

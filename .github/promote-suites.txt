@@ -96,10 +96,12 @@ leftovers_round1_test
 leftovers_round2_test
 lhdc_test
 locker_test
+look_safe_save_test
 mail_search_test
 maps_books_save_test
 maps_locate_test
 messages_services_test
+moves_backup_durable_test
 music_albums_test
 named_apps_test
 notes_search_test
@@ -134,12 +136,14 @@ store_sources_test
 storefront_test
 sun_follow_test
 sync_key_test
+tempo_editor_autosave_test
 tempo_game_test
 tempo_gate_test
 tempo_graphic_eq_test
 tempo_live_note_test
 tempo_plugin_host_test
 tempo_round7_test
+two_windows_project_test
 writer_docx_borders_test
 writer_md_txt_keep_test
 writer_note_undo_test
