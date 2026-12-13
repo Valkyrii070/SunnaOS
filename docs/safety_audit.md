@@ -388,6 +388,341 @@ There is no F45 finding. That number was an empty placeholder in the audit worki
 
 ---
 
+## Medium findings (30)
+
+### F47 — Medium — Concurrency — Changed-on-disk checks leave a gap before the write
+
+- **Where:** `apps/huginn_office.py:283-309`, `apps/huginn_code.py:1043-1059` — `FileList._target` stamp check, `Doc.save` time check.
+- **What the code does:** Both compare a stamp or modification time and write later, with no lock held between the check and the replace.
+- **What could go wrong:** Another program that writes in the gap is still overwritten, instead of triggering the changed-on-disk protection you were promised.
+- **Fix:** Re-check inside the write or re-stat around the replace. Keep the history copy, or take a per-file advisory lock.
+
+### F48 — Medium — Data Loss — Frequent autosaves run on the typing thread
+
+- **Where:** `apps/huginn_office.py:158-206`, `apps/huginn_clips.py:2718-2746`, `apps/huginn_animate.py:129-130`, `apps/huginn_app.py:3270-3273`, `apps/huginn_app.py:3434-3457`, `apps/huginn_accounts.py:892-910`, `apps/huginn_auth.py:241-248`, `apps/huginn_tempo.py:1117-1122`, `apps/huginn_tempo.py:3023-3035`, `shell/huginn_compositor.py:416-435`.
+- **What the code does:** Office zips every 800 ms pause, Clips writes whole JSON per edit, Flipbook saves every four seconds, and Notes saves after 700 ms with two disk flushes, all on the interface thread. Vault re-sealing from account and authenticator actions, Tempo sound writes in interface callbacks, and a screenshot save do the same. Notes also keeps no recovery copy when saves keep failing.
+- **What could go wrong:** Large files freeze the window after every pause and stutter typing on slow disks. Killing the frozen app interrupts saving itself.
+- **Fix:** Snapshot the data and write on one ordered worker thread per document. Keep a `huginn_store` recovery copy when the real save fails.
+
+### F49 — Medium — Data Loss — Exports overwrite the last good copy first
+
+- **Where:** `apps/huginn_writer.py:2173-2186`, `apps/huginn_writer.py:2283-2320`, `apps/huginn_sheets.py:1725-1747`, `apps/huginn_sheets.py:1919-1935`, `apps/huginn_slides_model.py:854-889`, `apps/huginn_animate_export.py:94-119`, `apps/huginn_animate_export.py:200-241`, `apps/huginn_clips.py:4790-4804`, `apps/huginn_clips.py:5070-5077`, `apps/huginn_clips.py:5292-5301`, `apps/huginn_tempo.py:3202-3217`, `apps/huginn_tempo.py:3266-3274`, `apps/huginn_tempo_engine.py:2261-2269`, `apps/huginn_tempo_game.py:115-192`, `apps/huginn_tempo_game.py:3759-3761`, `apps/huginn_animate.py:2043-2059`.
+- **What the code does:** Exports truncate in place through text writes, PDF writers, image saves, or `ffmpeg -y`, or they pick names with existence loops. One Flipbook safety path falls back to a predictable shared-temp name and clears the dirty flag although the real file never saved.
+- **What could go wrong:** A crash leaves a half export that looks finished. Re-exporting destroys the previous good copy before the new one exists, and sprite-sheet sidecar files can end up mixed from two runs.
+- **Fix:** Write to a part file beside the target, check success and size, flush, then replace. Claim new names with exclusive create. Keep recovery copies private and keep the dirty flag until the real save lands.
+
+### F50 — Medium — Data Loss — Damaged files read as empty, then emptiness is saved back
+
+- **Where:** `apps/huginn_alarms.py:25-38`, `apps/huginn_deskprefs.py:16-29`, `apps/huginn_deskprefs.py:44-69`, `apps/huginn_app.py:4210-4227`, `apps/huginn_look.py:287-328`, `apps/huginn_recent.py:50-71`.
+- **What the code does:** Corrupt JSON for alarms, desktop preferences, and calculator history reads as empty or defaults with no preserved copy. The next change writes that emptiness back. Desktop preferences also swallow disk errors while announcing a change. The recent-files list uses a predictable per-process temp name with no flush or lock against other desktop writers.
+- **What could go wrong:** One corrupt byte permanently deletes all alarms and cities, dock preferences, or calculator history. Recent entries keep only whichever writer went last.
+- **Fix:** Load through `huginn_store.read_json`, which keeps the damaged file and reports it. Lock read-modify-write sequences and use a flushed unique temp file for the recent list.
+
+### F51 — Medium — Data Loss — Many save failures are swallowed in silence
+
+- **Where:** `apps/huginn_code.py:1874-1884`, `apps/huginn_code.py:4789-4808`, `apps/huginn_code.py:5913-5923`, `apps/huginn_easel_ui.py:385-392`, `apps/huginn_easel_ui.py:603-611`, `apps/huginn_mail.py:2458-2471`, `apps/huginn_app.py:4390-4395`, `apps/huginn_accounts.py:933-939`, `apps/huginn_accounts.py:991-997`, `apps/huginn_writer.py:253-263`, `apps/huginn_code_game.py:493-506`.
+- **What the code does:** The unsaved-work stash, editor picks, outside editor settings, Easel preferences, Mail drafts, Clock changes, rotated sign-in tokens, the speller fallback, and bug-report notes all pass silently or return without telling you when the write fails. The stash also skips buffers of 4 MB and up although 8 MB can be edited.
+- **What could go wrong:** On a full or failing disk, work looks saved and is gone at the next start. When a provider invalidates the old refresh token, a silent token-save failure signs you out for good.
+- **Fix:** Emit the existing failure signals once per failure, as Books and Reminders already do. Retry token saves and keep the prior on-screen state when a save fails.
+
+### F52 — Medium — Data Loss — A long tail of small state writes bypasses the safe helper
+
+- **Where:** `apps/huginn_build.py:56-69`, `apps/huginn_ship.py:68-119`, `apps/huginn_games.py:217-221`, `apps/huginn_games.py:578-587`, `apps/huginn_games.py:651-707`, `apps/huginn_sessiond.py:921-943`, `apps/huginn_sessiond.py:1109`, `apps/huginn_sessiond.py:1350`, `apps/huginn_snapshots.py:170-181`, `apps/huginn_snapshots.py:433`, `apps/huginn_settings.py:2565-2576`, `apps/huginn_settings.py:2882`, `apps/huginn_settings.py:3048`, `apps/huginn_settings.py:3460`, `apps/huginn_clips.py:2700-2716`, `apps/huginn_tempo_edit.py:2098-2114`, `shell/huginn_shell.py:681-693`, `shell/huginn_shell.py:1827-1837`, `shell/huginn_system.py:1102-1109`, `shell/huginn_system.py:1570-1578`, `shell/huginn_search.py:209-233`, `shell/huginn_tour.py:101-115`, `shell/huginn_gametest.py:433-456`, `apps/huginn_looks.py:165-186`, `apps/huginn_looks.py:561-577`, `apps/huginn_extra.py:193-206`, `apps/huginn_extra.py:1102-1110`, `apps/huginn_more.py:2072-2096`, `compositor/src/gamemode.rs:58-73`, `compositor/src/udev.rs:2705-2717`.
+- **What the code does:** Engine configuration, ship logins and release notes, a Steam wrapper and one-time Steam backups, session state, snapshot metadata, shell flags and counters, wallpaper imports, and desktop files are all written directly in place. The Phone previews privacy switch reverts to on when its file is corrupt. The Rust markers record success before the write, so failures never retry.
+- **What could go wrong:** Each crash loses only a small thing, but the list is long. The worst cases pair the wrong kernel with a restored snapshot, lose the only pre-change Steam backup, or quietly turn a privacy switch back on.
+- **Fix:** Route each write through `huginn_store`, with a flushed temp-and-replace for backups and unit files. Record Rust marker state only after successful writing, and import wallpapers to a fresh name.
+
+### F53 — Medium — Security — Scratch files use fixed names or are never cleaned up
+
+- **Where:** `apps/huginn_app.py:228-246`, `apps/huginn_app.py:5059-5247`, `apps/huginn_app.py:3596-3600`, `apps/huginn_capture.py:42`, `apps/huginn_capture.py:79`, `apps/huginn_capture.py:195-202`, `apps/huginn_machines.py:33-34`, `apps/huginn_machines.py:576-585`, `apps/huginn_ai.py:51`, `apps/huginn_ai.py:648-743`, `apps/huginn_slides.py:1077-1083`, `apps/huginn_writer.py:2246-2271`, `apps/huginn_fonts.py:323-345`, `shell/huginn_system.py:1831-1866`, `shell/huginn_tray.py:83-101`, `shell/huginn_compositor.py:394-414`.
+- **What the code does:** Grabs, captures, thumbnails, and logs use fixed `/tmp` names. One cleanup deletes a folder tree before its symlink check. A pre-creatable runtime folder holds local-model token state. A predictable font-try folder feeds Qt's font parser. Temporary copies of mail photos, clipboard pictures, and print PDFs are deleted by nothing when the app quits early.
+- **What could go wrong:** Other local users can plant links or names in advance, or swap bytes that a parser then reads. Private photos and documents pile up in `/tmp` until reboot.
+- **Fix:** Use unique temp files inside verified private `0o700` runtime folders. Check ownership before any recursive delete or folder reuse. Write logs without following links at mode `0o600`, delete scratch on hand-off or close, and sweep leftovers at start-up.
+
+### F54 — Medium — Data Loss — Free names are chosen, then grabbed too late
+
+- **Where:** `apps/huginn_app.py:249-260`, `apps/huginn_app.py:3464-3470`, `apps/huginn_app.py:4170-4177`, contrast `apps/huginn_app.py:122-131`; `apps/huginn_mail.py:2095-2103`, `apps/huginn_phoned.py:895-962`, `apps/huginn_phoned.py:1246-1253`, `apps/huginn_extra.py:1128-1160`.
+- **What the code does:** Free-name helpers test existence and create the file later with truncating writes. Phone receives share one part file across devices under only a per-device lock, with no flush. Podcast keeps share a predictable part name.
+- **What could go wrong:** A file created in the gap is truncated without a prompt. Two phones sending the same photo name together interleave into one corrupt file that is reported as success.
+- **Fix:** Reserve names with exclusive create and retry, as the Bin move already does. Give each transfer a unique part suffix under one global lock and flush before replace.
+
+### F55 — Medium — Concurrency — Caches and work files share one fixed name
+
+- **Where:** `apps/huginn_clips.py:3339-3349`, `apps/huginn_slides.py:210-240`, `apps/huginn_app.py:6509-6613`, `apps/huginn_tempo.py:4011-4021`, `apps/huginn_tempo_editor.py:650-669`, `apps/huginn_extra.py:1430-1527`.
+- **What the code does:** Clips instances share an MLT file and a frame picture. Slides, file thumbnails, and Books write cache images straight to final names from several threads or processes, and Books then keeps a truncated cover forever because its timestamp looks fresh. A second Tempo instance truncates the crash log, and edited-region names come from time modulo 100000 with no existence check.
+- **What could go wrong:** You see the wrong preview, torn thumbnails and covers, and crash blame attached to the wrong run. Region audio still referenced by undo can be replaced under it.
+- **Fix:** Use per-process or random temp names and replace atomically. Validate cached images on read and keep per-process crash logs.
+
+### F56 — Medium — Security — Vault leftovers weaken an otherwise strong core
+
+- **Where:** `apps/huginn_vault.py:303-304`, `apps/huginn_vault.py:355-387`, `apps/huginn_vault.py:457-471`, `apps/huginn_vault.py:510-563`, `apps/huginn_vault.py:694-724`, `apps/huginn_vault.py:740-741`, `apps/huginn_pam.py:323-333`, `apps/huginn_signind.py:504-512`, `apps/huginn_app.py:7212-7225`. The core vault save itself is safe; see F79.
+- **What the code does:** The vault backup is copied in place, following symlinks, with no flush and no automatic restore. The sharing preference is a plain write, and reading it fails open to sharing on after a parse error. The wrong-guess counter is an unlocked read-modify-write with a predictable `/tmp` fallback where a planted symlink silently disables back-off. Locking only rebinds an immutable bytes key, and neither the vault agent nor the app host disables core dumps for the process holding the key. The core-dump point is a new critic finding.
+- **What could go wrong:** Your one vault backup can be torn, sharing can silently turn back on after a crash, and guessing back-off can be switched off. Decrypted secrets and the key can also persist in memory images, swap, or crash dumps after you lock the vault.
+- **Fix:** Make the backup through the `huginn_store` pattern and restore it when unsealing fails. Store the sharing preference fail-closed at mode `0o600`. Count misses under a lock in the runtime folder only. Hold the key in a wipeable buffer and apply the same no-dump hardening that PAM already uses.
+
+### F57 — Medium — Security — Permissions are tightened after private content is already written
+
+- **Where:** `apps/huginn_mail.py:669-689`, `apps/huginn_mail.py:1341-1350`, `apps/huginn_mail.py:1480-1483`, `apps/huginn_mail.py:1718-1725`, `apps/huginn_more.py:549-585`, `apps/huginn_more.py:1121-1127`, `apps/huginn_more.py:1631-1689`, `apps/huginn_clipboard.py:95-104`, `apps/huginn_signind.py:657-661`, `apps/huginn_container.py:260-288`, `apps/huginn_container.py:615-640`.
+- **What the code does:** The Mail database and clipboard payloads are created at default permissions and tightened afterwards. Mail account details, weather places at a deliberate `0o644`, and backup state expose providers and home locations. A legacy encoded keys file lingers until a successful unlock. Compose overrides can embed container tokens at default permissions, the sign-in frame folder is `0o755`, and the well-guarded passwords CSV export stays as plain text until you delete it.
+- **What could go wrong:** Other local accounts can read mail snippets during creation windows, copied secrets if the private folder ever regresses, locations and tokens, and sign-in pictures. Old mailbox passwords persist in plain sight.
+- **Fix:** Create through `huginn_store` at mode `0o600`, or pre-create databases at `0o600` inside `0o700` folders. Migrate or warn about the legacy keys file even while locked, tighten the frame hand-off, and follow up on exported password files with a timed-delete reminder.
+
+### F58 — Medium — Data Loss — Several downloads have no size limit, or hide truncation
+
+- **Where:** `apps/huginn_godot.py:148-169`, `apps/huginn_accounts.py:124-127`, `apps/huginn_accounts.py:656-672`, `apps/huginn_games.py:720-728`, `apps/huginn_gamemode.py:80`, `apps/huginn_feeds.py:410-428`.
+- **What the code does:** Godot streams with no cap until the whole file is written and only then hashes it. Account and game API replies are read without bound. Feeds reads up to a fixed cap, silently truncates, and parses the cut body, and plain `http` feeds are also accepted.
+- **What could go wrong:** A hostile or broken server fills your disk or memory before any checksum runs, kills sync, or quietly drops the newest feed items.
+- **Fix:** Cap by expected size or content length, read one byte past the cap, and reject oversize replies with a plain message. That pattern already exists in the storefront fetch. Warn on `http` feeds.
+
+### F59 — Medium — Security — Model fingerprints can vouch for themselves
+
+- **Where:** `apps/huginn_ai.py:516-531`, `apps/huginn_ai.py:601-632`, `apps/huginn_clips.py:1037-1046`, `apps/huginn_games.py:720-797`, `apps/huginn_godot.py:222-258`, `apps/huginn_extra.py:1617-1623`.
+- **What the code does:** For hosted models, the file and its hash both come from the same mutable listing, and the hash check is skipped when no large-file identifier exists, leaving size only. Speech models download on first use with no hash and no local-only flag. Godot and Proton sums are unsigned files from the same release, although those downloads are otherwise careful; see F81. Translation model verification sits entirely inside its library.
+- **What could go wrong:** A taken-over repository passes its own new checksum. A same-size substituted model is handed to the local model runner, and speech quietly needs the internet despite on-this-computer wording.
+- **Fix:** Pin revision and SHA-256 in source, as dictation already does. Refuse unknown hashes. Ship or require local speech models, or disclose and verify the first download.
+
+### F60 — Medium — Security — The feed address guard still allows home-network requests
+
+- **Where:** `apps/huginn_extra.py:45-91` — `fetch`, `reachable_host`. The guard itself is sound for schemes, loopback, and caps.
+- **What the code does:** Plain `http` is allowed and private LAN addresses pass by design. The hostname is resolved for the check and resolved again by the fetch, which leaves a DNS-rebinding gap between check and use.
+- **What could go wrong:** A malicious feed can still make requests to home-network devices, and `http` content can be rewritten in transit.
+- **Fix:** Block private addresses for feed-supplied addresses. Connect to the validated address or re-check the peer, and prefer `https`.
+
+### F61 — Medium — Security — AI sign-in accepts any code raced to its local callback
+
+- **Where:** `apps/huginn_ai.py:790-825`, contrast `apps/huginn_mail.py:162-238` — `openrouter_signin`.
+- **What the code does:** Any `GET` code is accepted with no state value and no path check, and success is replied unconditionally. Mail sign-in in the same codebase verifies a random state with PKCE on loopback binds; see F80.
+- **What could go wrong:** A local process or website probe can race a code in first and bind Huginn AI to an attacker's account, including prompts and billing.
+- **Fix:** Send a random state value and verify it with the expected path before accepting anything, as Mail sign-in does.
+
+### F62 — Medium — Security — Remote passwords travel in visible command lines
+
+- **Where:** `apps/huginn_sharing.py:100-143`, `apps/huginn_remote_deck.py:141-166`, `apps/huginn_code_studio.py:356-366`, `apps/huginn_ai.py:726-743`.
+- **What the code does:** The remote-desktop password goes in a command-line argument visible in `/proc`, with a trust-on-first-use certificate fallback. Deck SSH and Studio git clone accept new host keys without asking. The local model-server token also appears in its command line.
+- **What could go wrong:** Local users can read live remote passwords from the process list. A first-connection impersonator is silently trusted for every later transfer or clone.
+- **Fix:** Pass secrets through standard input or the environment, never arguments. Show fingerprints for confirmation on first use and then pin them, as the sharing short-print pattern does.
+
+### F63 — Medium — Security — Caller checks have gaps beside a strong core
+
+- **Where:** `shell/huginn_compositor.py:137-156`, `shell/huginn_compositor.py:437-445`, `shell/huginn_island.py:34-44`, `shell/huginn_island.py:136-147`, `shell/huginn_island.py:318`, `compositor/src/dbus.rs:168-260`, `compositor/src/dbus.rs:291-294`, `compositor/src/dbus.rs:373-376`, `compositor/src/dbus.rs:591-595`, `compositor/src/huginn.rs:57-64`, `compositor/src/huginn.rs:313`, `compositor/src/afar.rs:53-54`, `compositor/src/rdp.rs:1151-1158`, `compositor/src/state.rs:762-777`. The main allow check itself is safe; see F87.
+- **What the code does:** The Python preview compositor handles lock, blank, screenshot, and capture with no sender check. Live islands accept any caller's items and actions. In Rust, stopping a share lacks the allow check, phone-remote input is not refused while locked although RDP input is, the allow verdict is cached per bus name from a process identity with a narrow deny list, and the Wayland socket inherits whatever runtime folder and umask the environment provides.
+- **What could go wrong:** Sandboxed apps that can reach the bus can screenshot, lock, or spoof islands in preview mode. Anyone can stop a share, the phone-remote path can type at the lock screen, and code injected into a genuine Huginn program can inherit its trust.
+- **Fix:** Check sender user and process identity per call, give islands per-sender ownership, gate share-stop, and refuse phone-remote input while locked. Re-validate sensitive callers, widen the deny list, and verify the runtime folder is `0700` with a strict umask. Whether every shell-called Rust method is sender-checked beyond this gate is listed under "What was not checked".
+
+### F64 — Medium — Security — Any local program can hijack the game link
+
+- **Where:** `apps/huginn_godot_link.py:442-463`, `apps/huginn_budgets.py:297-335` — `GameLink._came`, budgets `Listener`.
+- **What the code does:** Any loopback TCP connection is accepted without authentication. It takes over the game line and receives debugger, reload, and property commands.
+- **What could go wrong:** Another local process can hijack the link and feed fake frame and error data, so performance budgets appear to pass when they do not.
+- **Fix:** Verify the peer through `/proc` socket ownership against the launched game, using the same pattern as the language-server bridge in F82.
+
+### F65 — Medium — Data Loss — Tool installs delete the working copy before the new one lands
+
+- **Where:** `apps/huginn_godot.py:248-258`, `apps/huginn_games.py:749-797`, `apps/huginn_debug.py:124-169`, `apps/huginn_ship.py:396-444`.
+- **What the code does:** Godot, Proton, and tool getters delete the destination tree and then rename the staging copy into place. The extension variant of this pattern is F29.
+- **What could go wrong:** A crash or rename error in the window leaves no installed editor or tool where a working one was a second before.
+- **Fix:** Rename the destination aside, rename staging in, delete the old copy last, and restore it on failure.
+
+### F66 — Medium — Concurrency — Histories and recipes lose entries under concurrent writers
+
+- **Where:** `apps/huginn_protontest.py:233-360`, `apps/huginn_ship.py:100-105`, `apps/huginn_tempo_edit.py:2098-2114`, `apps/huginn_settings.py:120-137`.
+- **What the code does:** Test history, ship recipes, and KDE settings files are loaded, edited, and whole-rewritten with no lock, although single writes are often atomic. Recipe deletion uses a plain in-place write.
+- **What could go wrong:** Concurrent writers each lose the other's entry or key. A crash while deleting one recipe can lose every recipe.
+- **Fix:** Hold a file lock or in-process lock around each read-modify-write, or keep one file per entry. Write recipe deletion through `huginn_store`.
+
+### F67 — Medium — Concurrency — Background workers touch state owned by the window
+
+- **Where:** `apps/huginn_code_ai.py:264-405`, `apps/huginn_app.py:1801-1812`, `apps/huginn_app.py:5643-5744`, `apps/huginn_clips.py:2364-2444`, `apps/huginn_animate.py:420-470`, `apps/huginn_more.py:1141-1254`, `apps/huginn_accounts.py:816-874`, `apps/huginn_dictate.py:429-431`.
+- **What the code does:** AI workers read live document text from background threads. Files progress and dictation mutate and emit from worker threads. Library tag scans mutate shared state across overlapping rescans with no lock. Clips play and stop can leave two loops running, lip-sync workers write fields the window then reads with the busy flag never tested, weather search replies are not checked for staleness, and account adding checks duplicates on its thread against window-side changes.
+- **What could go wrong:** Torn model context, dictionary-changed-size errors, double playback, mouth shapes on the wrong layer, stale search results replacing newer ones, and resurrected or duplicated accounts.
+- **Fix:** Snapshot on the interface thread and carry results back through signals to interface-thread handlers. Serialise scans, add generation counters or locks for playback, refuse lip-sync while busy, tag-check search replies, and re-check accounts on the interface thread.
+
+### F68 — Medium — Data Loss — Two apps keep preferences in settings that are never flushed
+
+- **Where:** `apps/huginn_animate.py:142-144`, `apps/huginn_animate.py:2091-2116`, `apps/huginn_tempo_editor.py:176-177`, `apps/huginn_tempo_editor.py:1001-1002`, `apps/huginn_tempo_editor.py:1271-1275`.
+- **What the code does:** Tips, the recent list, and editor preferences are set through `QSettings` and never explicitly synced. Two instances share one settings file, last writer wins. The critic confirms these are two of only three `QSettings` uses in the whole tree, and the third in the shell is read-only.
+- **What could go wrong:** A crash loses recent-list and preference updates. No user documents are at risk, which is why this stays Medium.
+- **Fix:** Sync after recent-list updates, or accept the small loss window and document it where the setting is defined.
+
+### F69 — Medium — Concurrency and Data Loss — The compositor can be frozen or poisoned through its own locks
+
+- **Where:** `compositor/src/displays.rs:152-158`, `compositor/src/displays.rs:182-193`, `compositor/src/color.rs:772-798`, `compositor/src/rdp.rs:946-1049`, `compositor/src/look.rs:1360-1379`, `compositor/src/dbus.rs:291-294`, `compositor/src/dbus.rs:637-700`, `compositor/src/shortcuts.rs:155-195`.
+- **What the code does:** Colour profiles are read whole into memory before the size check runs. Setting an ICC file loops blocking reads up to 32 MB under an unwrap-on-poison lock. Share start loads TLS material and then waits up to five seconds on the event loop after a probe-bind race that reports success before the real bind. Glass and judge locks use unwrap across bus and render threads. Shortcut reload does file reading and parsing on the bus thread without authentication, and a thread-spawn failure aborts the session.
+- **What could go wrong:** Any app or user file choice can freeze or exhaust the memory of the whole desktop. Sharing can falsely report that it started, and one panic can poison rendering into a session end.
+- **Fix:** Stat and cap reads before loading, and do large reads off the event loop. Bind sharing once and report ready only after listening. Use poison-tolerant locks, move shortcut reload onto the request pattern, and degrade gracefully when a thread cannot start. As with F39, this is code reading only and any fix makes `prebuilt/` stale until rebuilt.
+
+### F70 — Medium — Security and Data Loss — Installer keys and logs outlive their welcome
+
+- **Where:** `apps/huginn_install_engine.py:609-618`, `apps/huginn_install_engine.py:771-778`, `apps/huginn_install_engine.py:1222-1225`, `apps/huginn_install_engine.py:127-132`, `apps/huginn_install_engine.py:1352-1358`, `apps/huginn_installer.py:1466-1473`, `apps/huginn_first_start.py:309-318`.
+- **What the code does:** The disk-encryption recovery key can fall back off memory-backed storage and is only unlinked, not overwritten. Log redaction misses recovery-key and TPM-PIN fields and logs are created at default permissions. First-start task and status files are written and only then tightened, non-atomically. Fresh-install system writes finished with a sync at unmount were judged lower stakes and are not part of this finding.
+- **What could go wrong:** Recovery keys can persist in free disk blocks or in unredacted world-readable logs. Torn first-start files silently skip steps and briefly leak owner and Windows details.
+- **Fix:** Require memory-backed storage for the key and overwrite before unlinking. Extend log redaction, create logs at mode `0o600`, and write task and status files through `huginn_store` at mode `0o600`.
+
+### F71 — Medium — Data Loss — Disabling an autostart entry can leave it enabled
+
+- **Where:** `apps/huginn_autostart.py:130-159`. The atomic tail at lines 157 to 158 is safe. New finding by the critic.
+- **What the code does:** Disabling a system entry first copies it onto the final user name, and only afterwards rewrites it atomically with the hidden flag set.
+- **What could go wrong:** A crash or full disk between the two steps leaves a torn user copy shadowing the system entry without the hidden flag. The program you disabled starts anyway at next sign-in.
+- **Fix:** Write the edited text in one `huginn_store` atomic write instead of copy-then-rewrite.
+
+### F72 — Medium — Security — Perforce output is parsed with an unsafe loader
+
+- **Where:** `apps/huginn_vcs.py:280-302` — `parse_marshal`. This is the sole `marshal.load` in the tree, confirmed by the critic.
+- **What the code does:** Marshal loading builds arbitrary objects from server-supplied bytes before the dictionary check runs. Opening a folder can trigger it through the Files version-control look-up.
+- **What could go wrong:** A hostile Perforce server feeds the unsafe parser directly. A reliable crash is the minimum outcome, and marshal is explicitly not safe for untrusted data.
+- **Fix:** Parse the text tagged output instead. If marshal must stay, unmarshal in a resource-limited throwaway subprocess.
+
+### F73 — Medium — Data Loss — Notebooks, scene merges, and one log quietly lose content
+
+- **Where:** `apps/huginn_notebook.py:82-91`, `apps/huginn_notebook.py:135-154`, `apps/huginn_code_game.py:642-666`, `apps/huginn_capture.py:27-34`.
+- **What the code does:** Cells over the output limit silently drop their earliest outputs, and saving then writes the reduced notebook as the file. Scene settle writes the merged scene without rechecking whether it changed since the sides were read, although the git index sides remain until resolved. The screenshot log appends without any cap on every failure.
+- **What could go wrong:** Saved notebooks no longer show what long runs produced. A Godot edit made while you choose merge sides is overwritten, and a persistently failing grab grows its log without bound.
+- **Fix:** Insert an explicit omitted-output marker so the loss is visible. Refuse to settle when the file has moved, and cap or rotate the log as the crash folder does.
+
+### F74 — Medium — Security — The polkit prompt allows unlimited rapid guessing
+
+- **Where:** `apps/huginn_polkit.py:204-230`, `apps/huginn_polkit.py:272-281`, `apps/huginn_polkit.py:323`. The sender check itself is safe; see F79.
+- **What the code does:** Every failed password immediately starts a fresh session with no agent-side delay or cap. Throttling is left entirely to PAM and faillock configuration.
+- **What could go wrong:** On a system without faillock, anyone at the desktop prompt can guess passwords as fast as they can type or script.
+- **Fix:** Add an agent-side growing delay and cap, mirroring the miss counting that PAM sign-in already does.
+
+### F75 — Medium — Data Loss — The shell waits on the compositor and re-reads all history every time
+
+- **Where:** `shell/huginn_system.py:628-629`, `shell/huginn_system.py:709-710`, `shell/huginn_system.py:766`, `shell/huginn_system.py:1041-1109`, `shell/huginn_system.py:1182-1196`, `shell/huginn_system.py:1389-1416`, `shell/huginn_system.py:1486-1496`, `shell/huginn_system.py:1716-1763`, `shell/huginn_system.py:1878-1899`, `shell/huginn_hwstats.py:99-115`.
+- **What the code does:** Synchronous D-Bus calls with one to two second timeouts stack up per window action on the shell interface thread. The whole notifications history file is read and parsed on every Control Centre open just to keep 60 lines. Busy flags are cleared from worker threads without ordering, whose worst case is duplicate work.
+- **What could go wrong:** A busy or hung compositor freezes the dock and top bar for seconds per click. Opening history gets slower forever as the file grows.
+- **Fix:** Cache name ownership from change signals, use fire-and-forget calls where no reply is used, and read history from the tail incrementally. Clear busy flags in interface-thread signal handlers.
+
+### F76 — Medium — Security — A shared helper swaps process-wide permissions while threads run
+
+- **Where:** `apps/huginn_helpers.py:59-83`, `apps/huginn_privacy.py:152-168`, `apps/huginn_signind.py:646`, `apps/huginn_signind.py:1184`, `apps/huginn_vault.py:558`.
+- **What the code does:** The helpers process runs five job threads while one privacy path swaps the whole-process umask around file creation. The sign-in and vault uses happen in dedicated single-purpose processes around a socket bind and were judged safe.
+- **What could go wrong:** Any sibling thread that creates files inside the window silently gets masked permissions. A second swapper can restore the wrong value for everyone.
+- **Fix:** Drop the swap in the threaded helper. Rely on the explicit mode that `huginn_store` already applies inside the existing lock.
+
+---
+
+## What is already safe (12 patterns to copy)
+
+These were verified by reading the code. They matter because most fixes above do not need a new design. They need more callers to use what already exists.
+
+### F77 — Safe — The shared atomic save is correct
+
+- **Where:** `apps/huginn_store.py:26-47`, `apps/huginn_store.py:61-125` — `write_bytes`, `write_text`, `write_json`, `read_json`. Confirmed identically by five audit areas.
+- **What the code does:** It creates a unique temp file beside the target, sets permissions before writing (default `0o600`), flushes and flushes to disk, replaces atomically, and flushes the folder. On failure the temp file is removed and the old file is untouched. Reading a damaged JSON file moves it aside as damaged and raises, instead of pretending it was empty.
+- **What could go wrong:** Nothing on this path. A crash leaves the whole old file or the whole new file.
+- **Fix:** Keep it and route the bypasses in F19 to F23, F37, and F49 to F52 through it.
+
+### F78 — Safe — Native document saves, the unsaved-work stash, and version history
+
+- **Where:** `apps/huginn_writer.py:757-790`, `apps/huginn_sheets.py:1682-1706`, `apps/huginn_slides.py:409-426`, `apps/huginn_office.py:283-309`, `apps/huginn_app.py:3270-3273`, `apps/huginn_app.py:3442-3457`, `apps/huginn_app.py:4118-4162`, `apps/huginn_code.py:1043-1067`, `apps/huginn_code.py:4789-4849`, `apps/huginn_code.py:5549-5588`, `apps/huginn_code.py:8018-8054`, `apps/huginn_code_more.py:769-795`, `apps/huginn_build.py:714-768`, `apps/huginn_tempo.py:521-532`, `apps/huginn_animate.py:2143-2224`, `apps/huginn_clips.py:2735-2746`.
+- **What the code does:** Native Office, Notes, Documents, Forge, Tempo, Flipbook, and Clips saves go through `huginn_store`. Multi-sheet CSV is diverted instead of truncated, and failures keep the dirty state so work stays visibly unsaved. Office and Forge check for external changes. Forge stashes unsaved work privately, keeps 60 versions for 30 days, remembers trusted commands by hash, and single-instances itself.
+- **What could go wrong:** Nothing on these paths. The leftovers are the separate gaps in F25, F27, F47, F48, and F51.
+- **Fix:** Keep this as the house pattern for every new save path.
+
+### F79 — Safe — Vault, sign-in, and secret handling at the core
+
+- **Where:** `apps/huginn_vault.py:73-75`, `apps/huginn_vault.py:355-387`, `apps/huginn_accounts.py:9-10`, `apps/huginn_accounts.py:82-96`, `apps/huginn_pam.py:103-297`, `apps/huginn_pam.py:323-333`, `apps/huginn_polkit.py:204-230`, `apps/huginn_sync.py:108-138`, `apps/huginn_sync.py:332-341`, `apps/huginn_signind.py:194`, `apps/huginn_signind.py:419`, `apps/huginn_signind.py:637-686`, `apps/huginn_pinentry.py:90-95`, `apps/huginn_caller.py:16-47`, `apps/huginn_pk.py:40-42`, `apps/huginn_pk.py:99-102`, `apps/huginn_sessiond.py:1534-1564`, `apps/huginn_auth.py:3-5`, `apps/huginn_auth.py:241-248`, `apps/huginn_auth.py:344-397`.
+- **What the code does:** The vault uses authenticated encryption with a memory-hard key derivation, saved at `0o600` under a lock with a three-way merge. Secrets never appear in the accounts file. PAM wipes password buffers, disables dumps, and takes passwords on standard input only. Polkit checks the sender's owner. Sync sealing uses proper key derivation with authenticated data, the sign-in socket checks peer credentials, and one-time codes live only in the vault with a timed clipboard wipe.
+- **What could go wrong:** Nothing on these paths. The residuals are F15 and F56.
+- **Fix:** Keep it. Extend the PAM wiping and no-dump hardening to the vault agent as F56 asks.
+
+### F80 — Safe — Mail and account transport security, including the two manual certificate checks
+
+- **Where:** `apps/huginn_mail.py:162-267`, `apps/huginn_mail.py:732-776`, `apps/huginn_mail.py:1047-1051`, `apps/huginn_mail.py:1327-1359`, `apps/huginn_messages.py:222-241`, `apps/huginn_messages.py:369-371`, `apps/huginn_messages.py:845-870`, `apps/huginn_accounts.py:111-138`, `apps/huginn_accounts.py:652-672`, `apps/huginn_phoned.py:204-246`, `apps/huginn_phoned.py:444-449`, `apps/huginn_phoned.py:936-963`, `apps/huginn_sharing.py:104-143`.
+- **What the code does:** Default verified TLS is used everywhere, encrypted upgrade is required before credentials, and sign-in uses PKCE with state on loopback binds. Tokens live only in the vault. The two places that disable automatic certificate verification do so only to fetch a fingerprint or peer certificate that is then compared byte for byte with the paired pin before anything is sent.
+- **What could go wrong:** Nothing here. This is verification done by hand, not verification switched off. The residuals are F11, F16, F61, and F62.
+- **Fix:** Keep this as the reference pattern for any new transport.
+
+### F81 — Safe — Fingerprint-checked and allow-listed downloads
+
+- **Where:** `apps/huginn_godot.py:131-258`, `apps/huginn_games.py:749-797`, `apps/huginn_gamemode.py:77-130`, `apps/huginn_dictate.py:43-48`, `apps/huginn_dictate.py:137-171`, `apps/huginn_first_start.py:26`, `apps/huginn_first_start.py:75-84`, `apps/huginn_extensions.py:106-169`, `apps/huginn_extensions.py:266-343`, `apps/huginn_features.py:52-203`, `apps/huginn_storefront.py:112-120`, `apps/huginn_app.py:5960-5976`, `apps/huginn_osupdate.py:88-101`, `apps/huginn_updates.py:80-88`.
+- **What the code does:** Godot and Proton downloads are hash-checked with size caps, one deck tool is checked against a pinned hash prefix, dictation and FFmpeg hashes are pinned in source, extension downloads re-check hosts across redirects, container features verify digests, and store installs lean on signed system package paths. Update fetches are size-capped by reading one byte past the limit.
+- **What could go wrong:** Nothing beyond the residuals in F58, F59, and F65. Hashes that travel with the same release prove integrity, not independent origin, and the report says so where it matters.
+- **Fix:** Keep it. This is exactly the pattern that F02 to F04 and F13 lack.
+
+### F82 — Safe — Locked stores, queued work, and snapshot discipline
+
+- **Where:** `apps/huginn_alarms.py:41-52`, `apps/huginn_reminders.py:46-58`, `apps/huginn_reminders.py:257-273`, `apps/huginn_ai.py:680-690`, `apps/huginn_mail.py:669-721`, `apps/huginn_mail.py:1127-1173`, `apps/huginn_lazy.py:14-28`, `shell/huginn_search.py:132-173`, `shell/huginn_search.py:289-292`, `apps/huginn_animate.py:2238-2262`, `apps/huginn_tempo.py:3728-3730`, `apps/huginn_easel_ui.py:3008-3021`, `apps/huginn_lsp_tcp.py:57-120`.
+- **What the code does:** Alarms, reminders, and the AI server do cross-process locked read-modify-write with tombstones for deletions. Mail serialises per account with a lock and parameterised queries. Search swaps its index under a lock and drops stale results. Exports snapshot or deep-copy and discard stale completions, and self-started language bridges prove listener ownership through `/proc`.
+- **What could go wrong:** Nothing on these paths. The risk lives in the unlocked neighbours in F17, F42, F44, F66, and F67.
+- **Fix:** Keep it and copy it to those neighbours.
+
+### F83 — Safe — Hostile files are handled defensively
+
+- **Where:** `apps/huginn_ooxml.py:32-112`, `apps/huginn_app.py:5469-5555`, `apps/huginn_osupdate.py:237-255`, `apps/huginn_clips.py:3984-3995`, `compositor/src/capture.rs:379-399`.
+- **What the code does:** Office zip reading refuses encrypted, flooding, bomb, and external-entity parts without extracting. Archive extraction checks space, escapes, expansion, and symlinks into a fresh folder removed on error. Update unpacking skips traversal and non-regular members with size caps and forced modes. Clips confines project paths, and Rust capture validates shared-memory geometry with checked arithmetic.
+- **What could go wrong:** Nothing found on these paths.
+- **Fix:** Keep it, and route any new archive or document reader through the same checks.
+
+### F84 — Safe — Clipboard filtering, report scrubbing, and crash-core handling
+
+- **Where:** `apps/huginn_clipboard.py:57-61`, `apps/huginn_clipboard.py:336-391`, `shell/qml/ClipPanel.qml:5`, `shell/qml/ClipPanel.qml:58`, `shell/huginn_shell.py:1954-1960`, `apps/huginn_report.py:58-110`, `apps/huginn_report.py:226-243`, `apps/huginn_crash.py:357-383`, `apps/huginn_dictate.py:348-358`.
+- **What the code does:** Clipboard history is off by default and skips password-manager content, sensitive states, and secret-shaped tokens inside a private folder. The report builder scrubs keys, tokens, and identifiers from every file, and the critic found no secret values in prints or logs. Other programs' cores go to a random runtime folder, are inspected without frame arguments, and are removed afterwards. Dictation audio stays in an auto-deleted temp folder.
+- **What could go wrong:** Nothing on these paths. The index and payload residuals are F44 and F57. Scrubbing password-style command-line arguments from reports is worth adding alongside F62.
+- **Fix:** Keep it.
+
+### F85 — Safe — Recovery copies and staged restores
+
+- **Where:** `apps/huginn_clips.py:2700-2716`, `apps/huginn_clips.py:4207-4225`, `apps/huginn_clips.py:5132-5205`, `apps/huginn_easel_ui.py:781-799`, `apps/huginn_tempo_editor.py:497-535`, `apps/huginn_snapshots.py:231-255`, `apps/huginn_app.py:1750-1877`, `apps/huginn_office.py:23-27`, `apps/huginn_office.py:103-202`, `apps/huginn_sendmail.py:12-20`.
+- **What the code does:** Clips keeps 20 timestamped backups and restores as new. Easel writes recovery copies every 90 seconds. The Tempo editor stages its close backup whole in a private folder before saving. Snapshot undo copies first with rename rollback and power-cut repair. Files keeps a transfer journal that restores replaced originals, and demo and converter profiles are cleaned up reliably.
+- **What could go wrong:** Nothing on these paths. The copy, flush, and threading residuals are F23, F24, F31, and F52.
+- **Fix:** Keep it. F26 should copy the Easel and Clips recovery idea into the recording editor.
+
+### F86 — Safe — Media writes that replace only whole results
+
+- **Where:** `apps/huginn_tempo_engine.py:2221-2241`, `apps/huginn_tempo_edit.py:357-405`, `apps/huginn_tempo_edit.py:2178-2200`, `apps/huginn_animate_export.py:153-183`, `apps/huginn_animate_export.py:252-266`, `apps/huginn_photoedit.py:253-296`, `apps/huginn_extra.py:1117-1160`, `apps/huginn_easel.py:3235-3284`.
+- **What the code does:** Sound, clip, video, vector, photo, and podcast writes go to part or random temp names, are deleted on failure, and replace only whole non-empty results. PSD saving goes fully through `huginn_store`, and editor saves run as background jobs.
+- **What could go wrong:** Nothing apart from the missing flush noted in F23 and F49. Existing files are never half-overwritten on these paths.
+- **Fix:** Add the flush before replace and keep everything else.
+
+### F87 — Safe — Sign-in, lock screen, and the compositor trust core
+
+- **Where:** `shell/huginn_shell.py:1499-1507`, `shell/huginn_shell.py:1870-1877`, `shell/huginn_locker.py:130-159`, `shell/huginn_compositor.py:255-310`, `shell/huginn_greeter.py:171-351`, `shell/qml/GreeterView.qml:69-166`, `shell/qml/Widgets.qml:28-51`, `shell/huginn_system.py:730-740`, `shell/huginn_system.py:1319-1322`, `shell/huginn_system.py:1716-1743`, `apps/huginn_signin_widgets.py:334-348`, `compositor/src/dbus.rs:128-260`, `compositor/src/huginn.rs:66-77`, `compositor/src/huginn.rs:192-200`, `compositor/src/huginn.rs:1134-1160`, `compositor/src/trust.rs:28-56`, `compositor/src/rdp.rs:165-169`, `compositor/src/rdp.rs:478-538`, `compositor/src/rdp.rs:928-1021`, `compositor/src/guard.rs:80-113`, `compositor/src/frames.rs:22-179`, `compositor/src/shortcuts.rs:184-195`.
+- **What the code does:** Passwords stay in memory or on the peer-checked socket with miss limiting and are never written or logged. QML persists only through the atomic settings setter. The Rust bus thread only forwards requests to the event loop, sensitive methods require a genuine Huginn process identity, and no bus caller chooses a written path. The locker is spawned with a fixed path and cleared environment, privileged globals exclude sandboxed clients, remote desktop requires TLS with throttling and memory-only passwords, and panics are caught per client.
+- **What could go wrong:** Nothing on these paths. The exceptions are F33, F37, F40, F63, F69, and F75.
+- **Fix:** Keep new bus methods on the same request pattern so state is never touched from the bus thread.
+
+### F88 — Safe — Surfaces that write nothing or fetch nothing, and safe parsing defaults
+
+- **Where:** `apps/huginn_money.py:1-6`, `apps/huginn_scan.py:199-282`, `apps/huginn_lens.py:128`, `apps/huginn_menu.py:323-334`, plus `apps/huginn_picker.py`, `apps/huginn_live.py`, `apps/huginn_lazy.py`, `apps/huginn_helpers.py`, `apps/huginn_storage.py` (no persistence writes), `apps/huginn_sheet_engine.py`, `apps/huginn_sheet_checks.py`, `apps/huginn_sheet_rules.py`, `apps/huginn_easel_more.py`, `apps/huginn_animate_doc.py`, `apps/huginn_animate_fill.py`, `apps/huginn_animate_starters.py`, `apps/huginn_review.py` (no writes found), `apps/huginn_animate_lipsync.py` (read only), `apps/huginn_container.py:291-302`, `apps/huginn_messages.py:372-382`, `apps/huginn_packages.py:44-62`, `apps/huginn_first_start.py:177-185`, `apps/huginn_autostart.py:133`, `apps/huginn_autostart.py:157-158`, `apps/huginn_autostart.py:212-237`, `apps/huginn_more.py:1132-1148`, `apps/huginn_more.py:1227-1234`, `shell/huginn_search.py:320-330`.
+- **What the code does:** Money, Scan, and Look Up have no network paths of their own and several shared modules persist nothing. The only YAML load is the safe loader, there is no pickle, no `QSaveFile`, and no shell-string execution in the tree, all critic-verified. Package names are validated and passed as argument lists, a browser database import is read-only, autostart commands run without a shell, weather sends only chosen coordinates to capped HTTPS endpoints from a worker, and the shell itself contains no network client code.
+- **What could go wrong:** Nothing on these paths. The weather reply-ordering residual is F67 and the sole marshal loader is F72.
+- **Fix:** Keep it. New features in these areas should preserve the no-write or no-network property unless there is a clear reason not to.
+
+---
+
+## What was not checked
+
+An item here means unknown, not safe. Each one needs its own focused read or run before anyone claims coverage.
+
+- Whether the Photos edit save runs on the interface thread depends on its callers in `apps/huginn_app.py` (around lines 3665 and 3841), which sat outside the Office reading area and were not read. No interface-blocking claim is made for Photos.
+- Helper bodies outside the Office area were not audited: the IAMF maker used by Clips and Tempo exports, the sign-in publish helper used by Tempo, and the QML pages invoking these actions. Three Tempo audio call sites (`apps/huginn_tempo.py:1651`, `1734`, `1814`) were judged through the shared sound writer and representative callers, not read one by one. The recent-files helper itself was audited as F50.
+- Forge delegates not inspected include the bug-capture folder zipper, devcontainer fetching behind container start (the fetch itself is F81), package install behind the pack installer (its name validation is F88), and Perforce and Git LFS claim logic reached from save. Direct writes from `apps/qml/Code.qml` were not checked, and four Forge-adjacent modules (Emmet, TextMate, code tests, Godot scene) were search-covered but not read line by line.
+- Release apt-side and streamer bodies were not read line by line, so apt signature behaviour is inferred from configuration and defaults. Greeter frame picture modes on the compositor side were not seen. AccountsService system writes are upstream code. The portal module past line 261 was search-covered only.
+- Store delegate writes beyond the audited fetch and remote-add paths, and Terminal shell-history files written by your own shell, were not inspected.
+- QML remote loading was not inspected, including image and loader fetches for store icons, artwork, and map tiles, because they do not appear in Python searches. Library-internal network behaviour for Matrix and translation downloads was not inspected beyond call sites. Phone pairing approval from line 972 onward was not read in full, so first-pair trust is unverified. One debug socket call and the full Store class body were only spot-read. The browser's own networking lives in a separate repository, and PackageKit and Flatpak signature verification inside those systems was not audited line by line.
+- Shell delegates not audited include notification-history append atomicity, permissions, and rotation in the session daemon (the shell only reads it), the look-apply subprocess, capture and screencast engine internals beyond the cited lines, sign-in widget sources, clipboard watcher process management, and shell search AI beyond F11, F59, and F61.
+- On the server side, the Rust allow gate was read, but whether every individual compositor method the shell calls is sender-checked in Rust was not exhaustively verified. The Python preview compositor gap in F63 stands on its own either way.
+- All compositor verdicts are code reading only. It cannot be built or run outside `scripts/build.sh`, and no compiler lint or unit test was run by any auditor. The actual Wayland socket mode lives inside the vendored Smithay listener and the X11 socket belongs to external XWayland. Screen-sharing certificate permissions and one-time password generation live in the calling Python app. Whether Python settings or shell code also write the compositor's three JSON files directly was not judged.
+- Not all roughly 190 thread sites were opened line by line. Read-only fetch threads in Forge, Tempo, Settings, and the app host were sampled. Whether opening an untrusted notebook auto-runs cells was not verified. Temporary-folder severities assume multi-user installs matter, and QML-side workers were out of scope.
+- No finding in this report was reproduced by running code, on hardware, or in a virtual machine. The critic's added coverage was static reading like the rest.
+
+## Suggested order of work
+
+1. **Stop remote code from running unverified:** F01, F07, F08, F02, F03, F04, F13, F59.
+2. **Confine helpers that can write or connect:** F05, F06, F14, F64, F72.
+3. **Protect the only copies:** F31, F21, F22, F09, F10, F23, F27, F19, F20.
+4. **Lock the shared files:** F17, F18, F44, F42, F34, F66.
+5. **Close the privacy downgrades:** F46, F15, F11, F12, F16, F33, F56, F57.
+6. **Then sweep the long tail by helper adoption:** F37, F39, F50, F51, F52, followed by the remaining Medium findings in app-sized batches that respect the ownership map in `AGENTS.md`.
+
+Each fix batch should land with the completion gate for its area from `AGENTS.md` section 8: the app smoke test for app work, the full smoke test for shared or shell work, and compiler checks plus the stated build limitation for compositor work. Nothing in this report, on its own, shows that any fix works. That still has to be tested when the fix is made.
+
+
+
+
+
 
 
 
