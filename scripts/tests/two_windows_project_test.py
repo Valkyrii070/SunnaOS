@@ -361,8 +361,8 @@ try:
         t2_fail_said = []
         t2_fail.said.connect(lambda m, w: t2_fail_said.append((m, w)))
         t2_fail.openProject(str(song_folder))
+        t2_fail._before()
         t2_fail._p["tempo"] = 132
-        t2_fail._ver += 1
         real_link = os.link
         real_copy = huginn_store.copy_file
 
@@ -390,6 +390,11 @@ try:
               and (saved_reg.get("takes") or [{}])[0].get("file") == expected_orig
               and float(np.max(np.abs(rendered))) > 0.1,
               (t2_fail_said, saved_reg, float(np.max(np.abs(rendered)))))
+        t2_fail.undo()
+        undone = next((r for r in t2_fail._p["regions"] if r["id"] == "r_aud"), {})
+        check("Undo after that copy keeps pointing at the original recording",
+              t2_fail._p["tempo"] != 132 and undone.get("file") == expected_orig
+              and undone["takes"][0]["file"] == expected_orig, (t2_fail._p["tempo"], undone))
         t1.leaving()
         t2_fail.leaving()
 

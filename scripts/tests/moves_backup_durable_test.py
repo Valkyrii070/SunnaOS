@@ -945,6 +945,22 @@ try:
           and "Photo.txt" in ci_sums2 and "photo.txt" not in ci_sums2,
           (r_ci2, ci_sums2))
 
+    # A file and a folder whose names differ only by case, the folder with folders of its own
+    bk_nest_src, bk_nest_dst = tmp_home / "bk_nest_src", tmp_home / "bk_nest_dst"
+    (bk_nest_src / "Notes" / "sub").mkdir(parents=True)
+    bk_nest_dst.mkdir()
+    (bk_nest_src / "notes").write_text("FILE", encoding="utf-8")
+    (bk_nest_src / "Notes" / "top.txt").write_text("t", encoding="utf-8")
+    (bk_nest_src / "Notes" / "sub" / "deep.txt").write_text("d", encoding="utf-8")
+    (bk_nest_src / "z.txt").write_text("z", encoding="utf-8")
+    with ci_backup_fs(bk_nest_dst):
+        r_nest = more.run_backup(bk_nest_src, str(bk_nest_dst), keep=3)
+    nest_snap = Path(r_nest["path"]) if r_nest["path"] else None
+    check("backup on case-insensitive drive skips what is inside a folder whose name a file has, and finishes",
+          r_nest["ok"] and r_nest["copied"] == 2 and r_nest["skipped"] == 2 and nest_snap is not None
+          and (nest_snap / "notes").read_text(encoding="utf-8") == "FILE"
+          and set(more.read_sums(nest_snap)) == {"notes", "z.txt"}, r_nest)
+
 finally:
     shutil.rmtree(tmp_home, ignore_errors=True)
 

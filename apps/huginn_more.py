@@ -1757,7 +1757,7 @@ def run_backup(source: Path, dest: str, keep: int = 30, progress=None, stopped=N
             if parent not in made:
                 try:
                     target.parent.mkdir(parents=True, exist_ok=True)
-                except FileExistsError:
+                except (FileExistsError, NotADirectoryError):      # a file has the folder's name, in other capitals
                     result["skipped"] += 1
                     continue
                 except OSError as err:
@@ -1872,7 +1872,7 @@ def run_backup(source: Path, dest: str, keep: int = 30, progress=None, stopped=N
             dirs[:] = [d for d in dirs if not _skipped(os.path.join(rel_dir, d), skip) and not os.path.islink(os.path.join(folder, d))]
             try:
                 (work / rel_dir).mkdir(parents=True, exist_ok=True)
-            except FileExistsError:
+            except (FileExistsError, NotADirectoryError):
                 continue
             except OSError as err:
                 if err.errno in bad_name_errnos:

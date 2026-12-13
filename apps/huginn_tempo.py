@@ -637,16 +637,17 @@ class Tempo(QObject):
                                 return str(failed_audio[parts[1]])
                         return val
 
-                    for r in self._p.get("regions") or []:
-                        if "file" in r:
-                            r["file"] = _repoint(r["file"])
-                        for tk in r.get("takes") or []:
-                            if "file" in tk:
-                                tk["file"] = _repoint(tk["file"])
-                    for t in self._p.get("tracks") or []:
-                        inst = t.get("instrument")
-                        if isinstance(inst, dict) and "file" in inst:
-                            inst["file"] = _repoint(inst["file"])
+                    for p in (self._p, *self._undo, *self._redo):           # (Undo mustn't bring back a path the copy hasn't got)
+                        for r in p.get("regions") or []:
+                            if "file" in r:
+                                r["file"] = _repoint(r["file"])
+                            for tk in r.get("takes") or []:
+                                if "file" in tk:
+                                    tk["file"] = _repoint(tk["file"])
+                        for t in p.get("tracks") or []:
+                            inst = t.get("instrument")
+                            if isinstance(inst, dict) and "file" in inst:
+                                inst["file"] = _repoint(inst["file"])
                 self._folder = new_folder
                 self._p["name"] = new_folder.stem
                 self._opened_elsewhere = False
