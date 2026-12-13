@@ -235,6 +235,7 @@ class Chooser(QObject):
         self._recent = False
         self._grid = False
         self._files = []                      # SaveFiles: the names to save
+        self._asked = ""                      # Save: the file it was asked about replacing
         self._app = ""
         try:
             self._memory = json.loads(MEMORY.read_text(encoding="utf-8"))
@@ -280,6 +281,7 @@ class Chooser(QObject):
             folder = folder or str(Path(current_file).parent)
         self._name = options.get("current_name") or (Path(current_file).name if current_file else "")
         self._files = [bytes_path(f) for f in options.get("files") or []]
+        self._asked = ""
         self._back, self._fwd = [], []
         self._query, self._recent = "", False
         last = (self._memory.get("folders") or {}).get(app_id or "-", "")
@@ -502,13 +504,16 @@ class Chooser(QObject):
             self.go(path)
             return "folder"
         if os.path.exists(path):
+            self._asked = path
             return "exists"
         self.finish(SUCCESS, self._results([uri(path)]))
         return ""
 
-    @Slot(str)
-    def replace(self, name: str) -> None:
-        self.finish(SUCCESS, self._results([uri(os.path.join(self._folder, name.strip()))]))
+    @Slot()
+    def replace(self) -> None:
+        """Yes to replacing: the file that was asked about, whatever the name box or the folder say by now."""
+        if self._asked:
+            self.finish(SUCCESS, self._results([uri(self._asked)]))
 
     @Slot()
     def saveHere(self) -> None:

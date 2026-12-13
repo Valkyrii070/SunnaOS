@@ -28,7 +28,7 @@ GlassWindow {
     onClosing: function (close) { Chooser.cancel() }
     onVisibleChanged: if (visible) { picked = {}; anchorRow = -1; spot = -1; ask = ""; problem = ""; making = false
         nameBox.text = Chooser.name; Qt.callLater(function () { if (win.saving) { nameBox.focusIn(); nameBox.input.select(0, win.stem(Chooser.name)) } else hands.take(); win.requestActivate() }) }
-    Connections { target: Chooser; function onListed() { win.picked = {}; win.anchorRow = -1; win.spot = -1 }
+    Connections { target: Chooser; function onListed() { win.picked = {}; win.anchorRow = -1; win.spot = -1; win.ask = "" }
         function onChanged() { if (win.saving && nameBox.text !== Chooser.name && !nameBox.input.activeFocus) nameBox.text = Chooser.name } }
 
     readonly property var view: Chooser.grid ? gridView : listView
@@ -271,7 +271,7 @@ GlassWindow {
             text: "“" + nameBox.text.trim() + "” is already here. Replace it?" }
         Row { anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } spacing: 6
             Btn { text: "Cancel"; onClicked: win.ask = "" }
-            Btn { objectName: "replaceYes"; danger: true; text: "Replace"; onClicked: { win.ask = ""; Chooser.replace(nameBox.text) } } }
+            Btn { objectName: "replaceYes"; danger: true; text: "Replace"; onClicked: { win.ask = ""; Chooser.replace() } } }
     }
 
     // ================================================================ the answer, along the bottom
@@ -280,6 +280,7 @@ GlassWindow {
         x: 222; y: parent.height - 56; height: 40; spacing: 10
         Label { visible: win.saving; text: "Name"; anchors.verticalCenter: parent.verticalCenter; font.weight: Font.DemiBold }
         TextBox { id: nameBox; objectName: "name"; visible: win.saving; width: Math.max(180, Math.min(300, win.width - 720)); height: 34; anchors.verticalCenter: parent.verticalCenter
+            onTextChanged: win.ask = ""                  // another name is another file: it has to be asked about again
             onEdited: { Chooser.setName(text); win.problem = "" } onAccepted: win.go() }
         Label { visible: Chooser.mode === "saveFiles"; anchors.verticalCenter: parent.verticalCenter; width: 300; elide: Text.ElideRight
             text: Chooser.files.length + " file" + (Chooser.files.length === 1 ? "" : "s") + " into “" + Chooser.folderName + "”" }
