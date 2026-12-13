@@ -293,5 +293,102 @@ This is static code reading. Nothing was executed, so no finding was reproduced.
 - **What could go wrong:** Power loss during a theme switch can truncate central KDE settings for every app. Far more than colours reset, and nothing tells you it happened.
 - **Fix:** Serialise to text and save through `huginn_store.write_text`. Report failure to the user.
 
+### F33 — High — Security — Private text and screen images use guessable temporary names
+
+- **Where:** `apps/huginn_extra.py:1731-1739`, `shell/huginn_system.py:68-71`, `shell/huginn_system.py:1111-1120`, `shell/huginn_compositor.py:437-445`, `compositor/src/capture.rs:407-430`, `apps/huginn_portal_ask.py:169-198` — Translate history save, shell busy flag, Python and Rust screen captures, portal captures.
+- **What the code does:** Translate history is written first and only then restricted with `chmod 0o600`. Busy flags and portal captures use predictable names under the runtime folder or `/tmp`, with folders made at default permissions and no exclusive create. The Rust capture uses a `huginn-shot-{pid}-{n}` name with create-and-truncate, so it follows symlinks, and the mode applies only when the file is first created.
+- **What could go wrong:** Private translated text and pictures of your screen sit briefly or permanently readable in shared `/tmp`. A link planted in advance at the guessable name can redirect a capture or flag write onto one of your own files.
+- **Fix:** Write through `huginn_store` with mode `0o600` set before content. Use private `0o700` runtime subfolders with random `mkstemp` or exclusive-create names. Refuse bare `/tmp` fallbacks and delete captures after hand-off.
+
+### F34 — High — Concurrency — Two snapshot creators can pick the same snapshot number
+
+- **Where:** `apps/huginn_snapshots.py:154-215` — `create`, `auto`, `prune`.
+- **What the code does:** The next restore-point number is the largest existing number plus one, with no file lock anywhere. The package hook and a manual create from Settings can run together as root.
+- **What could go wrong:** Two creators pick the same number. One snapshot then fails, or pruning deletes a restore point that is still being written.
+- **Fix:** Hold one `flock` across number allocation, the snapshot itself, the info write, and pruning.
+
+### F35 — High — Data Loss — Clearing history deletes a live database piece by piece
+
+- **Where:** `apps/huginn_settings.py:3587-3603` — `clear_history`.
+- **What the code does:** KDE's live activity database, which uses write-ahead logging, is cleared by deleting the database file and then its `-wal` and `-shm` companions separately, while the daemon may still hold it open. The recent-files list is truncated in place in the same routine.
+- **What could go wrong:** Deleting the pieces one by one can corrupt the recreated database. History can then be lost or come back in ways nobody can predict.
+- **Fix:** Ask the daemon to clear its history over D-Bus, or stop it first. Write the recent-files list through `huginn_store`.
+
+### F36 — High — Data Loss — Changing wallpaper deletes the old one before the new one is safe
+
+- **Where:** `apps/huginn_settings.py:3301-3329` — `setWallpaper`.
+- **What the code does:** On the user-interface thread, the code deletes every other kept wallpaper first. It then copies the new picture over the destination in place.
+- **What could go wrong:** A crash or a full disk leaves no usable wallpaper at all, because the old ones are gone and the new one is truncated. Large copies also freeze Settings while they run.
+- **Fix:** Copy to a temporary file, replace atomically, and only then delete the others. Do the copy off the interface thread.
+
+### F37 — High — Data Loss — Small shell state files bypass the safe save used beside them
+
+- **Where:** `shell/huginn_shell.py:1274-1334`, `shell/huginn_stacks.py:279-284`, `shell/huginn_today.py:411-417`, `shell/huginn_system.py:859-877` — `Apps.used`, `setPinned`, `Stacks._save`, `Today._save`, `System.removeWindowSet`.
+- **What the code does:** Recent apps, dock pins, stacks, Today choices, and window-set removal all write directly in place with `write_text`. Sibling writers in the same files, for main settings, desktop icons, and saving a window set, correctly use `huginn_store`. Loaders silently fall back to defaults or an empty list when the file is corrupt.
+- **What could go wrong:** A crash while pinning, restacking, or removing a layout resets your dock pins, recents, stacks, or Today choices. Removing one window set at the wrong moment can lose every saved window layout.
+- **Fix:** Use `huginn_store.write_json` at every cited site, exactly as the sibling writers already do.
+
+### F38 — High — Data Loss — Moving a file from a stack can silently overwrite another file
+
+- **Where:** `shell/huginn_stacks.py:286-299`, `shell/huginn_stacks.py:328-380` — `Stacks.moveTo`, `dropInto`, and the opt-in old-file clearing.
+- **What the code does:** A move goes straight to the destination name with no existence check, although rename in the same area refuses collisions. Separately, the clear-old option trashes Downloads by modification time every six hours with no prompt or notice.
+- **What could go wrong:** Moving a file onto a same-named file silently destroys the existing document with no copy in the Bin. Wanted files with old timestamps can also vanish into the Bin unnoticed.
+- **Fix:** Refuse or auto-rename on collision and tell the user. Give a notice for each clear-old run, or skip files that arrived recently even when their timestamp is old.
+
+### F39 — High — Data Loss — The compositor saves screen and pointer settings with no crash protection
+
+- **Where:** `compositor/src/displays.rs:36-41`, `compositor/src/displays.rs:278-284`, `compositor/src/input.rs:68-73`, `compositor/src/input.rs:150-158`, `compositor/src/places.rs:40-45`, `compositor/src/places.rs:216-228`, and the places tick in `compositor/src/huginn.rs`.
+- **What the code does:** The compositor has no atomic-write helper at all. All three persistent writers use `fs::write` in place, with no temporary file, no flush to disk, no rename, and no lock. Errors are discarded or even reported as success. Readers treat corrupt JSON as empty. Window places clear their dirty flag before writing and are written again every fifth 400 ms tick, so a failed write is never retried.
+- **What could go wrong:** Power loss silently forgets all screen arrangements and profiles, pointer settings, or window positions. Because failures are hidden, you cannot tell that a setting was never saved.
+- **Fix:** Add one shared Rust helper that writes to a temporary file at mode `0o600`, flushes it, renames it, and flushes the folder. Clear the dirty flag only after success and return or log errors. This verdict is from code reading only, because the compositor cannot be built or tested outside `scripts/build.sh`. Any compositor change also makes `prebuilt/` stale until it is rebuilt; see `AGENTS.md` sections 3 and 5.
+
+### F40 — High — Data Loss — Every screenshot stalls the whole desktop while it is written
+
+- **Where:** `compositor/src/capture.rs:125-147`, `compositor/src/capture.rs:407-430`, `compositor/src/udev.rs:2895-2898` — `serve`, `save`.
+- **What the code does:** Saving writes the whole raw frame, about 33 MB at 4K, on the single event-loop and drawing thread before the next frame is queued. A failed write leaves a partial file behind. The predictable-name half of this problem is F33.
+- **What could go wrong:** Every screenshot or window-card capture freezes all drawing and input for the length of a multi-megabyte write.
+- **Fix:** Hand the bytes to a worker thread or channel, or pass them through shared memory. Delete partial files on failure.
+
+### F41 — High — Data Loss — Project-wide replace freezes Forge and can stop halfway
+
+- **Where:** `apps/huginn_code.py:4402-4437` — `replaceAll`.
+- **What the code does:** The slot loops over every planned file on the user-interface thread. Each file gets a history copy and a save with a disk flush. Failures are reported only at the end.
+- **What could go wrong:** A project-wide replace freezes the window for the whole run. Killing the frozen app leaves the replace half applied across the tree.
+- **Fix:** Move closed-file writes to a worker with progress and cancellation. Keep the per-file atomic save and changed-on-disk check.
+
+### F42 — High — Concurrency — Mail and reminder databases have no busy handling
+
+- **Where:** `apps/huginn_mail.py:669-721`, `apps/huginn_mail.py:1888-1896`, `apps/huginn_sessiond.py:758-775` — Mail store and search connections, calendar-alert tick database.
+- **What the code does:** No connection anywhere sets write-ahead logging, a busy timeout, or a synchronous mode. Mail search opens a second connection outside the main lock and returns an empty list on any database error. The session daemon sends notifications over D-Bus while its connection is still open inside the insert loop, and it pre-creates its database at mode `0o600` only when the file is absent.
+- **What could go wrong:** Searching during a sync silently returns no results, which looks like an empty mailbox. One locked tick can drop that minute's reminders with no warning.
+- **Fix:** Set write-ahead logging, a busy timeout of about five seconds, and normal synchronous mode on every connection. Surface lock errors to the user. Collect notifications before closing the connection, and fix permissions on existing database files as well as new ones.
+
+### F43 — High — Data Loss and Concurrency — A failed save can lock you out of encrypted rooms for good
+
+- **Where:** `apps/huginn_messages.py:368-385`, `apps/huginn_messages.py:417-421` — `_connect` store key, `_keep_account`.
+- **What the code does:** A fresh random store key is generated and the old encrypted store is moved aside. The vault save is emitted without waiting, sync starts at once, and the account save swallows vault and disk errors.
+- **What could go wrong:** If that one vault write fails, the new encrypted store is locked with a key kept nowhere. After a restart, encrypted rooms are unreadable and nothing ever warned you.
+- **Fix:** Save the secret and check success before replacing the store. On failure, keep the old store and say so in plain words.
+
+### F44 — High — Concurrency — Clipboard history races with itself
+
+- **Where:** `apps/huginn_clipboard.py:47-111`, `apps/huginn_clipboard.py:290-303`, `apps/huginn_clipboard.py:336-401` — `_index`, `_save`, `add`, `pin`, `remove`, `clear`.
+- **What the code does:** Each index write is atomic through `huginn_store`, but every operation is an unlocked read-modify-write shared by per-copy watcher processes and shell actions. Trimming deletes files from a stale snapshot. A damaged index reads as empty and is then overwritten, which orphans the pinned files. The payload permission half is F57.
+- **What could go wrong:** Copying while pinning or clearing can drop a new entry, bring back a deleted one, delete its file, or discard the whole kept history after one corrupt byte.
+- **Fix:** Add one lock-guarded change helper that re-reads inside the lock, copying the reminders pattern in F82. Load through `read_json` so damage is kept and reported.
+
+There is no F45 finding. That number was an empty placeholder in the audit working papers and is skipped here so that every other number still matches those papers.
+
+### F46 — High — Security — Contacts and calendar are repeatedly downgraded to world-readable
+
+- **Where:** `apps/huginn_accounts.py:84`, `apps/huginn_accounts.py:96`, `apps/huginn_accounts.py:505-533`, `apps/huginn_accounts.py:643`, `apps/huginn_sync.py:544-562`, `apps/huginn_more.py:832-838` — personal files written with no explicit mode.
+- **What the code does:** Calendar, contacts, account metadata, and the Mail account list are written with default permissions, typically `0644`. Sync and Contacts write the same contacts file at `0o600`, so each accounts sync downgrades its privacy again. Wider metadata cases are in F57.
+- **What could go wrong:** Any other local account on the machine can read your contacts, calendar events, and account details.
+- **Fix:** Pass mode `0o600` at every write of these files, in every writer, so no later sync can undo it.
+
+---
+
+
+
 
 
