@@ -732,8 +732,14 @@ stage_image() {
     local comp_opts=(-comp "$SQUASHFS_COMP")
     [[ "$SQUASHFS_COMP" == "zstd" ]] && comp_opts+=(-Xcompression-level "$SQUASHFS_LEVEL")
     # Timestamps come from the exported SOURCE_DATE_EPOCH; mksquashfs refuses that plus -mkfs-time/-all-time.
-    mksquashfs "$CHROOT" "$IMAGE/casper/filesystem.squashfs" -noappend -all-root \
+    # Every file keeps its own owner and group: the lock screen's password check (unix_chkpwd) only works in the group
+    # shadow, and services own their folders. Only what came from the builder's own account (copied out of this
+    # checkout) is given to root, so the first person on an installed computer (1000) doesn't own system files.
+    find "$CHROOT" -xdev \( \( -uid +999 ! -uid 65534 \) -o \( -gid +999 ! -gid 65534 \) \) -exec chown -h root:root {} +
+    mksquashfs "$CHROOT" "$IMAGE/casper/filesystem.squashfs" -noappend \
         -e boot/vmlinuz-* -e boot/initrd.img-* "${comp_opts[@]}"
+    unsquashfs -lln "$IMAGE/casper/filesystem.squashfs" usr/sbin/unix_chkpwd | grep -q "^-rwxr-sr-x 0/$(awk -F: '$1 == "shadow" {print $3}' "$CHROOT/etc/group") " \
+        || die "The image's unix_chkpwd isn't in the group shadow: the lock screen would refuse the right password"
     du -sx --block-size=1 "$CHROOT" | cut -f1 > "$IMAGE/casper/filesystem.size"
 
     echo "$DISTRO_NAME $DISTRO_VERSION \"$SUITE\" - $ARCH ($BUILD_ID)" > "$IMAGE/.disk/info"
