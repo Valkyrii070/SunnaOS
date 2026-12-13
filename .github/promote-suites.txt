@@ -13,6 +13,7 @@ accounts_redirect_test
 ai_address_test
 ai_openrouter_signin_test
 animate_lipsync_test
+animate_picker_test
 animate_pro_test
 animate_round2_test
 animate_test
