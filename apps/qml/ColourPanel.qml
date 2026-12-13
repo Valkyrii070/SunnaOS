@@ -41,8 +41,9 @@ Column {
     function open() { if (colours) colours.look() }
     function follow() {
         typed.text = current
-        if (current === "" || current === sent) return
+        if (same(current, sent)) return
         sent = ""
+        if (current === "") return
         var c = Qt.color(current)
         if (c.hsvHue >= 0) hue = c.hsvHue
         sat = c.hsvSaturation; val = c.hsvValue
@@ -52,7 +53,7 @@ Column {
     function settle() {
         var keys = soon.running; soon.stop()
         if (sent !== "" && (!keys || subject === keyedFor)) { colours.used(sent); settled(sent) } }
-    function choose(c) { began(); chosen(c); if (c !== "") colours.used(c); settled(c) }
+    function choose(c) { began(); sent = c; chosen(c); if (c !== "") colours.used(c); settled(c) }
     function to(value) { return Math.max(0, Math.min(1, value)) }
     // a key held down goes on changing it: it's settled when it has been still for a moment
     Timer { id: soon; interval: 600; onTriggered: if (panel.subject === panel.keyedFor) panel.settle() }
@@ -98,8 +99,10 @@ Column {
                 onReleased: panel.settle() } } }
 
     Row { spacing: 6; width: parent.width
-        Rectangle { width: 30; height: 30; radius: 9; color: panel.current !== "" ? panel.current : "transparent"; border.width: 1; border.color: Theme.t.islandLine
-            Rectangle { visible: panel.current === ""; anchors.centerIn: parent; width: 30; height: 2; rotation: -45; color: Theme.t.danger } }
+        Rectangle { id: sample; width: 30; height: 30; radius: 9; border.width: 1; border.color: Theme.t.islandLine
+            readonly property string shown: panel.sent || panel.current       // (the app may only take it once it's settled)
+            color: shown !== "" ? shown : "transparent"
+            Rectangle { visible: sample.shown === ""; anchors.centerIn: parent; width: 30; height: 2; rotation: -45; color: Theme.t.danger } }
         TextBox { id: typed; objectName: "typedColour"; width: panel.width - 36 - screenBtn.width - 6 - (noneBtn.visible ? noneBtn.width + 6 : 0); height: 30; mono: true
             placeholder: "#RRGGBB"; name: "The colour, typed: #RRGGBB, rgb(…) or hsl(…)"
             onEdited: note.text = ""

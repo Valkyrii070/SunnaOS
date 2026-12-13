@@ -38,6 +38,7 @@ import huginn_animate_export as ax
 import huginn_animate_fill as af
 import huginn_animate_lipsync as lip
 import huginn_animate_starters as starters
+import huginn_colour_panel
 from huginn_animate_doc import (EASES, FORMAT, bounds, centred, clean, draw_shape, frame_image, hit, key_at, new_doc,  # noqa: F401
                                 render, shape_matrix, shape_path, shapes_at, thin)
 
@@ -139,6 +140,7 @@ class Animate(QObject):
 
     def __init__(self, demo: bool = False, target: str = ""):
         super().__init__()
+        self._colours = huginn_colour_panel.Colours(self, demo)
         self._demo = demo
         self._doc = new_doc()
         self._path = None
@@ -1506,6 +1508,8 @@ class Animate(QObject):
         self.changed.emit()
         self.moved.emit()
         self.painted.emit()
+
+    colours = Property(QObject, lambda self: self._colours, constant=True)
 
     @Slot(str, str)
     def setColour(self, which: str, colour: str) -> None:

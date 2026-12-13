@@ -573,18 +573,17 @@ GlassWindow {
                     text: "None yet. Choose a drawing on the stage and press F8." } } } }
 
     // ---------------------------------------------------------------- colours
-    Rectangle { objectName: "colours"; visible: win.colourFor !== ""; z: 40; x: win.toolsRight; y: 380; width: 6 * 34 + 20; height: colCol.height + 20; radius: 14
+    Rectangle { objectName: "colours"; visible: win.colourFor !== ""; z: 40; x: win.toolsRight; y: Math.max(64, Math.min(380, win.height - height - 12)); width: 300; height: colCol.height + 20; radius: 14
         color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
-        Column { id: colCol; x: 10; y: 10; spacing: 8
+        Column { id: colCol; x: 10; y: 10; width: parent.width - 20; spacing: 8
             Label { text: win.colourFor === "fill" ? "Fill" : win.colourFor === "stroke" ? "Line" : "Background"; font.weight: Font.DemiBold }
-            Grid { columns: 6; spacing: 4
-                Repeater { model: win.swatches
-                    Rectangle { required property string modelData; width: 30; height: 30; radius: 8; color: modelData; border.width: 1; border.color: Theme.t.islandLine
-                        MouseArea { anchors.fill: parent; onClicked: { if (win.colourFor === "bg") Backend.setBackground(parent.modelData); else Backend.setColour(win.colourFor, parent.modelData) } } } } }
-            Row { spacing: 6
-                Seg { visible: win.colourFor !== "bg"; text: "None"; onClicked: Backend.setColour(win.colourFor, "") }
-                Seg { visible: win.colourFor !== "bg"; icon: "picker"; tip: "Take a colour from the stage"; onClicked: { win.colourFor = ""; Backend.setTool("picker") } }
-                TextBox { width: 90; height: 30; placeholder: "#RRGGBB"; onAccepted: { if (win.colourFor === "bg") Backend.setBackground(text); else Backend.setColour(win.colourFor, text) } } }
+            // what's chosen on the stage takes it once it's settled: one step of Undo
+            ColourPanel { id: colourPanel; width: parent.width; colours: Backend.colours; own: win.swatches; canBeNone: win.colourFor !== "bg"
+                current: win.colourFor === "fill" ? Backend.fill : win.colourFor === "stroke" ? Backend.stroke : win.colourFor === "bg" ? Backend.background : ""
+                subject: win.colourFor + " " + Backend.selection.join(" ")
+                onSettled: function (c) { if (win.colourFor === "bg") Backend.setBackground(c); else if (win.colourFor !== "") Backend.setColour(win.colourFor, c) } }
+            Row { visible: win.colourFor !== "bg"
+                Seg { icon: "picker"; text: "From the Stage"; tip: "Take a colour from the stage"; onClicked: { win.colourFor = ""; Backend.setTool("picker") } } }
             Row { visible: win.colourFor === "stroke"; spacing: 4
                 Label { text: "Width"; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; rightPadding: 4 }
                 Repeater { model: [2, 4, 6, 10, 16, 24]
