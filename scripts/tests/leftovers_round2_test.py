@@ -80,8 +80,17 @@ Image.new("RGB", (8, 8)).save(plain)
 check("…and one with no location goes as it is", happ.without_place(str(plain)) == str(plain))
 src_photos = (KIT / "apps/huginn_app_photos.py").read_text()
 check("Photos watches its folders (P-6)", "self._watch.directoryChanged.connect" in src_photos and "def _rescan" in src_photos)
-src_thumbs = (KIT / "apps/huginn_app_thumbs.py").read_text()
-check("thumbnails are private and go after 30 days unused (P-7, F-07)", "os.chmod(kept, 0o600)" in src_thumbs and "30 * 86400" in src_thumbs)
+from huginn_app_thumbs import FileThumb
+thumbs = Path(home) / ".cache/huginn/thumbs"
+FileThumb().requestImage(str(plain), None, None)
+made = list(thumbs.glob("*.png"))
+check("thumbnails are private (P-7)", len(made) == 1 and made[0].stat().st_mode & 0o777 == 0o600 and thumbs.stat().st_mode & 0o777 == 0o700, made)
+unused = thumbs / "unused.png"
+unused.write_bytes(made[0].read_bytes())
+long_ago = time.time() - 31 * 86400
+os.utime(unused, (long_ago, long_ago))
+FileThumb()                                                  # (Files starting clears out what hasn't been looked at)
+check("…and go after 30 days unused (F-07)", not unused.exists() and made[0].exists())
 
 # ============================================================================================ Terminal
 check("a program's title is plain text (T6)", happ.plain_title("ok\x1b]0;‮evil\x07") == "ok]0;evil")
