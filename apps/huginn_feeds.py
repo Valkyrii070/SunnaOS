@@ -12,6 +12,7 @@ import html
 import json
 import os
 import re
+import stat
 import threading
 import time
 import urllib.error
@@ -27,6 +28,8 @@ DATA_HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share"
 AGENT = "Sunna Feeds/1.0 (desktop app; https://github.com/Valkyrii070/SunnaOS)"
 KEEP = 400                  # newest articles kept per feed (starred ones are always kept)
 FRESH = 30 * 60             # how often the open app checks again
+MAX_OPML_BYTES = 5 * 1024 * 1024   # OPML import cap (guards against huge/non-OPML picks)
+MAX_OPML_FEEDS = 1000              # cap feeds imported from one OPML file
 ATOM, RDF, RSS1, CONTENT, DC = ("{http://www.w3.org/2005/Atom}", "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}", "{http://purl.org/rss/1.0/}",
                                 "{http://purl.org/rss/1.0/modules/content/}", "{http://purl.org/dc/elements/1.1/}")
 ALLOWED = {"p", "br", "h1", "h2", "h3", "h4", "h5", "h6", "i", "em", "b", "strong", "blockquote", "ul", "ol", "li", "sup", "sub", "hr", "u", "pre", "code", "a", "s", "small"}
@@ -198,11 +201,14 @@ def read_opml(raw: bytes) -> list:
         raise ValueError("That isn't an OPML file.") from None
     if root.tag.lower() != "opml":
         raise ValueError("That isn't an OPML file.")
-    out = []
+    out, seen = [], set()
     for node in root.iter("outline"):
-        url = node.get("xmlUrl") or node.get("xmlurl") or ""
-        if re.match(r"https?://", url, re.I) and url not in [o["url"] for o in out]:
+        url = (node.get("xmlUrl") or node.get("xmlurl") or "").strip()
+        if re.match(r"https?://", url, re.I) and url not in seen:
+            seen.add(url)
             out.append({"url": url, "title": node.get("title") or node.get("text") or "", "site": node.get("htmlUrl") or ""})
+            if len(out) >= MAX_OPML_FEEDS:
+                break
     return out
 
 
@@ -590,25 +596,37 @@ class Feeds(QObject):
         self.said.emit(f"Saved {len(self._feeds)} feeds to Documents/Feeds.opml. Other feed readers can import it.", False)
         return str(path)
 
-    @Slot(result="QVariantList")
-    def opmlChoices(self) -> list:
-        out = []
-        for folder in (self._documents(), Path(QStandardPaths.writableLocation(QStandardPaths.DownloadLocation) or Path.home() / "Downloads")):
-            try:
-                for p in sorted(folder.glob("*.opml")) + sorted(folder.glob("*.xml")):
-                    if p.stat().st_size < 5_000_000 and (p.suffix == ".opml" or b"<opml" in p.read_bytes()[:500].lower()):
-                        out.append({"name": p.name, "path": str(p), "where": folder.name})
-            except OSError:
-                continue
-        return out[:30]
-
     @Slot(str)
     def importOpml(self, path: str) -> None:
-        path = QUrl(path).toLocalFile() if path.startswith("file:") else path
+        if self._demo:
+            self.said.emit("Importing feeds isn't available in the preview.", False)
+            return
+        text = QUrl(path).toLocalFile() if path.startswith("file:") else path
+        if not text:
+            self.said.emit("That file isn't there any more.", True)
+            return
+        p = Path(text).expanduser()
         try:
-            rows = read_opml(Path(path).read_bytes())
+            st = p.stat()
+        except OSError as err:
+            self.said.emit(f"Couldn't read it: {err.strerror or err}", True)
+            return
+        if not stat.S_ISREG(st.st_mode):
+            self.said.emit("That isn't a regular file.", True)
+            return
+        if st.st_size == 0:
+            self.said.emit("That file is empty.", True)
+            return
+        if st.st_size > MAX_OPML_BYTES:
+            self.said.emit("That file is too large to be an OPML feed list.", True)
+            return
+        try:
+            rows = read_opml(p.read_bytes())
         except (OSError, ValueError) as err:
             self.said.emit(str(err) if isinstance(err, ValueError) else f"Couldn't read it: {err.strerror or err}", True)
+            return
+        if not rows:
+            self.said.emit("There are no feeds in that file.", True)
             return
         known = {f["url"] for f in self._feeds}
         added = [r for r in rows if r["url"] not in known]

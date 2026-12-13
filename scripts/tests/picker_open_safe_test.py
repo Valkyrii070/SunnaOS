@@ -8,6 +8,7 @@ import sys
 import tempfile
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
 if os.geteuid() == 0:
@@ -74,6 +75,9 @@ class StubPicker(QObject):
         self._run("openFolder", title, [], done)
 
 
+_KEEP = []  # keep context objects alive until engines finish tearing down
+
+
 def load_page(qml_name: str, backend, *, app_key: str = "", demo: bool = False):
     import huginn_live
     import huginn_shell as sh
@@ -84,6 +88,7 @@ def load_page(qml_name: str, backend, *, app_key: str = "", demo: bool = False):
     key = app_key or qml_name.removesuffix(".qml").lower()
     _, settings, theme = sh.make_theme(True, False, None, persist=False, app=key)
     live = huginn_live.LiveReport(qml_name, quiet=True)
+    _KEEP.extend((settings, theme, live, picker, backend))
     ctx = eng.rootContext()
     ctx.setContextProperty("Backend", backend)
     ctx.setContextProperty("Theme", theme)
@@ -99,7 +104,6 @@ def load_page(qml_name: str, backend, *, app_key: str = "", demo: bool = False):
     eng.load(QUrl.fromLocalFile(str(ROOT / "apps" / "qml" / qml_name)))
     QCoreApplication.processEvents()
     win = eng.rootObjects()[0] if eng.rootObjects() else None
-    eng._refs = (settings, theme, live, picker)
     return eng, win, picker, warnings
 
 
@@ -192,6 +196,94 @@ try:
     win.close()
     win_d.close()
     del eng, eng_d
+    QCoreApplication.processEvents()
+
+    # ====================================================================================== 2. Feeds
+    import huginn_feeds as hfe
+    hfe.DATA_HOME = home / "d" / "huginn"
+
+    check("feeds: old opmlChoices() backend helper is removed", not hasattr(hfe.Feeds, "opmlChoices"))
+    feeds_qml = (ROOT / "apps" / "qml" / "Feeds.qml").read_text(encoding="utf-8")
+    check("feeds: QML uses Picker.open and has no opmlChoices list",
+          "Picker.open(" in feeds_qml and "opmlChoices" not in feeds_qml)
+
+    feb = hfe.Feeds(demo=False)
+    feb._timer.stop()
+    said_feeds = []
+    feb.said.connect(lambda m, w: said_feeds.append((m, w)))
+    eng_fe, win_fe, picker_fe, warns_fe = load_page("Feeds.qml", feb, demo=False)
+    check("feeds: Feeds.qml loads cleanly", win_fe is not None and not warns_fe, warns_fe)
+
+    # Cancel (empty paths) does nothing
+    picker_fe.next_paths = []
+    win_fe.importFeeds()
+    QCoreApplication.processEvents()
+    check("feeds: importFeeds opens Picker with OPML filters and cancel changes nothing",
+          len(picker_fe.calls) == 1 and picker_fe.calls[0][0] == "open"
+          and any("*.opml" in str(f) for f in picker_fe.calls[0][2])
+          and len(feb._feeds) == 0,
+          (picker_fe.calls, len(feb._feeds)))
+
+    # --demo works without portal
+    feb_demo = hfe.Feeds(demo=True)
+    eng_fed, win_fed, picker_fed, warns_fed = load_page("Feeds.qml", feb_demo, demo=True)
+    win_fed.importFeeds()
+    QCoreApplication.processEvents()
+    check("feeds: --demo importFeeds works without calling Picker",
+          win_fed is not None and not warns_fed and len(picker_fed.calls) == 0,
+          (warns_fed, picker_fed.calls))
+
+    # Valid OPML via Picker imports feeds (mock refresh so no network calls)
+    good_opml = tmp / "subs.opml"
+    good_opml.write_text(
+        '<?xml version="1.0"?><opml version="2.0"><body>'
+        '<outline text="Fjord" xmlUrl="https://example.org/rss.xml" htmlUrl="https://example.org"/>'
+        '</body></opml>',
+        encoding="utf-8",
+    )
+    picker_fe.next_paths = [str(good_opml)]
+    with patch.object(feb, "refresh"):
+        win_fe.importFeeds()
+        QCoreApplication.processEvents()
+    check("feeds: valid OPML via Picker adds feeds",
+          len(feb._feeds) == 1 and feb._feeds[0]["url"] == "https://example.org/rss.xml",
+          feb._feeds)
+
+    # Hostile OPML files emit plain error and leave feeds unchanged
+    empty_opml = tmp / "empty.opml"
+    empty_opml.write_bytes(b"")
+    huge_opml = tmp / "huge.opml"
+    with open(huge_opml, "wb") as fh:
+        os.truncate(fh.fileno(), hfe.MAX_OPML_BYTES + 4096)
+    xxe_opml = tmp / "xxe.opml"
+    xxe_opml.write_text('<?xml version="1.0"?><!DOCTYPE opml [<!ENTITY x SYSTEM "file:///etc/passwd">]><opml/>', encoding="utf-8")
+    wrong_xml = tmp / "not_opml.xml"
+    wrong_xml.write_text("<html/>", encoding="utf-8")
+    broken_xml = tmp / "broken.opml"
+    broken_xml.write_bytes(b"\x89PNG\r\n\x1a\nnot-xml")
+    no_feeds_opml = tmp / "nofeeds.opml"
+    no_feeds_opml.write_text('<opml version="2.0"><body/></opml>', encoding="utf-8")
+
+    before_feeds = list(feb._feeds)
+    for label, candidate in (
+        ("missing", str(tmp / "nope.opml")),
+        ("directory", str(bad_dir)),
+        ("empty", str(empty_opml)),
+        ("huge", str(huge_opml)),
+        ("XXE entity", str(xxe_opml)),
+        ("wrong XML root", str(wrong_xml)),
+        ("binary/damaged", str(broken_xml)),
+        ("OPML with no feeds", str(no_feeds_opml)),
+    ):
+        said_feeds.clear()
+        feb.importOpml(candidate)
+        check(f"feeds: rejects {label} with plain error and no state change",
+              bool(said_feeds) and said_feeds[-1][1] is True and feb._feeds == before_feeds,
+              (label, said_feeds))
+
+    win_fe.close()
+    win_fed.close()
+    del eng_fe, eng_fed
     QCoreApplication.processEvents()
 finally:
     shutil.rmtree(tmp, ignore_errors=True)

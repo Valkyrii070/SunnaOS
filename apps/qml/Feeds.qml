@@ -16,9 +16,21 @@ GlassWindow {
     readonly property color softInk: Theme.t.dark ? "#B9BEC8" : "#4B5361"
     readonly property string viewTitle: Backend.view === "front" ? "Today" : Backend.view === "starred" ? "Starred" : Backend.view === "all" ? "Everything"
                                        : ((Backend.sources.filter(function (s) { return s.id === Backend.view })[0] || {}).title || "")
-    property var sheet: null                   // { kind: "follow" | "sources" | "import", why }
+    property var sheet: null                   // { kind: "follow" | "sources", why }
     function follow() { sheet = { kind: "follow", why: "" } }
     function sources() { sheet = { kind: "sources" } }
+    function importFeeds() {
+        if (demo) {
+            toast.say("Importing feeds isn't available in the preview.", false)
+            return
+        }
+        Picker.open("Bring in a list of feeds", [["Feed lists (OPML)", "*.opml *.xml *.OPML *.XML"]], function (paths) {
+            if (!paths.length)
+                return
+            win.sheet = null
+            Backend.importOpml(paths[0])
+        })
+    }
     function refresh() { Backend.refresh() }
     function allRead() { Backend.allRead() }
     function hue(s) { var h = 7; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 3600; return h / 3600 }
@@ -51,23 +63,22 @@ GlassWindow {
                 readonly property string kind: win.sheet ? win.sheet.kind : ""
                 height: kind === "follow" ? 214 : Math.min(win.height - 80, 150 + Math.max(1, list.count) * 52)
                 MouseArea { anchors.fill: parent }
-                Label { x: 24; y: 20; font.pixelSize: 17; font.weight: Font.DemiBold; text: card.kind === "follow" ? "Follow a site" : card.kind === "import" ? "Bring in a list of feeds" : "Your sources" }
+                Label { x: 24; y: 20; font.pixelSize: 17; font.weight: Font.DemiBold; text: card.kind === "follow" ? "Follow a site" : "Your sources" }
                 Column { visible: card.kind === "follow"; x: 24; y: 54; width: parent.width - 48; spacing: 10
                     Label { width: parent.width; wrapMode: Text.WordWrap; secondary: true; text: "Type the site's address. Its feed is found for you." }
                     TextBox { id: followBox; objectName: "followBox"; width: parent.width; placeholder: "example.com"; onAccepted: Backend.follow(text) } }
-                ListView { id: list; visible: card.kind !== "follow"; x: 16; y: 56; width: parent.width - 32; height: parent.height - 120; clip: true; boundsBehavior: Flickable.StopAtBounds
-                    model: card.kind === "sources" ? Backend.sources : card.kind === "import" ? win.sheet.files : []
+                ListView { id: list; visible: card.kind === "sources"; x: 16; y: 56; width: parent.width - 32; height: parent.height - 120; clip: true; boundsBehavior: Flickable.StopAtBounds
+                    model: card.kind === "sources" ? Backend.sources : []
                     delegate: Item { required property var modelData; width: list.width; height: 52
                         Label { x: 8; y: 8; width: parent.width - 130; elide: Text.ElideRight; text: modelData.title || modelData.name; font.weight: Font.DemiBold }
                         Label { x: 8; y: 27; width: parent.width - 130; elide: Text.ElideRight; font.pixelSize: 11; color: modelData.error ? Theme.t.danger : Theme.t.text_secondary
-                            text: card.kind === "import" ? "in " + modelData.where : modelData.error ? modelData.error : modelData.unread + " unread" + (modelData.checked ? " · checked " + modelData.checked : "") }
-                        Btn { visible: card.kind === "sources"; anchors { right: parent.right; verticalCenter: parent.verticalCenter } text: "Unfollow"; onClicked: Backend.unfollow(modelData.id) }
-                        Btn { visible: card.kind === "import"; anchors { right: parent.right; verticalCenter: parent.verticalCenter } primary: true; text: "Bring In"; onClicked: { var p = modelData.path; var be = Backend; win.sheet = null; be.importOpml(p) } }
+                            text: modelData.error ? modelData.error : modelData.unread + " unread" + (modelData.checked ? " · checked " + modelData.checked : "") }
+                        Btn { anchors { right: parent.right; verticalCenter: parent.verticalCenter } text: "Unfollow"; onClicked: Backend.unfollow(modelData.id) }
                         Rule { anchors.bottom: parent.bottom; width: parent.width } } }
-                Label { visible: card.kind !== "follow" && list.count === 0; x: 24; y: 62; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true
-                    text: card.kind === "import" ? "Export your feeds from your old reader as an .opml file into Documents or Downloads, then come back." : "You don't follow anything yet." }
+                Label { visible: card.kind === "sources" && list.count === 0; x: 24; y: 62; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true
+                    text: "You don't follow anything yet." }
                 Row { anchors { left: parent.left; leftMargin: 22; bottom: parent.bottom; bottomMargin: 18 } spacing: 8; visible: card.kind === "sources"
-                    Btn { text: "Bring In…"; onClicked: win.sheet = { kind: "import", files: Backend.opmlChoices() } }
+                    Btn { text: "Bring In…"; onClicked: win.importFeeds() }
                     Btn { text: "Save a Copy"; onClicked: Backend.exportOpml() } }
                 Row { anchors { right: parent.right; rightMargin: 22; bottom: parent.bottom; bottomMargin: 18 } spacing: 8
                     Btn { text: card.kind === "follow" ? "Cancel" : "Done"; onClicked: win.sheet = null }
@@ -105,7 +116,7 @@ GlassWindow {
                                              : Backend.view === "starred" ? "Star a story while reading it to keep it here." : "No stories match." }
         Row { visible: Backend.sources.length === 0; anchors.horizontalCenter: parent.horizontalCenter; spacing: 8
             Btn { primary: true; text: "Follow a Site"; onClicked: { win.sheet = { kind: "follow", why: "" }; followBox.focusIn() } }
-            Btn { text: "Bring In a List"; onClicked: win.sheet = { kind: "import", files: Backend.opmlChoices() } } } }
+            Btn { text: "Bring In a List"; onClicked: win.importFeeds() } } }
 
     // ---------------- the cards
     Flickable { id: shelf; objectName: "paper"; visible: !win.reading && Backend.articles.length > 0; x: 32; y: 172; width: parent.width - 64; height: parent.height - 172 - 14
