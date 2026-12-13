@@ -1530,12 +1530,19 @@ impl<B: Backend + 'static> HuginnState<B> {
 
 /// The smallest size a window says it can be drawn at (xdg-shell's min size); 0 where it sets none.
 fn min_size_of(window: &WindowElement) -> Size<i32, Logical> {
+    size_limits_of(window).0
+}
+
+/// The smallest and the largest size a window says it can have (xdg-shell's min and max size); 0 where it sets none.
+pub(crate) fn size_limits_of(window: &WindowElement) -> (Size<i32, Logical>, Size<i32, Logical>) {
     window
         .0
         .toplevel()
         .map(|t| {
             smithay::wayland::compositor::with_states(t.wl_surface(), |states| {
-                states.cached_state.get::<smithay::wayland::shell::xdg::SurfaceCachedState>().current().min_size
+                let mut cached = states.cached_state.get::<smithay::wayland::shell::xdg::SurfaceCachedState>();
+                let now = cached.current();
+                (now.min_size, now.max_size)
             })
         })
         .unwrap_or_default()

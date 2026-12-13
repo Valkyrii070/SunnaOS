@@ -97,6 +97,23 @@ fn brought_in(at: Point<i32, Logical>, was: Rectangle<i32, Logical>, screens: &[
     home.map_or(at, |s| kept_inside(at, was.size, s.room))
 }
 
+/// The widest or tallest a window is ever opened: as much as X11 knows, and more than any screen. What an app says or a
+/// file holds may be any number, and sums with far bigger ones would run over.
+const LARGEST: i32 = 32767;
+
+/// The size a window opens at: `want`, but never smaller or bigger than the window says it can be (xdg-shell's min and max
+/// size, 0 for no limit). A window that can't change size has them the same, and opens at that. A smallest size above the
+/// largest makes no sense: the largest is left out then. A smallest size counts even when the screen has less room, as the
+/// window would be cut off otherwise.
+fn within_limits(want: Size<i32, Logical>, min: Size<i32, Logical>, max: Size<i32, Logical>) -> Size<i32, Logical> {
+    fn one(want: i32, min: i32, max: i32) -> i32 {
+        let min = min.clamp(1, LARGEST);
+        let max = if max < min { LARGEST } else { max.min(LARGEST) };
+        want.clamp(min, max)
+    }
+    Size::from((one(want.w, min.w, max.w), one(want.h, min.h, max.h)))
+}
+
 /// The first rule for this app and title, if any.
 fn rule(app: &str, title: &str) -> Option<Value> {
     let rules = rules();
@@ -112,8 +129,10 @@ impl<B: Backend + 'static> HuginnState<B> {
     pub fn place_from_memory(&mut self, window: &WindowElement) -> Option<Point<i32, Logical>> {
         let (title, app) = crate::shell::window_names(window);
         let id = crate::huginn::window_id(window);
+        // (its own limits: it has told them by now, with its first picture. X11 windows don't come here: x11.rs places them)
+        let (min, max) = crate::wm::size_limits_of(window);
         if let Some(r) = rule(&app, &title) {
-            let n = |k: &str, i: usize| r.get(k).and_then(|v| v.get(i)).and_then(|v| v.as_i64()).map(|v| v as i32);
+            let n = |k: &str, i: usize| r.get(k).and_then(|v| v.get(i)).and_then(|v| v.as_i64()).map(|v| v.clamp(-i64::from(LARGEST), i64::from(LARGEST)) as i32);
             if let Some(space) = r.get("space").and_then(|v| v.as_u64()).filter(|s| *s >= 1) {
                 let to = space - 1;
                 self.handle.insert_idle(move |state| state.space_do(&format!("move:{id}:{to}")));
@@ -136,7 +155,8 @@ impl<B: Backend + 'static> HuginnState<B> {
                 }
             }
             if let (Some(w), Some(h)) = (n("size", 0), n("size", 1)) {
-                self.configure_size(window, Size::from((w.max(200), h.max(120))), false);
+                let size = within_limits(Size::from((w.max(200), h.max(120))), min, max);
+                self.configure_size(window, size, false);
             }
             if let (Some(x), Some(y)) = (n("position", 0), n("position", 1)) {
                 let at = Point::from((x, y));
@@ -169,6 +189,7 @@ impl<B: Backend + 'static> HuginnState<B> {
             Some(r) if r.w > 0 && r.h > 0 => Size::from((was.size.w.min(r.w), was.size.h.min(r.h))),
             _ => was.size,
         };
+        let size = within_limits(size, min, max);
         self.configure_size(window, size, false);
         let at = if taken { was.loc + Point::from((32, 32)) } else { was.loc };
         Some(self.whole_on_its_screen(self.on_a_screen(at), Rectangle::new(was.loc, size)))
@@ -323,6 +344,36 @@ mod tests {
         assert_eq!(put((1000, 100), (1000, 100), (600, 400), &two), Point::from((1000, 100)));
         // its screen is gone: whole on the one it was found
         assert_eq!(put((60, 60), (4000, 100), (1280, 756), &one), Point::from((0, 44)));
+    }
+
+    #[test]
+    fn a_window_opens_no_smaller_or_bigger_than_it_can_be() {
+        let opens = |want: (i32, i32), min: (i32, i32), max: (i32, i32)| {
+            let size = within_limits(want.into(), min.into(), max.into());
+            (size.w, size.h)
+        };
+        // the Open window, remembered at the size of a small question with the same name
+        assert_eq!(opens((460, 210), (720, 440), (0, 0)), (720, 440));
+        // no limits: as remembered
+        assert_eq!(opens((460, 210), (0, 0), (0, 0)), (460, 210));
+        // a largest size, and a limit in one direction only
+        assert_eq!(opens((1280, 756), (0, 0), (900, 600)), (900, 600));
+        assert_eq!(opens((1280, 100), (0, 300), (900, 0)), (900, 300));
+        // it can't change size: that size, whatever was remembered
+        assert_eq!(opens((1280, 756), (460, 210), (460, 210)), (460, 210));
+        assert_eq!(opens((100, 100), (460, 210), (460, 210)), (460, 210));
+        // its smallest is more than the screen had room for
+        assert_eq!(opens((1280, 756), (1400, 880), (0, 0)), (1400, 880));
+    }
+
+    #[test]
+    fn limits_that_make_no_sense_do_no_harm() {
+        let opens = |want: i32, min: i32, max: i32| within_limits((want, 600).into(), (min, 0).into(), (max, 0).into()).w;
+        assert_eq!(opens(800, 900, 300), 900); // the smallest above the largest: only the smallest counts
+        assert_eq!(opens(1000, 900, 300), 1000);
+        assert_eq!(opens(800, i32::MAX, i32::MAX), LARGEST);
+        assert_eq!(opens(i32::MAX, 0, 0), LARGEST);
+        assert_eq!(opens(0, 0, 0), 1); // (a negative one can't be said: the client is sent away, and Size refuses it)
     }
 
     #[test]
