@@ -14,8 +14,11 @@ import errno
 import json
 import mimetypes
 import os
+import shutil
 import stat
 import sys
+import tempfile
+import threading
 import time
 from pathlib import Path
 from urllib.parse import urlparse
@@ -115,9 +118,12 @@ def store():
     return huginn_store
 
 
-def move_without_replace(source: Path, target: Path) -> None:
+def _check_name(target: Path) -> None:
     if any(entry.name.casefold() == target.name.casefold() for entry in target.parent.iterdir()):
         raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), target.name)
+
+
+def _rename_noreplace(source: Path, target: Path) -> None:
     # The kernel checks the exact name again while renaming, including dangling symlinks.
     libc = ctypes.CDLL(None, use_errno=True)
     rename = getattr(libc, "renameat2", None)
@@ -129,9 +135,110 @@ def move_without_replace(source: Path, target: Path) -> None:
         raise OSError(error, os.strerror(error), target.name)
 
 
+def move_without_replace(source: Path, target: Path, *, copy_fallback: bool = False) -> None:
+    _check_name(target)
+    try:
+        _rename_noreplace(source, target)
+    except OSError as err:
+        if err.errno not in (errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP):
+            raise
+        mode = source.lstat().st_mode
+        if stat.S_ISREG(mode) or stat.S_ISLNK(mode):
+            try:
+                os.link(source, target, follow_symlinks=False)
+            except OSError as link_error:
+                if link_error.errno not in (errno.EPERM, errno.EACCES, errno.ENOSYS, errno.EOPNOTSUPP, errno.EMLINK):
+                    raise
+                if stat.S_ISLNK(mode):
+                    target.symlink_to(os.readlink(source))
+                elif copy_fallback:
+                    store().copy_file(source, target, preserve_mode=True, preserve_times=True, overwrite=False)
+                else:
+                    raise OSError(errno.EXDEV, "This move requires copying") from link_error
+            source.unlink()
+        else:
+            _check_name(target)
+            if os.path.lexists(target):
+                raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), target.name)
+            if not stat.S_ISDIR(mode):
+                raise
+            # Reserve the name with an exclusive mkdir. A plain rename could replace an empty folder that just arrived.
+            target.mkdir(mode=0o700)
+            reserved = target.lstat()
+            try:
+                os.rename(source, target)
+            except OSError:
+                if os.path.samestat(reserved, target.lstat()):
+                    target.rmdir()
+                raise
+
+
+def copy_then_remove(source: Path, target: Path) -> None:
+    """Copy to a private directory on the destination drive, then publish and remove."""
+    saving = store()                              # locates the installed apps modules in the shell
+    from huginn_app_core import copy_stat, fsync_dir
+    source_info = {}
+    links = {}
+
+    def signature(path):
+        info = path.lstat()
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_mode
+
+    def copy(a, b):
+        info = source_info[a] = signature(a)
+        if stat.S_ISLNK(info[-1]):
+            b.symlink_to(os.readlink(a))
+            shutil.copystat(a, b, follow_symlinks=False)
+        elif stat.S_ISDIR(info[-1]):
+            b.mkdir()
+            for child in a.iterdir():
+                copy(child, b / child.name)
+            copy_stat(a, b)
+            fsync_dir(b)
+        elif stat.S_ISREG(info[-1]):
+            key = info[:2]
+            if key in links:
+                os.link(links[key], b)
+            else:
+                saving.copy_file(a, b, preserve_mode=True, preserve_times=True, overwrite=False)
+                links[key] = b
+        else:
+            raise OSError(errno.EOPNOTSUPP, "Unsupported kind of file")
+
+    if source.is_dir() and not source.is_symlink():
+        parent = target.parent.resolve()
+        if source.resolve() in (parent, *parent.parents):
+            raise OSError(errno.EINVAL, "A folder can't be moved into itself")
+    with tempfile.TemporaryDirectory(dir=target.parent, prefix=".huginn-move-") as folder:
+        staging = Path(folder) / "copy"
+        copy(source, staging)
+        if any(signature(path) != info for path, info in source_info.items()):
+            raise OSError(errno.EAGAIN, "The original changed")
+        move_without_replace(staging, target, copy_fallback=True)
+        fsync_dir(target.parent)
+    if source.is_dir() and not source.is_symlink():
+        shutil.rmtree(source)
+    else:
+        source.unlink()
+
+
+def _listed(rows: list[str]) -> str:
+    return "\n".join(rows[:10] + ([f"and {len(rows) - 10} more"] if len(rows) > 10 else []))
+
+
+def _move_problem(err: OSError) -> str:
+    return {errno.EEXIST: "A file with this name is already there.",
+            errno.ENOENT: "The file or its destination is no longer there.",
+            errno.EACCES: "You don’t have permission to move it.",
+            errno.EPERM: "You don’t have permission to move it.",
+            errno.ENOSPC: "There isn’t enough room.",
+            errno.EAGAIN: "The original changed during the copy."}.get(err.errno, "The move couldn’t be finished.")
+
+
 class Stacks(QObject):
     changed = Signal()
     landed = Signal(str, str, str)          # a file arrived: the stack's folder, the file, its kind (the dock flies it in)
+    _moved = Signal(object, object, object)
 
     def __init__(self, demo: bool = False, icon=None):
         super().__init__()
@@ -144,6 +251,8 @@ class Stacks(QObject):
         self._desk_folder = desktop_folder()
         self._desk: list = []                # the Desktop folder's files, for the desktop itself (DesktopIcons.qml)
         self._desk_places: dict = {}
+        self._moving = set()
+        self._moved.connect(self._finish_moves)
         if demo:
             self._stacks = [self._demo_stack()]
             self._desk = [{"name": n, "path": "/demo/" + n, "url": "", "kind": k, "thumb": "", "badge": "files", "badgeUrl": "", "partial": False}
@@ -331,7 +440,7 @@ class Stacks(QObject):
             except Exception:  # noqa: BLE001 — a file that won't go stays
                 pass
         if trashed:
-            self._notice("Downloads moved to the Trash", "\n".join(sorted(trashed)))
+            self._notice("Downloads moved to the Trash", _listed(sorted(trashed)))
         self.refresh()
 
     @staticmethod
@@ -339,16 +448,49 @@ class Stacks(QObject):
         from html import escape
         QProcess.startDetached("notify-send", ["-a", "Sunna OS", "--", title, escape(message)])
 
-    def _move(self, source: Path, folder: Path) -> bool:
-        try:
-            move_without_replace(source, folder / source.name)
-        except FileExistsError:
-            self._notice("File was not moved", f'{folder} already contains a file named "{source.name}".')
-            return False
-        except OSError as err:
-            self._notice("File was not moved", f"{source.name}: {err.strerror or str(err)}")
-            return False
-        return True
+    def _move_files(self, paths: list[Path], folder: Path, cell=None) -> bool:
+        moved, errors, copying = [], [], []
+        for at, source in enumerate(paths):
+            target = folder / source.name
+            if source in self._moving:
+                errors.append(f"{source.name} — A move is already in progress.")
+                continue
+            try:
+                move_without_replace(source, target)
+            except OSError as err:
+                if err.errno == errno.EXDEV:
+                    copying.append((at, source, target))
+                    self._moving.add(source)
+                else:
+                    errors.append(f"{source.name} — {_move_problem(err)}")
+            else:
+                moved.append((at, source.name))
+        if not copying:
+            self._finish_moves(moved, errors, (cell, ()))
+            return bool(moved)
+
+        def work():
+            for at, source, target in copying:
+                try:
+                    copy_then_remove(source, target)
+                except OSError as err:
+                    errors.append(f"{source.name} — {_move_problem(err)}")
+                else:
+                    moved.append((at, source.name))
+            self._moved.emit(moved, errors, (cell, tuple(source for _, source, _ in copying)))
+
+        threading.Thread(target=work, name="moving files from the dock").start()
+        return True                        # the move was accepted; the dock is updated when copying finishes
+
+    @Slot(object, object, object)
+    def _finish_moves(self, moved, errors, details) -> None:
+        cell, copying = details
+        self._moving.difference_update(copying)
+        if errors:
+            self._notice("Some items couldn’t be moved", _listed(errors))
+        self.refresh()
+        if cell is not None and moved:
+            self.placeOnDesktop(min(moved)[1], *cell)
 
     # ------------------------------------------------------------------ what the dock does
     @Slot(str)
@@ -381,12 +523,9 @@ class Stacks(QObject):
     def moveTo(self, path: str, where: str) -> bool:
         """Move to one of the home folders (Desktop, Documents, Pictures…) or any folder path."""
         dest = Path(where) if os.path.isabs(where) else Path.home() / where
-        if self._demo or not path or not dest.is_dir():
+        if self._demo or not path:
             return False
-        if not self._move(Path(path), dest):
-            return False
-        self.refresh()
-        return True
+        return self._move_files([Path(path)], dest)
 
     @Slot(str, str, result=bool)
     def rename(self, path: str, new: str) -> bool:
@@ -421,14 +560,14 @@ class Stacks(QObject):
             return
         self._drop_into(Path(folder), urls)
 
-    def _drop_into(self, folder: Path, urls: list) -> str:
-        first = ""
+    def _drop_into(self, folder: Path, urls: list, cell=None) -> None:
+        paths = []
         for u in urls:
             src = QUrl(u).toLocalFile() if not isinstance(u, QUrl) else u.toLocalFile()
-            if src and Path(src).parent != folder and self._move(Path(src), folder):
-                first = first or Path(src).name
-        self.refresh()
-        return first
+            if src and Path(src).parent != folder:
+                paths.append(Path(src))
+        if paths:
+            self._move_files(list(dict.fromkeys(paths)), folder, cell)
 
     @Slot(str, result=bool)
     def addFolder(self, url: str) -> bool:
@@ -490,9 +629,7 @@ class Stacks(QObject):
         """Files dropped on the desktop from somewhere else move into the Desktop folder, the first at that cell."""
         if self._demo:
             return
-        first = self._drop_into(self._desk_folder, urls)
-        if first:
-            self.placeOnDesktop(first, column, row)
+        self._drop_into(self._desk_folder, urls, (column, row))
 
     @Slot(result=str)
     def newDesktopFolder(self) -> str:
