@@ -180,6 +180,7 @@ for name in ("first", "second", "third"):
     ask(name)
 until(lambda: len(portal.queue) == 2)
 check("one question shows, two wait", chooser.shown == ["first"] and len(portal.queue) == 2, (chooser.shown, portal.queue))
+check("the Open window has its own name for the desktop, which keeps its size", app.desktopFileName() == "huginn-files-chooser", app.desktopFileName())
 close("second")
 check("one closed while it waits is answered as cancelled", until(lambda: "second" in replies) and replies["second"] == (1, {}), replies)
 check("the one showing stays", chooser.showing == "first" and "first" not in replies, (chooser.showing, replies))
@@ -190,6 +191,18 @@ chooser.cancel()
 check("every question was answered", until(lambda: len(replies) == 3) and portal.current is None and not portal.queue, replies)
 ask("first")
 check("the same name can be asked again", until(lambda: chooser.showing == "first"), chooser.shown)
+
+chooser.cancel()
+shown_as = []
+prompt = Chooser()
+prompt.ask_access = lambda *_what: shown_as.append(app.desktopFileName())
+portal.helpers["prompt"] = prompt
+app_side.call(helper_side.get_unique_name(), huginn_portal.OBJECT, "org.freedesktop.impl.portal.Access", "AccessDialog",
+              GLib.Variant("(osssssa{sv})", ("/request/may", "", "", "Allow?", "", "", {})), None, 0, 5000, None, None)
+check("a question has another (the Open window came back at its size)", until(lambda: shown_as) and shown_as == ["huginn-files-question"], shown_as)
+real = huginn_portal.Chooser()
+real._app = "org.example.Photo_tool"
+check("the Open window says the app's name, not its id", real.app == "Photo Tool", real.app)
 
 os.kill(int(bus_pid), signal.SIGTERM)
 print(f"{passed} passed, {failed} failed")

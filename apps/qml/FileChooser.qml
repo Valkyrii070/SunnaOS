@@ -9,7 +9,7 @@ import QtQuick.Window
 GlassWindow {
     id: win
     title: Chooser.title
-    heading: Chooser.app ? "for " + Chooser.app.replace(/^.*\./, "") : ""
+    heading: Chooser.app ? "for " + Chooser.app : ""
     width: 960; height: 600; minimumWidth: 720; minimumHeight: 440
     visible: Chooser.active
     glow: "left"

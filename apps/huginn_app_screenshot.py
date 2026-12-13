@@ -22,13 +22,13 @@ from huginn_app_core import said_place
 from huginn_portal_name import said_who
 
 HERE = Path(__file__).resolve().parent
-PORTAL = ("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Screenshot")
-PORTAL_GAVE, PORTAL_CANCELLED = 0, 1                          # the portal's answers; anything else is a failure
 
 
 class Capture(QObject):
     """Screenshot: take a picture of the screen, mark it up, save or copy it.
     On Wayland the picture is taken by the desktop portal (the only permitted way); elsewhere Qt grabs the screen."""
+    PORTAL = ("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Screenshot")
+    GAVE, CANCELLED = 0, 1                                        # the portal's answers; anything else is a failure
     changed = Signal()
     failed = Signal(str)
 
@@ -223,10 +223,10 @@ class Capture(QObject):
             except GLib.Error as err:
                 if stop_waiting():
                     self._without_portal(err.message)
-        waiting.append(bus.signal_subscribe(PORTAL[0], "org.freedesktop.portal.Request", "Response", handle, None,
+        waiting.append(bus.signal_subscribe(self.PORTAL[0], "org.freedesktop.portal.Request", "Response", handle, None,
                                             Gio.DBusSignalFlags.NONE, answered))
         options = {"handle_token": GLib.Variant("s", token), "interactive": GLib.Variant("b", choose), "modal": GLib.Variant("b", False)}
-        said_who(bus, lambda: bus.call(*PORTAL, "Screenshot", GLib.Variant("(sa{sv})", ("", options)), None, Gio.DBusCallFlags.NONE, -1, None, asked))
+        said_who(bus, lambda: bus.call(*self.PORTAL, "Screenshot", GLib.Variant("(sa{sv})", ("", options)), None, Gio.DBusCallFlags.NONE, -1, None, asked))
         return True
 
     def _direct(self, why: str = "") -> bool:
@@ -243,11 +243,11 @@ class Capture(QObject):
         return True
 
     def _portal_said(self, code: int, results: dict) -> None:
-        uri = results.get("uri") if code == PORTAL_GAVE else None
+        uri = results.get("uri") if code == self.GAVE else None
         path = QUrl(uri).toLocalFile() if isinstance(uri, str) else ""
         if path:
             self._done(path)
-        elif code == PORTAL_CANCELLED:
+        elif code == self.CANCELLED:
             self._done("")                                        # you cancelled: nothing to say
         elif not self._direct(f"answered {code}"):
             self._done("", "No screenshot was taken.")

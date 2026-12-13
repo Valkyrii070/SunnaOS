@@ -44,7 +44,7 @@ from PySide6.QtCore import Property, QMimeDatabase, QObject, QTimer, QUrl, Signa
 from PySide6.QtGui import QGuiApplication  # noqa: E402
 from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
 
-from huginn_portal_ask import Prompt, Shot  # noqa: E402
+from huginn_portal_ask import Prompt, Shot, app_name  # noqa: E402
 
 BUS_NAME = "org.freedesktop.impl.portal.desktop.huginn"
 OBJECT = "/org/freedesktop/portal/desktop"
@@ -81,6 +81,9 @@ VERSIONS = {"org.freedesktop.impl.portal.FileChooser": 4, "org.freedesktop.impl.
             "org.freedesktop.impl.portal.AppChooser": 2}
 REQUEST_XML = """<node><interface name="org.freedesktop.impl.portal.Request"><method name="Close"/></interface></node>"""
 SUCCESS, CANCELLED = 0, 1
+# The names the windows have for the desktop, which keeps each name's last size and place: one for both made the Open window
+# as small as the question before it. (Both begin as Files' do, for its colour, and neither is taken for the Files app.)
+WINDOW_NAMES = {"files": "huginn-files-chooser", "prompt": "huginn-files-question", "shot": "huginn-files-capture"}
 MEMORY = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "huginn" / "file-chooser.json"
 IMAGE = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg", ".avif", ".heic", ".tif", ".tiff")
 MIMES = QMimeDatabase()
@@ -550,7 +553,7 @@ class Chooser(QObject):
     recent = Property(bool, lambda self: self._recent, notify=changed)
     query = Property(str, lambda self: self._query, notify=changed)
     files = Property("QVariantList", lambda self: [os.path.basename(f) for f in self._files], notify=changed)
-    app = Property(str, lambda self: self._app, notify=changed)
+    app = Property(str, lambda self: app_name(self._app), notify=changed)
 
     def _crumbs(self) -> list:
         home = str(Path.home())
@@ -637,7 +640,8 @@ class Portal:
         if self.current is not None or not self.queue:         # (a question that came just now may have gone first)
             return
         self.current = self.queue.pop(0)
-        _helper, start = self.current[2]
+        helper, start = self.current[2]
+        QGuiApplication.setDesktopFileName(WINDOW_NAMES[helper])          # (read when a window is shown)
         start()
 
     def _done(self, code: int, results: dict) -> None:
@@ -713,7 +717,7 @@ def main() -> int:
         wait_for_display()
     app = QGuiApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
-    app.setDesktopFileName("huginn-files-chooser")          # Files' colour, but not mistaken for the Files app
+    app.setDesktopFileName(WINDOW_NAMES["files"])
     if portal is not None:
         idle = QTimer(interval=600000)                   # leaves after ten quiet minutes; the portal starts it again
         idle.timeout.connect(lambda: app.quit() if portal.current is None and not portal.queue and not keeper.busy() else None)

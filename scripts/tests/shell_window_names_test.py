@@ -22,7 +22,7 @@ system = System(True)
 system._apps = SimpleNamespace(all=[{"name": "Huginn", "id": "huginn", "wm": "huginn", "exec": "huginn %U"},
                                     {"name": "Files", "id": "huginn-files", "wm": "huginn-files", "exec": "python3 huginn_app.py files"},
                                     {"name": "Steam", "id": "steam", "wm": "", "exec": "/usr/bin/steam %U"}])
-for window, name in (("huginn", "Huginn"), ("huginn-files", "Files"), ("huginn-files-chooser", "Sunna OS"), ("huginn-authenticate", "Sunna OS"),
+for window, name in (("huginn", "Huginn"), ("huginn-files", "Files"), ("huginn-files-chooser", "Sunna OS"), ("huginn-files-question", "Sunna OS"), ("huginn-authenticate", "Sunna OS"),
                      ("huginn-pinentry", "Sunna OS"), ("steamwebhelper", "Steam"), ("org.nobody.Knows", "")):
     assert system.app_for_window(window) == name, (window, system.app_for_window(window))
 print("ok   each window is called what it belongs to")
