@@ -126,7 +126,7 @@ Found by Antigravity's independent review of Sunna OS.
 
 ## Safety audit: Critical (2026-12-11)
 
-From Muse's audit, docs/safety_audit.md (F numbers are the audit's own). The report stops partway through the High findings (F32), because Muse ran out of quota.
+From Muse's audit, docs/safety_audit.md (F numbers are the audit's own).
 
 | # | What's wrong (plain English) | How I'll know it works | Status |
 |---|---|---|---|
@@ -136,7 +136,7 @@ From Muse's audit, docs/safety_audit.md (F numbers are the audit's own). The rep
 
 ## High Severity (Safety Audit)
 
-From docs/safety_audit.md (F07–F32; the rest of the report is still to come). The security ones (items 63–68) started on 2026-12-12; the rest wait until this queue is clear. Each finding's file and line numbers are in the report.
+From docs/safety_audit.md, finished 2026-12-12: High findings F07–F44 and F46 (there is no F45), then the 30 Medium ones. New fixes copy the report's 12 "Safe patterns" (F77–F88). Each finding's file and line numbers are in the report; some have moved since.
 
 | # | What's wrong (plain English) | How I'll know it works | Status |
 |---|---|---|---|
@@ -166,6 +166,56 @@ From docs/safety_audit.md (F07–F32; the rest of the report is still to come). 
 | 82 | F30: Games can write Steam settings while Steam is running, losing launch options or Proton choices. | Steam settings are written one at a time, only when Steam isn't running. | done (25be676, 7c6fa22). Games checks that Steam is closed right before each write, changes only its own entries, and keeps a change waiting while Steam is open. One account's damaged file doesn't stop the others. Tested with made-up Steam folders, not real Steam. |
 | 83 | F31: file moves between drives and backups report success before the data is on disk, so a power cut can lose the file or the backup. | Data is forced to disk before any original is deleted or an older backup removed. | in progress (Queue 7, Antigravity) |
 | 84 | F32: changing the theme rewrites central KDE settings unsafely; a power cut can reset settings for every app. | Theme settings are saved safely, and failures are reported. | in progress (Queue 7, Antigravity) |
+| 95 | F33: translated text you keep, and pictures of your screen, are saved under names other programs can guess, and some are readable by other accounts for a moment or for good. | They go in a private folder under random names, readable only by you from the first byte, and are deleted once used. | in progress (Queue 8, Codex: the apps and shell part; the compositor's part goes with item 101) |
+| 96 | F34: two restore points made at the same moment can get the same number, so one fails or a half-made one is deleted. | Making, numbering and clearing out restore points happens one at a time, even from different programs. | in progress (Queue 8, Claude) |
+| 97 | F35: clearing your history deletes a live KDE database piece by piece while it may be in use, which can corrupt it. | The history service is asked to clear it, or stopped first; the recent-files list is saved safely. | in progress (Queue 8, Codex) |
+| 98 | F36: changing the wallpaper deletes the old ones before the new one is safely copied, and a big picture freezes Settings. | The new picture is copied safely first, in the background; only then are old ones removed. | in progress (Queue 8, Codex) |
+| 99 | F37: dock pins, recent apps, stacks, Today choices and saved window layouts are saved unsafely; a crash can reset them. | All of them use the safe save, and a damaged file is kept and reported. | in progress (Queue 8, Codex) |
+| 100 | F38: moving a file out of a dock stack can silently replace a file with the same name, and the "clear old files" option removes things without telling you. | A clash never replaces a file, and each clear-out tells you what went to the Trash. | in progress (Queue 8, Codex) |
+| 101 | F39: the desktop saves your screen layout, pointer settings and window positions unsafely and hides failures; a power cut can wipe them. | One safe-save helper in the compositor, used for all three; a failed save is tried again and reported. | open (next, as one compositor lane with 102 and 95's part; needs a rebuilt compositor) |
+| 102 | F40: every screenshot stalls the whole desktop while the picture is written. | Pictures are written in the background; nothing stutters, and a half-written one is removed. | open (with item 101) |
+| 103 | F41: replacing text across a whole project freezes Forge, and closing it part-way leaves the project half changed. | Replace runs in the background with progress and Cancel, and says exactly which files changed. | in progress (Queue 8, Codex) |
+| 104 | F42: Mail search can show an empty result while mail is arriving, and a calendar reminder can be dropped, because the databases don't wait for each other. | Searches wait briefly instead of failing, a real problem is shown, and no reminder is lost. | in progress (Queue 8, Claude) |
+| 105 | F43: if saving the key for your encrypted chats fails once, you can be locked out of those rooms for good, without a warning. | The key is safely saved before the old store is replaced; if it can't be, the old store stays and you're told. | in progress (Queue 8, Claude) |
+| 106 | F44: clipboard history can lose, bring back or wipe entries when you copy, pin or clear at the same time. | Changes happen one at a time; a damaged list is kept and reported, and pinned items survive. | in progress (Queue 8, Claude) |
+| 107 | F46: your contacts, calendar and account details are often saved so that other accounts on the computer can read them. | Every program that writes these files keeps them readable only by you. | in progress (Queue 8, Claude) |
+
+### Medium (Safety Audit)
+
+F47–F76, not queued yet. Some may already be partly fixed by later work, so check each one against the code first.
+
+| # | What's wrong (plain English) | How I'll know it works | Status |
+|---|---|---|---|
+| 108 | F47: Office and Forge check whether another program changed a file, then save a moment later; a change made in between is still overwritten. | The check happens as part of the save. | open |
+| 109 | F48: frequent automatic saves (Office, Clips, Flipbook, Notes, Tempo and others) run where you type, so large files can stutter. | Automatic saves run in the background, in order; Notes keeps a recovery copy if saving keeps failing. | open |
+| 110 | F49: exporting over an earlier export destroys the good copy before the new one is finished. | The new export replaces the old one only when it's complete. | open |
+| 111 | F50: damaged alarms, dock preferences, calculator history or recent files read as empty, and the emptiness is then saved. | The damaged file is kept and reported, and nothing is wiped. | open |
+| 112 | F51: many failed saves say nothing (unsaved work in Forge, mail drafts, Clock changes, sign-in tokens and more). | You're told once when a save fails, and what's on screen isn't lost. | open |
+| 113 | F52: about 30 small settings and state files still skip the safe save. | They all use it, a few files at a time. | open |
+| 114 | F53: temporary files use fixed names or are never deleted, including copies of mail photos and prints. | Private folders, random names, and leftovers cleared. | open |
+| 115 | F54: a "free" file name is chosen and used a moment later, so a file made in between is overwritten; two phones sending the same photo name can mix them up. | Names are reserved as they're chosen, and each transfer has its own temporary file. | open |
+| 116 | F55: previews and work files share one fixed name, so two windows can show the wrong picture or a torn one. | Each window has its own, and a broken one is made again. | open |
+| 117 | F56: weak spots around the Passwords vault: its backup, its sharing setting, the wrong-guess limit, and keys left in memory after locking. | The backup is safe and used when needed, sharing stays off when in doubt, the limit can't be bypassed, and keys are wiped. | open |
+| 118 | F57: some private files (mail, clipboard, weather places, container settings, sign-in pictures) are made readable first and locked down afterwards. | They're private from the first byte. | open |
+| 119 | F58: some downloads have no size limit, and Feeds quietly cuts off long ones. | Too-large downloads stop with a clear message. | open |
+| 120 | F59: some AI, speech, Godot and Proton downloads are checked only against a fingerprint from the same place they came from. | Fingerprints are written in the source, or you're told it can't be checked. | open |
+| 121 | F60: a malicious feed can make Sunna OS contact devices on your home network. | Feed addresses can't reach private addresses. | open |
+| 122 | F61: the AI sign-in accepts any code sent to it on this computer, so it could be tied to someone else's account. | It only accepts the answer to its own request, as Mail does. | open |
+| 123 | F62: remote desktop passwords and an AI server token can be seen in the list of running programs; new servers are trusted without asking. | Secrets never appear there, and you confirm a new server's fingerprint first. | open |
+| 124 | F63: some desktop controls don't check which program is asking; a phone remote can type at the lock screen. | Each request is checked, and the lock screen refuses phone input. | open (partly compositor) |
+| 125 | F64: any program on the computer can take over Forge's link to a running game. | Forge checks that the connection comes from the game it started. | open |
+| 126 | F65: updating Godot, Proton or a tool deletes the working copy before the new one is in place. | The old copy comes back if anything fails. | open |
+| 127 | F66: test history, shipping recipes and KDE settings can lose entries when two programs save at once. | Changes happen one at a time. | open |
+| 128 | F67: background work in several apps changes things the window is using, causing stale results, double playback or errors. | Results are handed back to the window properly. | open |
+| 129 | F68: Flipbook's and Tempo's recent lists and preferences can be lost in a crash. | They're saved when they change. | open |
+| 130 | F69: a huge colour profile or one internal error can freeze or end the desktop, and screen sharing can say it started when it didn't. | Large files are refused, errors are survived, and sharing reports the truth. | open (compositor) |
+| 131 | F70: the installer can leave the disk recovery key or private details behind in logs or on disk. | The key stays in memory and is wiped, and logs are private and leave it out. | open |
+| 132 | F71: turning off a program that starts at sign-in can fail half-way and leave it on. | The change is saved in one safe step. | open |
+| 133 | F72: opening a folder from a hostile Perforce server can crash the app, or worse. | Its replies are read in a safe way. | open |
+| 134 | F73: notebooks quietly drop early output when there's a lot, and merging a Godot scene can overwrite a newer edit. | The notebook says output was left out, and a changed scene isn't overwritten. | open |
+| 135 | F74: the administrator password prompt allows unlimited fast guesses. | Wrong guesses wait longer each time. | open |
+| 136 | F75: the dock and top bar can freeze when the desktop is busy, and opening notifications gets slower as history grows. | No waiting on the desktop, and only recent history is read. | open |
+| 137 | F76: a background helper briefly changes file permissions for everything it's doing at once. | Each file sets its own permissions. | open |
 
 ## Found while planning the sync key (2026-12-12)
 
