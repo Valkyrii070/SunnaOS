@@ -1,5 +1,5 @@
 """The apps that choose colours with the shared panel (ColourPanel.qml) and take them once they're settled:
-Flipbook and Writer. What's chosen takes the colour in one step of Undo, and a colour from the screen that comes when
+Flipbook, Writer and Sheets. What's chosen takes the colour in one step of Undo, and a colour from the screen that comes when
 something else is chosen is dropped. (The panel itself, and Easel: colour_panel_test.py. Clips: clips_text_style_ui.py.)
 
     QT_QPA_PLATFORM=offscreen python3 scripts/tests/colour_panel_apps_test.py .
@@ -128,7 +128,25 @@ def writer(w):
     check("…a highlight still being moved when the menu closes is a highlight, not the words' colour", look(9) == (plain[0], "#ff0000"), look(9))
 
 
-TRY = {"animate": animate, "writer": writer}
+def sheets(w):
+    b = w.b
+    b.create()
+    w.run('ar = cr = ac = cc = 1; openPop("fill", contentItem)')
+    steps = len(b._undo)
+    w.drag()
+    check("Sheets: the chosen cell is filled", b.fmt_of(1, 1).get("fill", "").lower() == "#00ffff", b.fmt_of(1, 1))
+    check("…in one step of Undo", len(b._undo) == steps + 1, len(b._undo) - steps)
+    w.from_screen_later(lambda: w.run("ar = cr = 3"))
+    check("…and one from the screen isn't given to another cell", not b.fmt_of(3, 1).get("fill"), b.fmt_of(3, 1))
+    w.run('pop = "ink"')
+    close_while_moving(w)
+    f = b.fmt_of(3, 1)
+    check("…a colour still being moved when the menu closes goes on the words, not the cell", f.get("color", "").lower() == "#ff0000" and not f.get("fill"), f)
+    w.run('pop = "ink"; colourPanel.choose("")')
+    check("…and can be taken away", not b.fmt_of(3, 1).get("color"), b.fmt_of(3, 1))
+
+
+TRY = {"animate": animate, "writer": writer, "sheets": sheets}
 
 
 def go(engine):

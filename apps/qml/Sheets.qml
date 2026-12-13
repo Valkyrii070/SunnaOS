@@ -225,6 +225,12 @@ GlassWindow {
     }
     function pasteCells() { clipHelper.text = ""; clipHelper.paste(); var got = Backend.paste(r0, c0, r1, c1, clipHelper.text)
         if (got.length === 4) { ar = got[0]; ac = got[1]; cr = got[2]; cc = got[3] } clip = null; tick++ }
+    readonly property bool colouring: pop === "ink" || pop === "fill"
+    // what the colour panel is for: kept when it closes, as a colour the arrow keys were still moving comes just then
+    property string colourFor: "ink"
+    onPopChanged: if (pop === "ink" || pop === "fill") colourFor = pop
+    onColouringChanged: if (!colouring) (editing ? (inBar ? barEdit : cellEdit) : gridKeys).forceActiveFocus()
+    Shortcut { sequence: "Escape"; enabled: win.colouring; onActivated: win.pop = "" }
     function fmtSel(key, value) { Backend.setFormat(r0, c0, r1, c1, key, value); tick++ }
     function toggle(key) { fmtSel(key, !fmt[key]) }
     function openPop(kind, from) { if (pop === kind) { pop = ""; return } popFrom = from; pop = kind }
@@ -530,7 +536,7 @@ GlassWindow {
         // ---- the little menus over the formatting island
         Rectangle { id: popBox; visible: win.pop !== "" && win.popFrom !== null; z: 20; radius: 14; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
             readonly property point at: win.popFrom ? win.popFrom.mapToItem(parent, 0, 0) : Qt.point(0, 0)
-            width: win.pop === "ink" || win.pop === "fill" ? 6 * 30 + 20 : 240
+            width: win.colouring ? 300 : 240
             height: popCol.height + 12; x: Math.max(8, Math.min(parent.width - width - 8, at.x)); y: at.y - height - 10
             MouseArea { anchors.fill: parent }
             Column { id: popCol; x: 6; y: 6; width: parent.width - 12; spacing: 1
@@ -542,12 +548,12 @@ GlassWindow {
                         onClicked: win.popPick(modelData[0])
                         Label { x: 10; anchors.verticalCenter: parent.verticalCenter; text: modelData[1]; font.pixelSize: 13 }
                         Label { anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } text: modelData[2]; font.pixelSize: 11; secondary: true; font.family: win.pop === "num" ? Theme.t.fontMono : Theme.t.font } } }
-                Grid { visible: win.pop === "ink" || win.pop === "fill"; columns: 6; spacing: 6; padding: 4
-                    Repeater { model: win.pop === "ink" ? ["#15181C", "#4B5563", "#9AA0A6", "#D93A3F", "#E8590C", "#C46A00", "#2B8A3E", "#0A8071", "#1C7ED6", "#2361AE", "#563AD1", "none"]
-                                                       : ["#FFF3BF", "#D3F9D8", "#D0EBFF", "#FFE3E3", "#F3D9FA", "#E9ECEF", "#FFD43B", "#69DB7C", "#74C0FC", "#FF8787", "#B197FC", "none"]
-                        Rectangle { required property string modelData; width: 24; height: 24; radius: 12; color: modelData === "none" ? "transparent" : modelData; border.width: 1; border.color: Theme.t.islandLine
-                            Label { visible: parent.modelData === "none"; anchors.centerIn: parent; text: "×"; font.pixelSize: 14 }
-                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { var w = win, k = w.pop === "ink" ? "color" : "fill"; w.fmtSel(k, parent.modelData === "none" ? "" : parent.modelData); w.pop = "" } } } } } } }
+                ColourPanel { id: colourPanel; visible: win.colouring; x: 4; width: parent.width - 8; colours: Backend.colours; canBeNone: true
+                    current: (win.colourFor === "ink" ? win.fmt.color : win.fmt.fill) || ""
+                    subject: [win.colourFor, Backend.current, Backend.sheetIndex, win.r0, win.c0, win.r1, win.c1].join(" ")
+                    own: win.colourFor === "fill" ? ["#FFF3BF", "#D3F9D8", "#D0EBFF", "#FFE3E3", "#F3D9FA", "#E9ECEF", "#FFD43B", "#69DB7C", "#74C0FC", "#FF8787", "#B197FC"]
+                                            : ["#15181C", "#4B5563", "#9AA0A6", "#D93A3F", "#E8590C", "#C46A00", "#2B8A3E", "#0A8071", "#1C7ED6", "#2361AE", "#563AD1"]
+                    onSettled: function (c) { win.fmtSel(win.colourFor === "ink" ? "color" : "fill", c) } } } }
     ]
     function popPick(key) {
         var kind = pop

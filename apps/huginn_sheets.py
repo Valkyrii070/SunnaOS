@@ -18,6 +18,7 @@ from pathlib import Path
 from PySide6.QtCore import Property, QAbstractTableModel, QLocale, QModelIndex, QObject, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QFont, QFontMetrics, QGuiApplication
 
+import huginn_colour_panel
 import huginn_sheet_engine as se
 import huginn_sheet_rules as rules_
 import huginn_sheet_checks as checks_
@@ -194,6 +195,7 @@ class Sheets(FileList):
 
     def __init__(self, target: Path = None, demo: bool = False):
         super().__init__(target, demo)
+        self._colours = huginn_colour_panel.Colours(self, demo)
         self._pictures_shown = []
         self.chartsChanged.connect(self._look_at_pictures)
         self.book = se.Book()
@@ -224,6 +226,7 @@ class Sheets(FileList):
     def sh(self) -> dict:
         return self.book.sheets[max(0, min(self._at, len(self.book.sheets) - 1))]
 
+    colours = Property(QObject, lambda self: self._colours, constant=True)      # (what the colour panel shows and keeps)
     sheetNames = Property("QVariantList", lambda self: [s["name"] for s in self.book.sheets], notify=sheetsChanged)
     sheetIndex = Property(int, lambda self: self._at, notify=sheetsChanged)
     oneSheetOnly = Property(bool, lambda self: self._path is not None and self._path.suffix.lower() == ".csv", notify=sheetsChanged)
