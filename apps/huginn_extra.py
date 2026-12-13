@@ -1816,11 +1816,10 @@ class Translate(Worker):
         if self._demo:
             return
         try:
-            self._file.parent.mkdir(parents=True, exist_ok=True)
-            self._file.write_text(json.dumps({"keep": self._keep_history, "history": self._history if self._keep_history else []}), encoding="utf-8")
-            os.chmod(self._file, 0o600)
-        except OSError:
-            pass
+            import huginn_store
+            huginn_store.write_json(self._file, {"keep": self._keep_history, "history": self._history if self._keep_history else []}, mode=0o600)
+        except OSError as err:
+            self.said.emit(f"Couldn't save translation history: {err.strerror or err}", True)
 
     def _name(self, code: str) -> str:
         return next((n for a, an, b, bn in self._pairs for c, n in ((a, an), (b, bn)) if c == code), code)

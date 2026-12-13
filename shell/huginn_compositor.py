@@ -439,10 +439,16 @@ class Compositor(QObject):
         runtime folder, no flash and no notification. Nothing while the screen is locked."""
         if self._screen is None or self._locked:
             return ""
-        folder = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "huginn-portal"
-        folder.mkdir(parents=True, exist_ok=True)
-        path = folder / f"screen-{int(time.time() * 1000)}.png"
-        return str(path) if self._screen.grabWindow().save(str(path)) else ""
+        from huginn_portal_ask import capture_file, forget_capture
+        try:
+            path = capture_file()
+        except OSError:
+            return ""
+        if self._screen.grabWindow().save(str(path)):
+            QTimer.singleShot(60000, lambda: forget_capture(path))     # readers that did not consume the hand-off
+            return str(path)
+        forget_capture(path)
+        return ""
 
     # ------------------------------------------------------------------ apps
     @Slot(str, result="QVariantMap")

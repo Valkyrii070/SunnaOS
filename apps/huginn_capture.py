@@ -72,6 +72,11 @@ def own_grab(out_png: str, screen: str = "", area: tuple = None) -> str | None:
                              None, None, 0, 20000, None).unpack()[0]
     except Exception:                                      # noqa: BLE001  (not running: KWin's turn)
         return None
+    return save_capture_reply(text, out_png, screen, area)
+
+
+def save_capture_reply(text: str, out_png: str, screen: str = "", area: tuple = None) -> str:
+    """Compose a compositor capture reply into a PNG. Consumes the Rust compositor's raw files."""
     if not text.startswith("["):                            # the earlier preview compositor: a PNG's path, or ""
         if not text:
             return "the compositor couldn't take the picture"

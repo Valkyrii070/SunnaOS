@@ -11,10 +11,11 @@ through KDE's portal backend in the main session (KWin only hands pictures to pr
 """
 import os
 import shutil
+import stat
 import sys
+import tempfile
 import threading
 import time
-from datetime import datetime
 from pathlib import Path
 
 from gi.repository import Gio, GLib
@@ -23,7 +24,34 @@ from PySide6.QtGui import QColor, QGuiApplication, QImage
 
 SUCCESS, CANCELLED, OTHER = 0, 1, 2
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "huginn" / "screenshots"
-RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "huginn-portal"
+
+
+def private_runtime(folder: Path) -> None:
+    info = folder.lstat()
+    if not folder.is_absolute() or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise OSError("No private session runtime folder is available.")
+
+
+def capture_file() -> Path:
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if not runtime:
+        raise OSError("No private session runtime folder is available.")
+    root = Path(runtime)
+    private_runtime(root)
+    folder = root / "huginn-private-captures"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    private_runtime(folder)
+    fd, path = tempfile.mkstemp(dir=folder, prefix="screen-", suffix=".png")
+    os.close(fd)
+    return Path(path)
+
+
+def forget_capture(path) -> None:
+    if path:
+        try:
+            Path(path).unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def app_info(app_id: str):
@@ -151,7 +179,6 @@ class Prompt(QObject):
 
 def capture(bus) -> tuple:
     """A picture of the whole screen right now: (path, problem). Runs off the main thread."""
-    RUNTIME.mkdir(parents=True, exist_ok=True)
 
     def has(name):
         try:
@@ -160,19 +187,40 @@ def capture(bus) -> tuple:
         except GLib.Error:
             return False
     if has("org.huginn.Compositor"):
+        from huginn_capture import save_capture_reply
+        dest = capture_file()
+        reply = ""
         try:
-            path = bus.call_sync("org.huginn.Compositor", "/org/huginn/Compositor", "org.huginn.Compositor", "Capture", None,
+            reply = bus.call_sync("org.huginn.Compositor", "/org/huginn/Compositor", "org.huginn.Compositor", "Capture", None,
                                  GLib.VariantType("(s)"), 0, 10000, None).unpack()[0]
-            return (path, "") if path else ("", "The compositor couldn't take the picture.")
+            problem = save_capture_reply(reply, str(dest))
         except GLib.Error as err:
-            return "", err.message
+            problem = err.message
+        except (OSError, KeyError, ValueError, TypeError) as err:
+            problem = f"The compositor picture couldn't be read: {err}"
+        finally:
+            if reply and not reply.startswith("["):
+                preview = Path(reply)
+                runtime = dest.parent.parent
+                if (preview.parent in (dest.parent, runtime / "huginn-portal")
+                        and preview.name.startswith("screen-") and preview.suffix == ".png"):
+                    forget_capture(preview)
+        if problem:
+            forget_capture(dest)
+            return "", problem
+        return str(dest), ""
     if has("org.kde.KWin"):
         # Huginn's own helper first (KWin knows it by name), then KDE's portal backend (which KWin also knows).
         import huginn_capture
-        dest = RUNTIME / f"screen-{int(time.time() * 1000)}.png"
-        first = huginn_capture.kwin_grab(str(dest))
+        dest = capture_file()
+        try:
+            first = huginn_capture.kwin_grab(str(dest))
+        except OSError:
+            forget_capture(dest)
+            raise
         if not first:
             return str(dest), ""
+        forget_capture(dest)
         print(f"huginn-portal: huginn-grab: {first}; trying KDE's backend", file=sys.stderr)
         # KDE's backend takes it through KWin and saves it in Pictures (and fails when there's no Pictures folder);
         # it moves to our own folder at once.
@@ -191,11 +239,15 @@ def capture(bus) -> tuple:
         if not made or not os.path.isfile(made):
             huginn_capture.note(f"portal: KDE's backend answered {code} with no picture")
             return "", f"{first}; KWin didn't give KDE's backend a picture either."
-        dest = RUNTIME / f"screen-{int(time.time() * 1000)}.png"
+        dest = None
         try:
-            shutil.move(made, dest)
+            dest = capture_file()
+            shutil.copyfile(made, dest)
         except OSError:
-            return made, ""
+            forget_capture(dest)
+            raise
+        finally:
+            forget_capture(made)
         return str(dest), ""
     return "", "x11"                                     # tests and X11: the main thread grabs it
 
@@ -204,7 +256,7 @@ class Shot(QObject):
     """Screenshot and PickColor: the screen held still, an area dragged or a colour clicked."""
     changed = Signal()
     finished = Signal(int, "QVariantMap")
-    _got = Signal(str, str)
+    _got = Signal(int, str, str)
 
     def __init__(self, bus=None):
         super().__init__()
@@ -214,68 +266,95 @@ class Shot(QObject):
         self._interactive = False
         self._image = ""                        # the frozen screen, while it shows
         self._picture = None
+        self._request = 0
         self._got.connect(self._captured)
 
     def ask(self, kind: str, app_id: str, options: dict) -> None:
+        forget_capture(QUrl(self._image).toLocalFile())
+        self._request += 1
+        request = self._request
         self._kind, self._app, self._image, self._picture = kind, app_id, "", None
         self._interactive = kind == "colour" or bool(options.get("interactive", False))
         if self._bus is None:
-            self._got.emit(*self._grab())
+            self._got.emit(request, *self._grab())
             return
-        threading.Thread(target=lambda: self._got.emit(*capture(self._bus)), daemon=True).start()
+
+        def work():
+            try:
+                path, problem = capture(self._bus)
+            except OSError as err:
+                path, problem = "", err.strerror or str(err)
+            self._got.emit(request, path, problem)
+
+        threading.Thread(target=work, daemon=True).start()
 
     @staticmethod
     def _grab() -> tuple:
         screen = QGuiApplication.primaryScreen()
         shot = screen.grabWindow(0) if screen else None
-        RUNTIME.mkdir(parents=True, exist_ok=True)
-        dest = RUNTIME / f"screen-{int(time.time() * 1000)}.png"
+        try:
+            dest = capture_file()
+        except OSError as err:
+            return "", err.strerror or str(err)
         if shot is None or shot.isNull() or not shot.save(str(dest)):
+            forget_capture(dest)
             return "", "The screen couldn't be captured."
         return str(dest), ""
 
-    def _captured(self, path: str, problem: str) -> None:
+    @Slot(int, str, str)
+    def _captured(self, request: int, path: str, problem: str) -> None:
+        if request != self._request or not self._kind:
+            forget_capture(path)
+            return
         if problem == "x11":
             path, problem = self._grab()
         if not path:
             print("huginn-portal: screenshot:", problem, file=sys.stderr, flush=True)
             self._finish(OTHER, {})
             return
-        if not self._interactive:
-            self._deliver(QImage(path), path)
-            return
-        self._image = QUrl.fromLocalFile(path).toString()
         self._picture = QImage(path)
-        self.changed.emit()
+        if self._picture.isNull():
+            forget_capture(path)
+            self._finish(OTHER, {})
+        elif not self._interactive:
+            forget_capture(path)
+            self._deliver(self._picture)
+        else:
+            self._image = QUrl.fromLocalFile(path).toString()
+            self.changed.emit()
 
-    def _deliver(self, image: QImage, source: str = "") -> None:
-        CACHE.mkdir(parents=True, exist_ok=True)
+    def _deliver(self, image: QImage) -> None:
+        try:
+            CACHE.mkdir(mode=0o700, parents=True, exist_ok=True)
+            info = CACHE.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+                raise OSError("No private screenshot folder is available.")
+            if info.st_mode & 0o077:
+                CACHE.chmod(0o700)
+        except OSError:
+            self._finish(OTHER, {})
+            return
         for old in CACHE.glob("*.png"):                                   # the portal's copies don't pile up
             try:
                 if time.time() - old.stat().st_mtime > 2 * 86400:
                     old.unlink()
             except OSError:
                 pass
-        stem = f"Screenshot {datetime.now().strftime('%Y-%m-%d %H.%M.%S')}"
-        dest, n = CACHE / f"{stem}.png", 2
-        while dest.exists():
-            dest, n = CACHE / f"{stem} ({n}).png", n + 1
-        if image.isNull() or not image.save(str(dest)):
+        try:
+            fd, name = tempfile.mkstemp(dir=CACHE, prefix="Screenshot ", suffix=".png")
+            os.close(fd)
+            dest = Path(name)
+        except OSError:
             self._finish(OTHER, {})
             return
-        if source.startswith(str(RUNTIME)):
-            try:
-                os.unlink(source)
-            except OSError:
-                pass
+        if image.isNull() or not image.save(str(dest)):
+            forget_capture(dest)
+            self._finish(OTHER, {})
+            return
         self._finish(SUCCESS, {"uri": GLib.Variant("s", QUrl.fromLocalFile(str(dest)).toString(QUrl.ComponentFormattingOption.FullyEncoded))})
 
     def _finish(self, code: int, results: dict) -> None:
-        if self._image:
-            try:
-                os.unlink(QUrl(self._image).toLocalFile())
-            except OSError:
-                pass
+        forget_capture(QUrl(self._image).toLocalFile())
         self._kind, self._image, self._picture = "", "", None
         self.changed.emit()
         self.finished.emit(code, results)

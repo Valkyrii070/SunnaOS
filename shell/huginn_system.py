@@ -68,7 +68,7 @@ SHELL_XML = """<node><interface name="org.huginn.Shell">
 HISTORY = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn" / "notifications.jsonl"
 SEEN_NOTES = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "huginn" / "notifications-seen"
 CLEARED_NOTES = HISTORY.with_name("notifications-cleared")     # sessiond: Clear all, from when on the list shows them
-BUSY_FLAG = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "huginn-busy-screen"
+BUSY_FLAG = Path(os.environ["XDG_RUNTIME_DIR"]) / "huginn-busy-screen" if os.environ.get("XDG_RUNTIME_DIR") else None
 
 
 
@@ -1121,11 +1121,14 @@ for (var i = 0; i < all.length; i++) {{ var win = all[i]; if (String(win.interna
     @Slot(bool)
     def setBusyScreen(self, busy: bool) -> None:
         """Something has the whole screen, or it's being shared: notifications wait quietly (calls and alarms don't)."""
+        if BUSY_FLAG is None:
+            return
         try:
+            apps_module("huginn_portal_ask").private_runtime(BUSY_FLAG.parent)
             if busy:
-                BUSY_FLAG.write_text("1", encoding="utf-8")
-            elif BUSY_FLAG.exists():
-                BUSY_FLAG.unlink()
+                apps_module("huginn_store").write_text(BUSY_FLAG, "1", mode=0o600)
+            else:
+                BUSY_FLAG.unlink(missing_ok=True)
         except OSError:
             pass
 
