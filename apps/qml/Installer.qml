@@ -34,11 +34,11 @@ Window {
     function move(from, act) { byKeys = from.activeFocus; act(); byKeys = false }
     // Clicking through the steps quickly must not install: what installs answers only once the last look has been up for
     // longer than it takes to press twice without meaning to (a double click is 400 ms)
-    readonly property int lookFirstMs: 700
-    property real readySince: 0
-    function install() { if (Date.now() - readySince > lookFirstMs) Backend.install() }
+    // (A timer, not the time of day: that can jump back by hours when Wi-Fi comes up, and Install would then do nothing)
+    Timer { id: lookFirst; interval: 700 }
+    function install() { if (!lookFirst.running) Backend.install() }
     function offInstall() { goBtn.focus = false; orb.focus = false }
-    onStepIdChanged: { readySince = Date.now(); offInstall(); if (byKeys) heading.forceActiveFocus(Qt.TabFocusReason) }
+    onStepIdChanged: { lookFirst.restart(); offInstall(); if (byKeys) heading.forceActiveFocus(Qt.TabFocusReason) }
     onSetupChanged: offInstall()
     property string langFilter: ""
     property string layoutFilter: ""

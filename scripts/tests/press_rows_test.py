@@ -721,6 +721,9 @@ def installer(t):
     t.key(K.Key_Return)
     t.key(K.Key_Space)
     ok("and Return and Space press nothing", not installs)
+    # The live session sets the clock when Wi-Fi comes up, perhaps with the last look open. QML won't let a test change its
+    # clock, so this reads the page: a wait measured by the time of day would leave Install dead for hours
+    ok("the wait before Install isn't measured by the time of day", "Date.now" not in (SRC / "apps/qml/Installer.qml").read_text(encoding="utf-8"))
     t.click(get("continue"))
     ok("a click installs", len(installs) == 1, installs)
     installs.clear()
