@@ -27,6 +27,7 @@ boot_pointer_test
 calendar_alerts_test
 calendar_contacts_lock_test
 capstone_round1_test
+clips_choose_ui
 clips_close_test
 clips_ducking_test
 clips_edit_in_ui
@@ -186,3 +187,9 @@ writer_md_txt_keep_test
 writer_note_undo_test
 writer_table_widths_test
 writer_track_replace_test
+tempo_picker_test
+shell_window_names_test
+handoff_hostile_test
+picker_save_hostile_test
+screenshot_portal_test
+tools_directory_update_test
