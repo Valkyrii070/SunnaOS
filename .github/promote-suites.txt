@@ -193,3 +193,5 @@ handoff_hostile_test
 picker_save_hostile_test
 screenshot_portal_test
 tools_directory_update_test
+tempo_rows_test
+easel_limits_test

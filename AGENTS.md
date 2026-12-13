@@ -148,7 +148,7 @@ change to an ARCHITECT path, stop and report it (see §8).
 | animate (Flipbook) | `apps/huginn_animate.py`, `apps/huginn_animate_{doc,export,fill,lipsync,starters}.py`, `apps/qml/Animate.qml` |
 | clips | `apps/huginn_clips.py`, `apps/huginn_clips_{choose,drag,edits}.py`, `apps/qml/Clips.qml` |
 | easel | `apps/huginn_easel.py`, `apps/huginn_easel_drop.py`, `apps/huginn_easel_more.py`, `apps/huginn_easel_ui.py`, `apps/qml/Easel.qml`, `apps/qml/EaselPlaces.qml`. `huginn_handoff` (Clips) uses `huginn_easel.open_any`, `save_easel` and `export`: keep those names and what they do |
-| tempo | `apps/huginn_tempo.py`, `apps/huginn_tempo_{drag,edit,editor,engine,game,lv2}.py`, `apps/qml/Tempo.qml`, `apps/qml/TempoEditor.qml`, `apps/qml/TempoGameFolder.qml` |
+| tempo | `apps/huginn_tempo.py`, `apps/huginn_tempo_{drag,edit,editor,engine,game,lv2}.py`, `apps/qml/Tempo.qml`, `apps/qml/TempoEditor.qml`, `apps/qml/TempoGameFolder.qml`, `apps/qml/TempoWords.qml` |
 | writer + sheets + slides (one unit) | `apps/huginn_{writer,writer_drop,docx,review,ooxml,sendmail,sheets,sheet_engine,sheet_checks,sheet_pictures,sheet_rules,xlsx,slides,slides_model,pptx}.py`, `apps/qml/{Writer,Sheets,SheetPicture,Slides,SlideFace}.qml` |
 | code (Forge) | `apps/huginn_code.py` (keep its public names stable), `apps/huginn_code_{ai,deck,more,studio,tests}.py`, `apps/huginn_{budgets,emmet,extensions,debug,notebook,nb_kernel,remote,shipping,lsp_tcp,textmate}.py`, `apps/qml/{Code,CodePlaces,CodeFolderBtn,NotebookView}.qml` |
 | feeds | `apps/huginn_feeds.py`, `apps/qml/Feeds.qml` |

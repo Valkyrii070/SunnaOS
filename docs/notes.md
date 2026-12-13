@@ -6488,3 +6488,30 @@ In a virtual machine (VirtualBox, no 3D, the image of 2026-12-06 with that day's
 - Found and fixed: on the live system ("Try it first") every drag inside Files copied instead of moving, and a short one in the
   same folder left a "name copy". A file there has another device number than its folder, and Files took that for another drive.
 - Seen: frames that stay half drawn when movement stops (backlog 161).
+
+Tried later the same day, with the newer `dev` installed over the same image:
+
+- Worked: Edit in Easel and Edit in Tempo from Clips, several saves and Undo; Easel's Save window; a colour taken off the screen;
+  Clips' footage onto its timeline, and footage, captions and a look from a folder outside Videos; Tempo's and Screenshot's Drag
+  button to the desktop; a picture from Files and one from Easel into Writer. A drag that ends where it began adds nothing.
+- Found and fixed: the Screenshot app got no picture. The portal had taken it, but asked through Qt its answer can't be read in
+  Python, so it's asked through GLib now, as Picker does.
+- Found and fixed: on GLib's connection the portal didn't know the app, so it asked "Allow Apps to Take Screenshots?", and one
+  "Allow" would have counted for every program without a name. `huginn_portal_name.said_who` says the name first, for Picker and
+  the colour panel too.
+- Found and fixed: a question closed while it waited its turn opened a window for nobody later, and every other app's Open window
+  waited for that one.
+- Found and fixed: after a permission question the next Open window was as small as the question. The desktop keeps sizes by a
+  window's name, and the portal's windows shared one.
+- Not tried: anything on a real computer, two screens, a touchpad, and a drag out of or into an app from the App Store.
+
+## Integration wave: what hostile files could do (2026-12-13)
+
+Antigravity attacked the new ways in. Refused as they should be: links, pipes, folders and huge files put in a working copy's place.
+Four faults were found and fixed, each with a test that fails without the fix:
+
+- A file where Videos/Clips/Media should be kept Clips busy for ever. The folder is made first, and looking for a name ends.
+- A small .easel file could fill the memory. Easel counts every part as it unpacks it, and never trusts the size a zip claims.
+- A place that changed after the Save window (the folder gone, the file now a folder or a link) is refused by Flipbook and Easel.
+  The work stays open. Before, the folder was quietly made again, or "name 2" written beside it.
+- The thumbnails in Files had the same weakness as Easel: opening a folder was enough.

@@ -14,9 +14,9 @@ every day. Stability and security come before speed. The rules for the work are 
 
 ## The first wave: one system
 
-The goal is a Mac's kind of togetherness, on Linux. Read from the code on 2026-12-13, not tried on a screen:
+The goal is a Mac's kind of togetherness, on Linux. Read from the code on 2026-12-13, before the work. **All four steps below were done the same day** (docs/notes.md, "Integration wave"):
 
-| Part | Today | Still to do |
+| Part | Before | What was to do |
 |---|---|---|
 | Quick search | There: Search everything (Super+Space) finds apps, files, settings, sums, tabs | Let the Pro apps offer their projects and commands |
 | Notification centre | There: one server, banners, a week's history in the Control Centre | Check that every app uses it |
