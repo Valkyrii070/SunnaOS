@@ -26,6 +26,7 @@ from PySide6.QtGui import (QAbstractTextDocumentLayout, QBrush, QColor, QFont, Q
                            QTextDocumentWriter, QTextFormat, QTextFrameFormat, QTextLength, QTextListFormat,
                            QTextOption, QTextTable, QTextTableFormat)
 
+import huginn_colour_panel
 import huginn_docx as docx
 import huginn_dropin
 import huginn_review as rv
@@ -312,6 +313,7 @@ class Writer(FileList):
 
     def __init__(self, target: Path = None, demo: bool = False):
         super().__init__(target, demo)
+        self._colours = huginn_colour_panel.Colours(self, demo)
         self._doc, self._quick, self._pending, self._words, self._chars = None, None, None, 0, 0
         self._setup = default_setup()
         self._speller = Speller()
@@ -338,6 +340,7 @@ class Writer(FileList):
         if self._extra:
             self.open(str(self._extra))
 
+    colours = Property(QObject, lambda self: self._colours, constant=True)      # (what the colour panel shows and keeps)
     words = Property(int, lambda self: self._words, notify=wordsChanged)
     characters = Property(int, lambda self: self._chars, notify=wordsChanged)
 

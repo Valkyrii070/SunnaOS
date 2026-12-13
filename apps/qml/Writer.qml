@@ -44,10 +44,17 @@ GlassWindow {
         if (charLike && editor.selectedText === "" && atWordEdge()) {     // nothing to change yet: it goes on what's typed next
             var keep = pending.filter(function (w) { return w !== what && (toggles.indexOf(what) >= 0 || w.split(":")[0] !== what.split(":")[0]) && !(what.charAt(0) === "#" && w.charAt(0) === "#") })
             pending = toggles.indexOf(what) >= 0 && pending.indexOf(what) >= 0 ? keep : keep.concat([what])
-            pendingAt = editor.cursorPosition; pendingLen = editor.length; editor.forceActiveFocus(); return
+            pendingAt = editor.cursorPosition; pendingLen = editor.length; backToText(); return
         }
-        Backend.style(editor.selectionStart, editor.selectionEnd, what); refresh(); editor.forceActiveFocus()
+        Backend.style(editor.selectionStart, editor.selectionEnd, what); refresh(); backToText()
     }
+    // the keys go back to the text, but not from under someone choosing a colour with them: then when the panel goes
+    readonly property bool colouring: pop === "colour" || pop === "mark"
+    // what the colour panel is for: kept when it closes, as a colour the arrow keys were still moving comes just then
+    property string colourFor: "colour"
+    onPopChanged: if (pop === "colour" || pop === "mark") colourFor = pop
+    function backToText() { if (!colouring) editor.forceActiveFocus() }
+    onColouringChanged: backToText()
     function atWordEdge() { var p = editor.cursorPosition, t = editor.getText(Math.max(0, p - 1), p + 1); return !/\w/.test(t.charAt(1) || " ") || !/\w/.test(t.charAt(0) || " ") }
     function on(key) { return !!st[key] !== (pending.indexOf(key) >= 0) }
     // words spelled wrong: red waves under them, for what's on screen (Qt Quick's text can't draw them itself)
@@ -379,7 +386,7 @@ GlassWindow {
         // the little menus under the formatting island (a scrollbar when they're longer than fits)
         Rectangle { id: popBox; visible: win.pop !== "" && win.popFrom !== null; z: 20; radius: 14; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
             readonly property point at: win.popFrom ? win.popFrom.mapToItem(parent, 0, 0) : Qt.point(0, 0)
-            width: (win.pop === "font" ? 230 : win.pop === "table" ? 8 * 26 + 24 : win.pop === "colour" || win.pop === "mark" ? 6 * 30 + 20 : win.pop === "insert" ? 230 : 170) + (popScroll.needed ? 10 : 0)
+            width: (win.pop === "font" ? 230 : win.pop === "table" ? 8 * 26 + 24 : win.colouring ? 300 : win.pop === "insert" ? 230 : 170) + (popScroll.needed ? 10 : 0)
             x: Math.max(8, Math.min(parent.width - width - 8, at.x)); y: at.y + (win.popFrom ? win.popFrom.height : 30) + 10
             height: Math.max(60, Math.min(win.height - y - 16, popInner.height + 12))
             MouseArea { anchors.fill: parent }
@@ -398,12 +405,12 @@ GlassWindow {
                             Label { x: 10; width: parent.width - 20; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight; text: modelData[1]; font.pixelSize: modelData[2]
                                 font.family: modelData[3] || Theme.t.font; font.weight: win.pop === "style" && ["title", "heading", "subheading", "minor"].indexOf(modelData[0]) >= 0 ? Font.DemiBold : Font.Normal
                                 font.italic: modelData[0] === "quote" } } }
-                    Grid { visible: win.pop === "colour" || win.pop === "mark"; columns: 6; spacing: 6; padding: 4
-                        Repeater { model: win.pop === "colour" ? ["#15181C", "#4B5563", "#9AA0A6", "#D93A3F", "#E8590C", "#C46A00", "#2B8A3E", "#0A8071", "#1C7ED6", "#2361AE", "#563AD1", "#C2255C"]
-                                                               : ["#FFE58F", "#B7EB8F", "#91D5FF", "#FFADD2", "#FFD8BF", "#D3ADF7", "none"]
-                            Rectangle { required property string modelData; width: 24; height: 24; radius: 12; color: modelData === "none" ? "transparent" : modelData; border.width: 1; border.color: Theme.t.islandLine
-                                Label { visible: parent.modelData === "none"; anchors.centerIn: parent; text: "×"; font.pixelSize: 14 }
-                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { var w = win; w.apply(w.popFrom === markBtn ? "mark:" + parent.modelData : parent.modelData); w.pop = "" } } } } }
+                    ColourPanel { id: colourPanel; visible: win.colouring; x: 4; width: parent.width - 8; colours: Backend.colours; canBeNone: win.colourFor === "mark"
+                        current: (win.colourFor === "mark" ? win.st.mark : win.st.colour) || ""
+                        subject: [win.colourFor, Backend.current, editor.selectionStart, editor.selectionEnd].join(" ")
+                        own: win.colourFor === "mark" ? ["#FFE58F", "#B7EB8F", "#91D5FF", "#FFADD2", "#FFD8BF", "#D3ADF7"]
+                                                : ["#15181C", "#4B5563", "#9AA0A6", "#D93A3F", "#E8590C", "#C46A00", "#2B8A3E", "#0A8071", "#1C7ED6", "#2361AE", "#563AD1", "#C2255C"]
+                        onSettled: function (c) { win.apply(win.colourFor === "mark" ? "mark:" + (c || "none") : c) } }
                     // a table's size: point at the grid
                     Column { visible: win.pop === "table"; spacing: 6; padding: 6
                         property int rows: 2

@@ -1,5 +1,6 @@
-"""The apps that choose colours with the shared panel (ColourPanel.qml) and take them once they're settled: Flipbook. What's chosen takes the colour in one step of Undo, and a colour from the screen that comes when something
-else is chosen is dropped. (The panel itself, and Easel: colour_panel_test.py. Clips: clips_text_style_ui.py.)
+"""The apps that choose colours with the shared panel (ColourPanel.qml) and take them once they're settled:
+Flipbook and Writer. What's chosen takes the colour in one step of Undo, and a colour from the screen that comes when
+something else is chosen is dropped. (The panel itself, and Easel: colour_panel_test.py. Clips: clips_text_style_ui.py.)
 
     QT_QPA_PLATFORM=offscreen python3 scripts/tests/colour_panel_apps_test.py .
 """
@@ -18,7 +19,7 @@ os.environ.update(HOME=str(home), XDG_CONFIG_HOME=str(home / "config"), XDG_CACH
                   XDG_RUNTIME_DIR=str(home), QT_QPA_PLATFORM="offscreen", DBUS_SESSION_BUS_ADDRESS=f"unix:path={home}/none")
 ROOT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")
 sys.path[:0] = [ROOT + "/apps", ROOT + "/shell"]
-from PySide6.QtCore import QCoreApplication, QTimer, qInstallMessageHandler  # noqa: E402
+from PySide6.QtCore import QCoreApplication, QObject, QTimer, qInstallMessageHandler  # noqa: E402
 from PySide6.QtQml import QQmlExpression, qmlContext  # noqa: E402
 import huginn_app as ha  # noqa: E402
 
@@ -95,7 +96,39 @@ def animate(w):
     check("…the background too", b.background == "#00ffff", b.background)
 
 
-TRY = {"animate": animate}
+def close_while_moving(w):
+    """The arrow keys are moving the colour when the little menu is closed: it's settled just then."""
+    w.run("colourPanel.keyed(); colourPanel.hue = 0; colourPanel.sat = 1; colourPanel.val = 1; colourPanel.mix(); pop = ''")
+    until(lambda: False, 0.1)
+
+
+def writer(w):
+    b = w.b
+    b.create()
+    until(lambda: b._doc is not None)
+    w.run('editor.insert(0, "red and blue")')
+
+    def look(at):
+        state = b.state(at + 1)
+        return state["colour"], state["mark"]
+    plain = look(8)
+    w.run('editor.select(0, 3); openPop("colour", contentItem)')
+    field = w.root.findChild(QObject, "colourField")
+    field.forceActiveFocus()
+    w.drag()
+    check("Writer: the chosen words take the colour", look(1)[0] == "#00ffff" and look(8) == plain, (look(1), look(8), plain))
+    check("…and the keys stay in the panel", field.property("focus") and not w.run("editor.focus"))
+    b._doc.undo()
+    check("…in one step of Undo", look(1) == plain, look(1))
+    w.from_screen_later(lambda: w.run("editor.select(8, 12)"))
+    check("…and one from the screen isn't given to other words", look(9) == plain and look(1) == plain, (look(9), look(1)))
+    w.run('pop = "mark"')
+    close_while_moving(w)
+    check("…closing it gives the keys back to the text", w.run("editor.focus"))
+    check("…a highlight still being moved when the menu closes is a highlight, not the words' colour", look(9) == (plain[0], "#ff0000"), look(9))
+
+
+TRY = {"animate": animate, "writer": writer}
 
 
 def go(engine):
