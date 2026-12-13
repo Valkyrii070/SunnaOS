@@ -433,6 +433,62 @@ def finite(command):
     return inner
 
 
+def _claim_song_folder(root: Path, name: str) -> Path:
+    """Atomically create a unique `<name>.tempo` (or `<name> 2.tempo`…) folder; two windows can't get the same one."""
+    root.mkdir(parents=True, exist_ok=True)
+    n = 1
+    while True:
+        candidate = root / (f"{name}.tempo" if n == 1 else f"{name} {n}.tempo")
+        try:
+            candidate.mkdir(exist_ok=False)
+            return candidate
+        except FileExistsError:
+            n += 1
+
+
+def _song_stamp(path: Path):
+    try:
+        st = os.stat(path)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _try_song_lock(folder: Path) -> tuple:
+    """Non-blocking exclusive flock on `<folder>/.huginn-open.lock`: ('ok', fd), ('busy', -1), or ('unsupported', -1)."""
+    try:
+        import fcntl
+        fd = os.open(str(folder / ".huginn-open.lock"), os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    except (ImportError, OSError):
+        return ("unsupported", -1)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return ("ok", fd)
+    except BlockingIOError:
+        os.close(fd)
+        return ("busy", -1)
+    except OSError:
+        os.close(fd)
+        return ("unsupported", -1)
+
+
+def _copy_audio_dir(src_audio: Path, dst_audio: Path) -> None:
+    dst_audio.mkdir(parents=True, exist_ok=True)
+    if not src_audio.is_dir():
+        return
+    for item in src_audio.iterdir():
+        if item.is_file() and not item.is_symlink():
+            target = dst_audio / item.name
+            try:
+                os.link(item, target)
+            except OSError:
+                try:
+                    import huginn_store
+                    huginn_store.copy_file(item, target, preserve_mode=True, preserve_times=True, verify=False, overwrite=False)
+                except OSError:
+                    pass
+
+
 class Tempo(QObject):
     changed = Signal()
     clockChanged = Signal()
@@ -447,8 +503,10 @@ class Tempo(QObject):
         self._demo = demo
         self._p = None
         self._folder = None
+        self._lock_fd, self._opened_elsewhere, self._seen = -1, False, None
         self._undo, self._redo, self._coalesce = [], [], None
         self._ver = 0                                         # each edit's number (what's kept from the song follows it)
+        self._saved_ver = 0
         self._fk_cache, self._peak_cache = {}, {}
         self._pos = 0.0                                       # the playhead, in beats
         self._playing = False
@@ -518,18 +576,69 @@ class Tempo(QObject):
                 return old
         return root
 
+    def _release_lock(self) -> None:
+        if self._lock_fd >= 0:
+            try:
+                os.close(self._lock_fd)
+            except OSError:
+                pass
+            self._lock_fd = -1
+
+    def _take_lock(self, folder: Path) -> str:
+        self._release_lock()
+        if self._demo or folder is None or not folder.is_dir():
+            return "unsupported"
+        status, fd = _try_song_lock(folder)
+        if status == "ok":
+            self._lock_fd = fd
+        return status
+
+    def __del__(self):
+        if getattr(self, "_lock_fd", -1) >= 0:
+            try:
+                os.close(self._lock_fd)
+            except OSError:
+                pass
+            self._lock_fd = -1
+
     def _write(self) -> None:
         if self._demo or self._folder is None or self._p is None:
             return
+        pfile = self._folder / "project.json"
+        switched = False
         try:
+            if self._opened_elsewhere and self._take_lock(self._folder) != "busy":
+                if self._seen is None or _song_stamp(pfile) == self._seen:
+                    self._opened_elsewhere = False
+            changed_on_disk = self._seen is not None and pfile.exists() and _song_stamp(pfile) != self._seen
+            if self._opened_elsewhere or changed_on_disk:
+                old_folder = self._folder
+                parent = old_folder.parent if os.access(old_folder.parent, os.W_OK) else self._root()
+                new_folder = _claim_song_folder(parent, f"{old_folder.stem} (my changes)")
+                _copy_audio_dir(old_folder / "audio", new_folder / "audio")
+                self._folder = new_folder
+                self._p["name"] = new_folder.stem
+                self._opened_elsewhere = False
+                self._take_lock(new_folder)
+                pfile = new_folder / "project.json"
+                switched = True
+                self.said.emit(
+                    f"“{old_folder.stem}” is open or was changed in another window. Your version is saved as "
+                    f"“{new_folder.stem}”; the original is untouched.",
+                    True,
+                )
             import huginn_store
-            huginn_store.write_json(self._folder / "project.json", self._p, mode=None)
+            huginn_store.write_json(pfile, self._p, mode=None)
+            self._seen = _song_stamp(pfile)
+            self._saved_ver = self._ver
             huginn_store.write_json(STATE, {"last": str(self._folder)}, mode=None)
         except OSError as e:
             self.said.emit(f"Couldn't save the song: {e.strerror or e}", True)
             return
         self._mark_open()
         self._tell_signin()
+        if switched:
+            self.changed.emit()
 
     def _tell_signin(self) -> None:
         """Tempo's sign-in widget, Current Song (/usr/share/huginn/signin-widgets/huginn.tempo.song.json): the song
@@ -595,13 +704,14 @@ class Tempo(QObject):
                     self._p["regions"].append(self._drummer_region(t, 0, 16))
         if not self._demo:
             root = self._root()
-            root.mkdir(parents=True, exist_ok=True)
-            folder, n = root / f"{name}.tempo", 2
-            while folder.exists():
-                folder, n = root / f"{name} {n}.tempo", n + 1
+            self._release_lock()
+            folder = _claim_song_folder(root, name)
             self._folder = folder
             (folder / "audio").mkdir(parents=True, exist_ok=True)
             self._p["name"] = folder.stem
+            self._opened_elsewhere = False
+            self._seen = None
+            self._take_lock(folder)
         self._undo, self._redo, self._pos = [], [], 0.0
         self._sel_track = self._p["tracks"][0]["id"] if self._p["tracks"] else ""
         self._sel_region = ""
@@ -613,19 +723,42 @@ class Tempo(QObject):
     @Slot(str)
     def openProject(self, path: str) -> None:
         path = QUrl(path).toLocalFile() if path.startswith("file:") else path
+        folder = Path(path)
+        pfile = folder / "project.json"
         try:
-            p = se.tidy_project(json.loads((Path(path) / "project.json").read_text(encoding="utf-8")))
+            p = se.tidy_project(json.loads(pfile.read_text(encoding="utf-8")))
         except (OSError, ValueError, RecursionError) as e:
             self.said.emit(f"Couldn't open that song: {e}", True)
             return
+        if self._save_timer.isActive():
+            self._save_timer.stop()
+            self._write()
         self.stop()                                          # (the song playing or recording ends first: not into this one)
         self._p = p
         self._ver += 1
-        self._folder = Path(path)
+        self._saved_ver = self._ver
+        self._folder = folder
         self._undo, self._redo, self._pos = [], [], 0.0
         self._sel_track = self._p["tracks"][0]["id"] if self._p.get("tracks") else ""
         self._sel_region = ""
-        self._write()
+        self._opened_elsewhere = False
+        self._seen = _song_stamp(pfile)
+        if not self._demo:
+            if self._take_lock(folder) == "busy":
+                self._opened_elsewhere = True
+                self.said.emit(
+                    f"“{folder.stem}” is already open in another window. "
+                    "Edits made here will be saved as a separate copy so the other window's work isn't overwritten.",
+                    True,
+                )
+            else:
+                try:
+                    import huginn_store
+                    huginn_store.write_json(STATE, {"last": str(self._folder)}, mode=None)
+                except OSError:
+                    pass
+                self._mark_open()
+                self._tell_signin()
         self._warm()
         self.changed.emit()
         self.clockChanged.emit()
@@ -655,16 +788,23 @@ class Tempo(QObject):
         if not name or self._p is None:
             return
         if not self._demo and self._folder is not None:
+            if self._opened_elsewhere:
+                self.said.emit("This song is open in another window, so it can't be renamed here.", True)
+                return
             target = self._folder.with_name(f"{name}.tempo")
             if target.exists():
                 self.said.emit("There's a song with that name already.", True)
                 return
+            old = self._folder
+            self._release_lock()
             try:
-                os.replace(self._folder, target)
+                os.replace(old, target)
             except OSError as err:
+                self._take_lock(old)
                 self.said.emit(f"Couldn't rename it: {err.strerror or err}", True)
                 return
             self._folder = target
+            self._take_lock(target)
         self._p["name"] = name
         self._keep()
 
@@ -747,6 +887,7 @@ class Tempo(QObject):
 
     hasSong = Property(bool, lambda self: self._p is not None, notify=changed)
     songId = Property(str, lambda self: str(self._folder or "") if self._p is not None else "", notify=changed)   # which song is open
+    openedElsewhere = Property(bool, lambda self: self._opened_elsewhere, notify=changed)
     editor = Property(QObject, lambda self: self._editor, constant=True)
     song = Property("QVariantMap", lambda self: {k: v for k, v in (self._p or {}).items() if k not in ("tracks", "regions")}, notify=changed)
     tracks = Property("QVariantList", lambda self: [self._track_view(t) for t in (self._p or {}).get("tracks", [])], notify=changed)
@@ -4001,8 +4142,11 @@ class Tempo(QObject):
     def leaving(self) -> None:
         self._editor.leaving()
         self._player.stop()
+        dirty = self._save_timer.isActive() or self._ver != getattr(self, "_saved_ver", self._ver)
         self._save_timer.stop()
-        self._write()
+        if dirty:
+            self._write()
+        self._release_lock()
         try:
             OPEN_MARK.unlink(missing_ok=True)                 # (closed properly: nothing to say next time)
         except OSError:

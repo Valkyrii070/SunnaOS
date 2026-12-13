@@ -51,6 +51,39 @@ def _stamp(path: str) -> tuple:
         return (0, 0)
 
 
+def _claim_file(folder: Path, stem: str, suffix: str) -> Path:
+    """Atomically claim a unique file path with O_CREAT|O_EXCL so two windows can never take the same untitled name."""
+    folder.mkdir(parents=True, exist_ok=True)
+    n = 1
+    while True:
+        candidate = folder / (f"{stem}{suffix}" if n == 1 else f"{stem} {n}{suffix}")
+        try:
+            fd = os.open(str(candidate), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            os.close(fd)
+            return candidate
+        except FileExistsError:
+            n += 1
+
+
+def _try_open_lock(path: Path) -> tuple:
+    """Non-blocking exclusive flock on hidden `.name.lock` beside `path`: ('ok', fd), ('busy', -1), or ('unsupported', -1)."""
+    lock_path = path.with_name(f".{path.name}.lock")
+    try:
+        import fcntl
+        fd = os.open(str(lock_path), os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    except (ImportError, OSError):
+        return ("unsupported", -1)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return ("ok", fd)
+    except BlockingIOError:
+        os.close(fd)
+        return ("busy", -1)
+    except OSError:
+        os.close(fd)
+        return ("unsupported", -1)
+
+
 def _local(path: str) -> str:
     """A file as QML gives it: a file:// URL decoded (spaces and all), anything else as it is."""
     path = path or ""
@@ -118,6 +151,7 @@ class Animate(QObject):
         self._sel = []
         self._range = None                                # frames chosen in a run: (layer index, first, last)
         self._clip = None                                 # frames copied: {"len", "keys"}
+        self._lock_fd, self._opened_elsewhere, self._seen = -1, False, None
         self._onion, self._before, self._after = False, 2, 2
         self._loop = True
         self._cam_view = False
@@ -200,6 +234,7 @@ class Animate(QObject):
     canUndo = Property(bool, lambda self: bool(self._undo), notify=changed)
     canRedo = Property(bool, lambda self: bool(self._redo), notify=changed)
     title = Property(str, lambda self: (self._path.stem if self._path else "Untitled Animation"), notify=changed)
+    openedElsewhere = Property(bool, lambda self: self._opened_elsewhere, notify=changed)
     exporting = Property(float, lambda self: self._export[1] if self._export else -1.0, notify=changed)
     exportOptions = Property("QVariantMap", lambda self: dict(self._export_opts), notify=changed)
     toolKeys = Property("QVariantMap", lambda self: dict(TOOLS), constant=True)
@@ -2023,6 +2058,8 @@ class Animate(QObject):
         self._play.stop()
         self._sound_stop()
         self._players.clear()
+        self._release_lock()
+        self._opened_elsewhere, self._seen = False, None
         self._doc, self._path, self._dirty = doc, None, False
         self._frame, self._layer, self._sel, self._range, self._undo, self._redo = 0, 0, [], None, [], []
         self._sym, self._cam_view = "", False
@@ -2120,6 +2157,31 @@ class Animate(QObject):
         d = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation) or str(Path.home() / "Documents")
         return Path(d)
 
+    def _release_lock(self) -> None:
+        if self._lock_fd >= 0:
+            try:
+                os.close(self._lock_fd)
+            except OSError:
+                pass
+            self._lock_fd = -1
+
+    def _take_lock(self, path: Path) -> str:
+        self._release_lock()
+        if self._demo or path is None:
+            return "unsupported"
+        status, fd = _try_open_lock(path)
+        if status == "ok":
+            self._lock_fd = fd
+        return status
+
+    def __del__(self):
+        if getattr(self, "_lock_fd", -1) >= 0:
+            try:
+                os.close(self._lock_fd)
+            except OSError:
+                pass
+            self._lock_fd = -1
+
     @Slot(str)
     def open(self, path: str) -> None:
         path = _local(path)
@@ -2133,10 +2195,18 @@ class Animate(QObject):
             return
         if not self._fresh(doc):
             return
-        if notes:                                                   # (said before anything is saved over it)
+        self._path = Path(path)
+        self._seen = _stamp(str(self._path))
+        if self._take_lock(self._path) == "busy":
+            self._opened_elsewhere = True
+            self.said.emit(
+                f"“{self._path.stem}” is already open in another window. "
+                "Saving here will keep your edits in a separate copy so the other window's work isn't overwritten.",
+                True,
+            )
+        elif notes:                                                 # (said before anything is saved over it)
             self.said.emit(f"Opened, but Flipbook left out {notes[0]}" + (f" and {len(notes) - 1} more like it" if len(notes) > 1 else "")
                            + ". Saving keeps it without them: Save In Another Folder keeps the original.", True)
-        self._path = Path(path)
         self._remember()
         self.changed.emit()
 
@@ -2145,19 +2215,43 @@ class Animate(QObject):
         """Saved (True), or said why not (False). Nothing to save is saved."""
         if self._demo or not self._dirty:
             return True
-        if self._path is None:
-            d = self._docs_dir()
-            d.mkdir(parents=True, exist_ok=True)
-            n, self._path = 1, d / "Untitled Animation.hanim"
-            while self._path.exists():
-                n += 1
-                self._path = d / f"Untitled Animation {n}.hanim"
+        claimed = None
         try:
             import huginn_store
-            huginn_store.write_json(self._path, self._doc, mode=None)
+            if self._path is None:
+                claimed = _claim_file(self._docs_dir(), "Untitled Animation", ".hanim")
+                huginn_store.write_json(claimed, self._doc, mode=None)
+                self._path = claimed
+                claimed = None
+                self._opened_elsewhere = False
+                self._take_lock(self._path)
+            else:
+                if self._opened_elsewhere and self._take_lock(self._path) != "busy":
+                    if self._seen is None or _stamp(str(self._path)) == self._seen:
+                        self._opened_elsewhere = False
+                changed_on_disk = self._seen is not None and self._path.exists() and _stamp(str(self._path)) != self._seen
+                if self._opened_elsewhere or changed_on_disk:
+                    folder = self._path.parent if os.access(self._path.parent, os.W_OK) else self._docs_dir()
+                    old_name = self._path.name
+                    claimed = _claim_file(folder, f"{self._path.stem} (my changes)", self._path.suffix or ".hanim")
+                    huginn_store.write_json(claimed, self._doc, mode=None)
+                    self._path = claimed
+                    claimed = None
+                    self._opened_elsewhere = False
+                    self._take_lock(self._path)
+                    self.said.emit(
+                        f"“{old_name}” is open or was changed in another window. Your version is saved beside it as "
+                        f"“{self._path.name}”; the original is untouched.",
+                        True,
+                    )
+                else:
+                    huginn_store.write_json(self._path, self._doc, mode=None)
+            self._seen = _stamp(str(self._path))
             self._dirty = False
             self._remember()
         except OSError as err:
+            if claimed is not None:
+                claimed.unlink(missing_ok=True)
             self.said.emit(f"Couldn't save: {err.strerror or err}", True)
             self.changed.emit()
             return False
@@ -2175,18 +2269,24 @@ class Animate(QObject):
         if not name or self._demo:
             return
         self._dirty = True
-        self.save()
+        if not self.save() or self._path is None:
+            return
         new = self._path.with_name(name + ".hanim")
         if new == self._path:
             return
         if new.exists():
             self.said.emit(f"There's already an animation called “{name}” there.", True)
             return
+        old = self._path
+        self._release_lock()
         try:
-            self._path.rename(new)
+            old.rename(new)
             self._path = new
+            self._take_lock(new)
+            self._seen = _stamp(str(new))
             self._remember()
         except OSError as err:
+            self._take_lock(old)
             self.said.emit(f"Couldn't rename it: {err.strerror or err}", True)
         self.changed.emit()
 
@@ -2198,10 +2298,6 @@ class Animate(QObject):
         if not path.endswith(".hanim"):
             path += ".hanim"
         target = Path(path)
-        n = 2
-        while target.exists() and target != self._path:            # (never over another animation)
-            target = Path(path).with_name(f"{Path(path).stem} {n}.hanim")
-            n += 1
         # sounds named from the old folder are named from the new one (or in full): they still play from there
         moved = copy.deepcopy(self._doc)
         for la in moved["layers"]:
@@ -2211,14 +2307,24 @@ class Animate(QObject):
                     la["sound"]["file"] = str(full.relative_to(target.parent.resolve()))
                 except (ValueError, OSError):
                     la["sound"]["file"] = str(full)
+        claimed = None
         try:
             import huginn_store
+            if target != self._path:
+                claimed = _claim_file(target.parent, target.stem, target.suffix or ".hanim")
+                target = claimed
             huginn_store.write_json(target, moved, mode=None)
+            claimed = None
         except OSError as err:
+            if claimed is not None:
+                claimed.unlink(missing_ok=True)
             self.said.emit(f"Couldn't save it there: {err.strerror or err}", True)
             return False
         self._doc = moved
         self._path, self._dirty = target, False
+        self._opened_elsewhere = False
+        self._take_lock(target)
+        self._seen = _stamp(str(target))
         self._remember()
         self.changed.emit()
         return True
@@ -2324,7 +2430,10 @@ class Animate(QObject):
         """The window closing: the animation saved first (or a copy kept). False keeps the window open."""
         self._play.stop()
         self._sound_stop()
-        return self._keep_safe()
+        ok = self._keep_safe()
+        if ok:
+            self._release_lock()
+        return ok
 
 
 # ---------------------------------------------------------------------------------------------- the stage

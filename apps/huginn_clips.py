@@ -2505,6 +2505,52 @@ def free_folder(root: Path, name: str) -> Path:
     return out
 
 
+def _claim_folder(root: Path, name: str) -> Path:
+    """Atomically create a unique `<name>.clips` (or `<name> 2.clips`…) folder; two windows can't get the same one."""
+    root.mkdir(parents=True, exist_ok=True)
+    n = 1
+    while True:
+        candidate = root / (f"{name}.clips" if n == 1 else f"{name} {n}.clips")
+        try:
+            candidate.mkdir(exist_ok=False)
+            return candidate
+        except FileExistsError:
+            n += 1
+
+
+def _file_stamp(path: Path):
+    try:
+        st = os.stat(path)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _try_open_lock(lock_path: Path) -> tuple:
+    """Non-blocking exclusive flock on `lock_path`: ('ok', fd), ('busy', -1), or ('unsupported', -1)."""
+    try:
+        import fcntl
+        fd = os.open(str(lock_path), os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    except (ImportError, OSError):
+        return ("unsupported", -1)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return ("ok", fd)
+    except BlockingIOError:
+        os.close(fd)
+        return ("busy", -1)
+    except OSError:
+        os.close(fd)
+        return ("unsupported", -1)
+
+
+def _lock_busy(lock_path: Path) -> bool:
+    status, fd = _try_open_lock(lock_path)
+    if fd >= 0:
+        os.close(fd)
+    return status == "busy"
+
+
 def free_name(path: Path) -> Path:
     """path, or path.2, path.3…: a file kept aside is never written over by the next one."""
     out, n = path, 2
@@ -2547,6 +2593,7 @@ class Clips(QObject):
         self._frame.connect(self._got_frame)
         self._demo, self._provider = demo, provider
         self._file = STORE / "project.json"                 # (the open project's file: set when it's opened)
+        self._lock_fd, self._opened_elsewhere, self._seen, self._unsaved_new = -1, False, None, False
         self._backed_at = 0.0
         self._p = new_project()
         self._root, self._path = self._p, []                # the film, and the compound clips opened inside it
@@ -2629,9 +2676,44 @@ class Clips(QObject):
             else:
                 self._p = new_project()
                 self._file = free_folder(projects_root(), "My Movie") / "project.json"
+                self._unsaved_new = True
         self._load_problem = " ".join(problems)
-        self._remember()
-        self._backup(True)
+        self._opened_elsewhere = False
+        self._seen = _file_stamp(self._file) if self._file.exists() else None
+        if self._file.exists() and self._file.parent.suffix == ".clips":
+            if self._take_lock(self._file) == "busy":
+                self._opened_elsewhere = True
+                warn = (f"“{self._file.parent.name[:-len('.clips')]}” is already open in another window. "
+                        "Edits made here will be saved as a separate copy so the other window's work isn't overwritten.")
+                self._load_problem = (self._load_problem + " " + warn).strip()
+        if not self._opened_elsewhere:
+            self._remember()
+            self._backup(True)
+
+    def _release_lock(self) -> None:
+        if self._lock_fd >= 0:
+            try:
+                os.close(self._lock_fd)
+            except OSError:
+                pass
+            self._lock_fd = -1
+
+    def _take_lock(self, file: Path) -> str:
+        self._release_lock()
+        if self._demo or not file.parent.is_dir():
+            return "unsupported"
+        status, fd = _try_open_lock(file.parent / ".huginn-open.lock")
+        if status == "ok":
+            self._lock_fd = fd
+        return status
+
+    def __del__(self):
+        if getattr(self, "_lock_fd", -1) >= 0:
+            try:
+                os.close(self._lock_fd)
+            except OSError:
+                pass
+            self._lock_fd = -1
 
     def _migrate(self, legacy: Path, problems: list):
         """The single project.json of an older Clips, copied into Videos/Clips/Projects/<name>.clips, read back to
@@ -2652,9 +2734,7 @@ class Clips(QObject):
         made = None
         try:
             root = projects_root()
-            root.mkdir(parents=True, exist_ok=True)
-            folder = free_folder(root, clean_name(p.get("name")))
-            folder.mkdir()
+            folder = _claim_folder(root, clean_name(p.get("name")))
             made = folder
             write_atomic(folder / "project.json", data)
             if read_back(folder / "project.json") != data:
@@ -2734,15 +2814,46 @@ class Clips(QObject):
 
     def _save_file(self) -> None:
         if not self._demo:
+            first = not self._file.exists()
+            switched = False
             try:
-                first = not self._file.exists()
+                if self._unsaved_new or (first and self._file.parent.suffix == ".clips" and not self._file.parent.exists()):
+                    base = clean_name(self._root.get("name") or (self._file.parent.name[:-len(".clips")] if self._file.parent.suffix == ".clips" else "My Movie"))
+                    folder = _claim_folder(projects_root(), base)
+                    self._file = folder / "project.json"
+                    self._root["name"] = folder.name[:-len(".clips")]
+                    self._unsaved_new = False
+                    self._opened_elsewhere = False
+                    self._take_lock(self._file)
+                    switched = True
+                elif not first:
+                    if self._opened_elsewhere and self._take_lock(self._file) != "busy":
+                        if self._seen is None or _file_stamp(self._file) == self._seen:
+                            self._opened_elsewhere = False
+                    changed_on_disk = self._seen is not None and self._file.exists() and _file_stamp(self._file) != self._seen
+                    if self._opened_elsewhere or changed_on_disk:
+                        base = self._file.parent.name[:-len(".clips")] if self._file.parent.suffix == ".clips" else self._file.stem
+                        folder = _claim_folder(projects_root(), f"{base} (my changes)")
+                        self._file = folder / "project.json"
+                        self._root["name"] = folder.name[:-len(".clips")]
+                        self._opened_elsewhere = False
+                        self._take_lock(self._file)
+                        switched = True
+                        self.said.emit(
+                            f"“{base}” is open or was changed in another window. Your version is saved as "
+                            f"“{self._root['name']}”; the original is untouched.",
+                            True,
+                        )
                 import huginn_store
                 huginn_store.write_json(self._file, self._root, mode=0o600)
+                self._seen = _file_stamp(self._file)
             except OSError as e:
                 self.said.emit(f"Couldn't save the project: {e.strerror or e}", True)
                 return
-            if first:
+            if first or switched:
                 self._remember()
+                if switched:
+                    self.projectChanged.emit()
             self._backup()
 
     def _before(self) -> None:
@@ -3970,6 +4081,7 @@ class Clips(QObject):
 
     # ---------------------------------------------------------------- projects: new, open, copy, rename, delete
     projectPath = Property(str, lambda self: str(self._file.parent) if self._file.parent.suffix == ".clips" else "", notify=projectChanged)
+    openedElsewhere = Property(bool, lambda self: self._opened_elsewhere, notify=projectChanged)
 
     def _refuse(self, why: str, result: str = None) -> str:
         self.said.emit(why, True)
@@ -3995,11 +4107,9 @@ class Clips(QObject):
         return None
 
     def _make_folder(self, name: str, p: dict) -> Path:
-        """A new project folder holding p, named after name (made unique: "My Movie 2")."""
+        """A new project folder holding p, named after name (made unique atomically: "My Movie 2")."""
         root = projects_root()
-        root.mkdir(parents=True, exist_ok=True)
-        folder = free_folder(root, clean_name(name))
-        folder.mkdir()
+        folder = _claim_folder(root, clean_name(name))
         p["name"] = folder.name[:-len(".clips")]
         import huginn_store
         huginn_store.write_json(folder / "project.json", p, mode=0o600)
@@ -4012,6 +4122,7 @@ class Clips(QObject):
         self.pause()
         if self._words["busy"]:
             self.stopTranscribing()
+        self._release_lock()
         self._project_gen += 1
         self._import_generation += 1
         self._file, self._p = file, p
@@ -4023,8 +4134,20 @@ class Clips(QObject):
         self._thumbs, self._waves, self._proxies, self._proxying = {}, {}, {}, set()
         self._steadying, self._smoothing, self._hearing = {}, {}, set()
         self._dirty_xml = True
-        self._remember()
-        self._backup(True)
+        self._opened_elsewhere = False
+        self._unsaved_new = not self._demo and not self._file.exists() and self._file.parent.suffix == ".clips"
+        self._seen = _file_stamp(self._file) if not self._demo and self._file.exists() else None
+        if not self._demo and self._file.exists() and self._file.parent.suffix == ".clips":
+            if self._take_lock(self._file) == "busy":
+                self._opened_elsewhere = True
+                self.said.emit(
+                    f"“{self._file.parent.name[:-len('.clips')]}” is already open in another window. "
+                    "Edits made here will be saved as a separate copy so the other window's work isn't overwritten.",
+                    True,
+                )
+        if not self._opened_elsewhere:
+            self._remember()
+            self._backup(True)
         self._refresh_media()
         self.changed.emit()
         self.pickChanged.emit()
@@ -4131,12 +4254,20 @@ class Clips(QObject):
             return ""
         if target.exists():
             return self._refuse("There's a project with that name already.")
+        is_open = folder == self._file.parent
+        if (is_open and self._opened_elsewhere) or (not is_open and _lock_busy(folder / ".huginn-open.lock")):
+            return self._refuse("That project is open in another window.")
+        if is_open:
+            self._release_lock()
         try:
             os.rename(folder, target)
         except OSError as e:
+            if is_open:
+                self._take_lock(self._file)
             return self._refuse(f"Couldn't rename it: {e.strerror or e}")
-        if folder == self._file.parent:
+        if is_open:
             self._file = target / "project.json"
+            self._take_lock(self._file)
             self._root["name"] = name
             self._save_file()
             self._remember()
@@ -4163,13 +4294,19 @@ class Clips(QObject):
         if folder is None:
             return self._refuse("That project isn't in Videos/Clips/Projects.")
         was_open = folder == self._file.parent
+        if (was_open and self._opened_elsewhere) or (not was_open and _lock_busy(folder / ".huginn-open.lock")):
+            return self._refuse("That project is open in another window.")
         if was_open:
             why = self._busy()
             if why:
                 return why
         self._flush()
+        if was_open:
+            self._release_lock()
         moved = QFile.moveToTrash(str(folder))
         if not (moved[0] if isinstance(moved, tuple) else moved) or folder.exists():
+            if was_open:
+                self._take_lock(self._file)
             return self._refuse("Couldn't move it to the Trash, so it's kept.")
         if was_open:
             for d in self._folders():
@@ -6297,3 +6434,4 @@ class Clips(QObject):
         if self._save_soon.isActive():                       # (a drag's last value, not yet written)
             self._save_soon.stop()
             self._save_file()
+        self._release_lock()
