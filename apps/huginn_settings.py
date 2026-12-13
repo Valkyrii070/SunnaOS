@@ -34,6 +34,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -1853,6 +1854,7 @@ class SystemSettings(QObject):
         self._zones = None
         self._apps = None
         self._report = {}
+        self._wallpaper_request = 0
         self._back.connect(self._take)
 
     def _page(name, sig):                                       # noqa: N805  (a helper for the class body)
@@ -1910,6 +1912,20 @@ class SystemSettings(QObject):
 
     @Slot(str, object)
     def _take(self, page: str, data) -> None:
+        if page == "!wallpaper":
+            request, dest, older, problem = data
+            if request != self._wallpaper_request:
+                if dest:
+                    threading.Thread(target=self._discard_wallpapers, args=((dest,),), name="wallpaper cleanup").start()
+                return
+            if problem:
+                self.said.emit(problem, True)
+                return
+            self._shell.set("wallpaper", str(dest))
+            queued = getattr(self._shell, "_later", None)
+            if queued is not None:
+                threading.Thread(target=self._discard_wallpapers, args=(older, queued), name="wallpaper cleanup").start()
+            return
         if page == "!said":
             self.said.emit(data[0], data[1])
             return
@@ -3304,33 +3320,48 @@ class SystemSettings(QObject):
         into Huginn's own folder first, so moving or deleting the original doesn't take it off the desktop."""
         if self._shell is None:
             return
+        self._wallpaper_request += 1
+        request = self._wallpaper_request
         if not path:
             self._shell.set("wallpaper", "")
             return
         src = Path(path)
-        if not src.is_file() or not src.name.lower().endswith(self._shell.PICTURES):
+        if not src.name.lower().endswith(self._shell.PICTURES):
             self.said.emit("That isn't a picture Sunna can show.", True)
             return
         if self._demo:
             self._shell.set("wallpaper", str(src))
             return
         folder = DATA / "huginn" / "wallpapers"
-        try:
-            folder.mkdir(parents=True, exist_ok=True)
-            dest = folder / src.name
-            if src.resolve() != dest.resolve():
-                for old in folder.iterdir():                     # only the picture in use is kept
-                    if old.is_file() and old != dest:
-                        old.unlink()
-                shutil.copy2(src, dest)
-        except OSError as err:
-            self.said.emit(f"The picture couldn't be copied: {err.strerror or err}", True)
-            return
-        self._shell.set("wallpaper", str(dest))
+
+        def work():
+            from huginn_store import copy_file
+            dest = folder / (uuid.uuid4().hex + src.suffix.lower())
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+                older = tuple(p for p in folder.iterdir() if not p.name.startswith(".") and p.is_file())
+                copy_file(src, dest, mode=0o600, preserve_times=True, overwrite=False)
+            except OSError as err:
+                self._back.emit("!wallpaper", (request, None, (), f"The picture couldn't be copied: {err.strerror or err}"))
+                return
+            self._back.emit("!wallpaper", (request, dest, older, ""))
+
+        threading.Thread(target=work, name="wallpaper copy").start()
+
+    @staticmethod
+    def _discard_wallpapers(paths, queued=None) -> None:
+        if queued is None or queued.settle():
+            for path in paths:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
     # -------------------------------------------------------------- Appearance: live wallpapers you make
     def _shell_set(self, key: str, value: str) -> None:
         if self._shell is not None:
+            if key == "wallpaper":
+                self._wallpaper_request += 1
             self._shell.set(key, value)
 
     @Slot(str, "QVariant", str, bool, result=str)
