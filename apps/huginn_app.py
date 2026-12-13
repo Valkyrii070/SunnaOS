@@ -29,9 +29,9 @@ from PySide6.QtQuick import QQuickWindow  # noqa: E402,F401
 
 from huginn_shell import make_theme  # noqa: E402
 # (moved to a file of its own; every name is still huginn_app.X too, for the tests and whoever asks here)
-from huginn_app_core import (AUDIO, DATA_HOME, DOCS, DOUBLE_ENDINGS, IMAGES, VIDEO, _rm, _uid, file_kind,  # noqa: E402,F401 — some only pass through
-                             free_name, human_size, mount_of, move_to_trash, natural, said_place, send_by_mail,
-                             split_name, trash_bins, trash_home, trash_items, without_place)
+from huginn_app_core import (AUDIO, DATA_HOME, DOCS, DOUBLE_ENDINGS, IMAGES, VIDEO, _rm, _uid, copy_stat, file_kind,  # noqa: E402,F401 — some only pass through
+                             free_name, fsync_dir, fsync_file, human_size, mount_of, move_to_trash, natural, said_place,
+                             send_by_mail, split_name, trash_bins, trash_home, trash_items, without_place)
 
 
 # The backends load when their app asks for them, not with this file: main() imports the one it starts, and these names

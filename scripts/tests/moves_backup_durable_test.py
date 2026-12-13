@@ -15,6 +15,7 @@ Verifies:
 
     QT_QPA_PLATFORM=offscreen python3 scripts/tests/moves_backup_durable_test.py .
 """
+import contextlib
 import errno
 import os
 import shutil
@@ -22,6 +23,7 @@ import stat
 import sys
 import tempfile
 import time
+import unicodedata
 from pathlib import Path
 from unittest.mock import patch
 
@@ -563,6 +565,272 @@ try:
           and (restored_dirs[0] / "link.txt").is_symlink()
           and bool(os.stat(restored_dirs[0] / "notes.txt").st_mode & stat.S_IWUSR),
           restored_dirs)
+
+    # ======================================================================================== 9. Case-insensitive & Unicode-clash protection (review #1)
+    @contextlib.contextmanager
+    def case_insensitive_dir(ci_root: Path):
+        """Simulate a case-insensitive & NFC-normalising filesystem (FAT/exFAT/SMB) under `ci_root` on Linux ext4."""
+        root_str = str(ci_root.resolve())
+        real_lexists = os.path.lexists
+        real_unlink = os.unlink
+
+        def _norm(name: str) -> str:
+            return unicodedata.normalize("NFC", name).casefold()
+
+        def _resolve_ci(p):
+            s = os.fspath(p)
+            if not (s == root_str or s.startswith(root_str + os.sep)):
+                return p
+            rel = os.path.relpath(s, root_str)
+            if rel == ".":
+                return p
+            cur = Path(root_str)
+            for part in Path(rel).parts:
+                want = _norm(part)
+                matched = None
+                try:
+                    for existing in os.listdir(cur):
+                        if _norm(existing) == want:
+                            matched = existing
+                            break
+                except OSError:
+                    pass
+                cur = cur / (matched if matched is not None else part)
+            return str(cur) if isinstance(p, str) else cur
+
+        def _ci_lexists(p):
+            return real_lexists(_resolve_ci(p))
+
+        def _ci_rename(a, b):
+            return real_rename(_resolve_ci(a), _resolve_ci(b))
+
+        def _ci_replace(a, b):
+            return real_replace(_resolve_ci(a), _resolve_ci(b))
+
+        def _ci_unlink(p, *a, **kw):
+            if kw.get("dir_fd") is not None:
+                return real_unlink(p, *a, **kw)
+            return real_unlink(_resolve_ci(p), *a, **kw)
+
+        with patch("os.path.lexists", side_effect=_ci_lexists), \
+                patch("os.rename", side_effect=_ci_rename), \
+                patch("os.replace", side_effect=_ci_replace), \
+                patch("os.unlink", side_effect=_ci_unlink):
+            yield
+
+    for mode in ("keep", "skip"):
+        for move in (True, False):
+            ci_a = tmp_home / f"ci_{mode}_{move}_a"
+            ci_b = tmp_home / f"ci_{mode}_{move}_b"
+            ci_a.mkdir()
+            ci_b.mkdir()
+            (ci_a / "Photo.txt").write_text("FIRST", encoding="utf-8")
+            (ci_a / "photo.txt").write_text("SECOND", encoding="utf-8")
+
+            def _ci_xdev_replace(a, b, _ca=ci_a, _cb=ci_b):
+                if str(Path(a).resolve()).startswith(str(_ca.resolve()) + os.sep):
+                    raise OSError(errno.EXDEV, "cross-device", str(a), str(b))
+                # Resolve destination case-insensitively under _cb
+                bp = Path(b)
+                if str(bp.parent.resolve()).startswith(str(_cb.resolve())):
+                    want = unicodedata.normalize("NFC", bp.name).casefold()
+                    for ex in os.listdir(bp.parent):
+                        if unicodedata.normalize("NFC", ex).casefold() == want:
+                            bp = bp.parent / ex
+                            break
+                return real_replace(a, bp)
+
+            with case_insensitive_dir(ci_b), patch("os.replace", side_effect=_ci_xdev_replace):
+                f = hfiles.Files(ci_b, persist=False)
+                f._transfer([ci_a / "Photo.txt", ci_a / "photo.txt"], ci_b, move=move, mode=mode)
+                run_job(f)
+            all_vals = [p.read_text(encoding="utf-8") for p in list(ci_a.iterdir()) + list(ci_b.iterdir()) if p.is_file()]
+            both_kept = "FIRST" in all_vals and "SECOND" in all_vals
+            if mode == "keep":
+                dest_vals = [p.read_text(encoding="utf-8") for p in ci_b.iterdir() if p.is_file()]
+                check(f"case-insensitive {mode} {'move' if move else 'copy'} keeps both files without loss",
+                      both_kept and "FIRST" in dest_vals and "SECOND" in dest_vals, (list(ci_a.iterdir()), list(ci_b.iterdir()), all_vals))
+            else:
+                dest_vals = [p.read_text(encoding="utf-8") for p in ci_b.iterdir() if p.is_file()]
+                check(f"case-insensitive {mode} {'move' if move else 'copy'} skips second without losing either",
+                      both_kept and dest_vals == ["FIRST"] and (ci_a / "photo.txt").exists(),
+                      (list(ci_a.iterdir()), list(ci_b.iterdir()), dest_vals))
+
+    # Second guard: a fresh entry in commit_file_batch must not replace a file that appeared on disk meanwhile
+    guard_a = tmp_home / "guard_a"
+    guard_b = tmp_home / "guard_b"
+    guard_a.mkdir()
+    guard_b.mkdir()
+    (guard_a / "race.txt").write_text("NEW-FROM-A", encoding="utf-8")
+    guard_errs = []
+
+    def _appear_before_fsync(p, expected_size=None):
+        (guard_b / "race.txt").write_text("APPEARED-ON-B", encoding="utf-8")
+        return real_fsync_file(p, expected_size)
+
+    with patch("os.replace", side_effect=cross_drive_replace(guard_a)), \
+            patch.object(hfiles.Files, "_fsync_file", side_effect=_appear_before_fsync):
+        f = hfiles.Files(guard_b, persist=False)
+        f.failed.connect(guard_errs.append)
+        f._transfer([guard_a / "race.txt"], guard_b, move=True, mode="keep")
+        run_job(f)
+    check("fresh batch guard refuses to overwrite a target that appeared meanwhile and keeps original",
+          (guard_a / "race.txt").exists() and (guard_a / "race.txt").read_text(encoding="utf-8") == "NEW-FROM-A"
+          and (guard_b / "race.txt").read_text(encoding="utf-8") == "APPEARED-ON-B" and bool(guard_errs),
+          (guard_a.exists(), (guard_b / "race.txt").read_text(encoding="utf-8"), guard_errs))
+
+    # Folder containing Photo.txt and photo.txt: succeeds on case-sensitive ext4, aborts cleanly on case-insensitive drive
+    fold_cs_a = tmp_home / "fold_cs_a"
+    fold_cs_b = tmp_home / "fold_cs_b"
+    (fold_cs_a / "pics").mkdir(parents=True)
+    fold_cs_b.mkdir()
+    (fold_cs_a / "pics" / "Photo.txt").write_text("ONE", encoding="utf-8")
+    (fold_cs_a / "pics" / "photo.txt").write_text("TWO", encoding="utf-8")
+    with patch("os.replace", side_effect=cross_drive_replace(fold_cs_a)):
+        f = hfiles.Files(fold_cs_b, persist=False)
+        f._transfer([fold_cs_a / "pics"], fold_cs_b, move=True, mode="keep")
+        run_job(f)
+    check("folder with Photo.txt and photo.txt moves cleanly on case-sensitive ext4",
+          not (fold_cs_a / "pics").exists()
+          and (fold_cs_b / "pics" / "Photo.txt").read_text(encoding="utf-8") == "ONE"
+          and (fold_cs_b / "pics" / "photo.txt").read_text(encoding="utf-8") == "TWO")
+
+    fold_ci_a = tmp_home / "fold_ci_a"
+    fold_ci_b = tmp_home / "fold_ci_b"
+    (fold_ci_a / "pics").mkdir(parents=True)
+    fold_ci_b.mkdir()
+    (fold_ci_a / "pics" / "Photo.txt").write_text("ONE", encoding="utf-8")
+    (fold_ci_a / "pics" / "photo.txt").write_text("TWO", encoding="utf-8")
+    fold_ci_errs = []
+
+    def _ci_fold_replace(a, b):
+        if str(Path(a).resolve()).startswith(str(fold_ci_a.resolve()) + os.sep):
+            raise OSError(errno.EXDEV, "cross-device", str(a), str(b))
+        bp = Path(b)
+        if str(bp.parent.resolve()).startswith(str(fold_ci_b.resolve())):
+            want = unicodedata.normalize("NFC", bp.name).casefold()
+            for ex in os.listdir(bp.parent):
+                if unicodedata.normalize("NFC", ex).casefold() == want:
+                    bp = bp.parent / ex
+                    break
+        return real_replace(a, bp)
+
+    with case_insensitive_dir(fold_ci_b), patch("os.replace", side_effect=_ci_fold_replace):
+        f = hfiles.Files(fold_ci_b, persist=False)
+        f.failed.connect(fold_ci_errs.append)
+        f._transfer([fold_ci_a / "pics"], fold_ci_b, move=True, mode="keep")
+        run_job(f)
+    check("folder with Photo.txt and photo.txt on case-insensitive drive stops cleanly and keeps original intact",
+          (fold_ci_a / "pics" / "Photo.txt").read_text(encoding="utf-8") == "ONE"
+          and (fold_ci_a / "pics" / "photo.txt").read_text(encoding="utf-8") == "TWO"
+          and not (fold_ci_b / "pics").exists() and bool(fold_ci_errs),
+          (list((fold_ci_a / "pics").iterdir()), list(fold_ci_b.iterdir()), fold_ci_errs))
+
+    # ======================================================================================== 10. Backup skips EFBIG/EILSEQ, fails on ENOSPC/EIO (review #2)
+    bk_fat_src = tmp_home / "bk_fat_src"
+    bk_fat_dst = tmp_home / "bk_fat_dst"
+    bk_fat_src.mkdir()
+    bk_fat_dst.mkdir()
+    (bk_fat_src / "a.txt").write_text("alpha", encoding="utf-8")
+    (bk_fat_src / "huge.bin").write_bytes(b"Z" * 100_000)
+    (bk_fat_src / "badname.txt").write_text("bad", encoding="utf-8")
+    (bk_fat_src / "z.txt").write_text("omega", encoding="utf-8")
+
+    class _EfbigWriter:
+        def __init__(self, fh):
+            self._fh = fh
+
+        def write(self, data):
+            self._fh.write(data[:1024])
+            raise OSError(errno.EFBIG, "File too large")
+
+        def __enter__(self):
+            self._fh.__enter__()
+            return self
+
+        def __exit__(self, *a):
+            return self._fh.__exit__(*a)
+
+    def _fat_open(file, mode="r", *a, **kw):
+        name = Path(file).name
+        if "w" in mode and name == "badname.txt":
+            raise OSError(errno.EILSEQ, "Invalid or incomplete multibyte or wide character", str(file))
+        fh = real_open(file, mode, *a, **kw)
+        if "w" in mode and name == "huge.bin":
+            return _EfbigWriter(fh)
+        return fh
+
+    with patch("builtins.open", side_effect=_fat_open):
+        r_fat = more.run_backup(bk_fat_src, str(bk_fat_dst), keep=2)
+    fat_snap = Path(r_fat["path"]) if r_fat["path"] else None
+    check("backup skips EFBIG and EILSEQ files, removes partial copy, and finishes the rest",
+          r_fat["ok"] and r_fat["copied"] == 2 and r_fat["skipped"] == 2
+          and fat_snap is not None and (fat_snap / "a.txt").is_file() and (fat_snap / "z.txt").is_file()
+          and not (fat_snap / "huge.bin").exists() and not (fat_snap / "badname.txt").exists(),
+          (r_fat, list(fat_snap.iterdir()) if fat_snap and fat_snap.exists() else []))
+
+    # ENOSPC on write must still fail the backup completely
+    time.sleep(1.1)
+    class _EnospcWriter:
+        def __init__(self, fh):
+            self._fh = fh
+
+        def write(self, _data):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        def __enter__(self):
+            self._fh.__enter__()
+            return self
+
+        def __exit__(self, *a):
+            return self._fh.__exit__(*a)
+
+    def _enospc_open(file, mode="r", *a, **kw):
+        fh = real_open(file, mode, *a, **kw)
+        if "w" in mode and Path(file).name == "huge.bin":
+            return _EnospcWriter(fh)
+        return fh
+
+    with patch("builtins.open", side_effect=_enospc_open):
+        r_full = more.run_backup(bk_fat_src, str(bk_fat_dst), keep=2)
+    check("backup still fails completely on ENOSPC write error", not r_full["ok"] and "No space" in r_full["error"], r_full)
+
+    # ======================================================================================== 11. Trash keeps note if cross-drive delete fails part-way (review #3)
+    tr_drive = tmp_home / "trash_other_drive"
+    tr_locked = tr_drive / "trash_locked"
+    (tr_locked / "sub").mkdir(parents=True)
+    (tr_locked / "x.txt").write_text("keep1", encoding="utf-8")
+    (tr_locked / "sub" / "y.txt").write_text("keep2", encoding="utf-8")
+    os.chmod(tr_locked / "sub", 0o555)
+    tr_err = None
+    try:
+        with patch("os.rename", side_effect=cross_drive_rename(tr_drive)):
+            core.move_to_trash(str(tr_locked))
+    except OSError as err:
+        tr_err = err
+    finally:
+        os.chmod(tr_locked / "sub", 0o755)
+    tr_found = [it for it in core.trash_items() if it["name"] == "trash_locked"]
+    check("cross-drive move_to_trash keeps .trashinfo note and reports clearly when deleting original fails part-way",
+          tr_err is not None and "deleted" in str(tr_err).lower()
+          and len(tr_found) == 1 and tr_found[0]["note"].is_file()
+          and (Path(tr_found[0]["item"]) / "x.txt").read_text(encoding="utf-8") == "keep1"
+          and (Path(tr_found[0]["item"]) / "sub" / "y.txt").read_text(encoding="utf-8") == "keep2",
+          (tr_err, tr_found))
+
+    # ======================================================================================== 12. Backup best-effort read-back calls posix_fadvise (review #4)
+    if hasattr(os, "posix_fadvise") and hasattr(os, "POSIX_FADV_DONTNEED"):
+        bk_adv_src = tmp_home / "bk_adv_src"
+        bk_adv_dst = tmp_home / "bk_adv_dst"
+        bk_adv_src.mkdir()
+        bk_adv_dst.mkdir()
+        (bk_adv_src / "doc.txt").write_text("advise me", encoding="utf-8")
+        adv_calls = []
+        real_fadvise = os.posix_fadvise
+        with patch("os.posix_fadvise", side_effect=lambda fd, off, ln, adv: (adv_calls.append(adv), real_fadvise(fd, off, ln, adv))[1]):
+            r_adv = more.run_backup(bk_adv_src, str(bk_adv_dst), keep=2)
+        check("backup best-effort read-back calls posix_fadvise(POSIX_FADV_DONTNEED)",
+              r_adv["ok"] and os.POSIX_FADV_DONTNEED in adv_calls, (r_adv, adv_calls))
 
 finally:
     shutil.rmtree(tmp_home, ignore_errors=True)

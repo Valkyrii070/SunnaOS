@@ -20,8 +20,8 @@ from PySide6.QtCore import (Property, QFileSystemWatcher, QMimeData, QMimeDataba
                             QTimer, QUrl, Signal, Slot)
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 
-from huginn_app_core import (_rm, _uid, DATA_HOME, file_kind, free_name, human_size, IMAGES, move_to_trash, natural,
-                             send_by_mail, trash_home, trash_items, VIDEO)
+from huginn_app_core import (_rm, _uid, copy_stat, DATA_HOME, file_kind, free_name, fsync_dir, fsync_file, human_size,
+                             IMAGES, move_to_trash, natural, send_by_mail, trash_home, trash_items, VIDEO)
 from huginn_app_documents import TEXT_LIMIT, TEXT_SUFFIXES
 from huginn_app_thumbs import OFFICE_THUMBS
 
@@ -1594,49 +1594,20 @@ class Files(QObject):
 
     @staticmethod
     def _fsync_file(path: Path, expected_size: int = None) -> None:
-        import errno
-        fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-        try:
-            if expected_size is not None and os.fstat(fd).st_size != expected_size:
-                raise OSError(errno.EIO, "copied file size mismatch", str(path))
-            try:
-                os.fsync(fd)
-            except OSError as err:
-                if err.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS):
-                    raise
-        finally:
-            os.close(fd)
+        fsync_file(path, expected_size)
 
     @staticmethod
     def _fsync_dir(folder: Path) -> None:
-        import errno
-        try:
-            fd = os.open(str(folder), os.O_RDONLY)
-        except OSError as err:
-            if err.errno in (errno.EINVAL, errno.EBADF, errno.EROFS, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EPERM, errno.EACCES):
-                return
-            raise
-        try:
-            os.fsync(fd)
-        except OSError as err:
-            if err.errno not in (errno.EINVAL, errno.EBADF, errno.EROFS, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EPERM, errno.EACCES):
-                raise
-        finally:
-            os.close(fd)
+        fsync_dir(folder)
 
     @staticmethod
     def _copy_stat(src: Path, dst: Path) -> None:
-        import errno
-        try:
-            shutil.copystat(src, dst, follow_symlinks=True)
-        except OSError as err:
-            if err.errno not in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EACCES):
-                raise
-            try:
-                st = os.stat(src)
-                os.utime(dst, ns=(st.st_atime_ns, st.st_mtime_ns))
-            except OSError:
-                pass
+        copy_stat(src, dst)
+
+    @staticmethod
+    def _fold_key(target: Path) -> tuple:
+        import unicodedata
+        return (target.parent, unicodedata.normalize("NFC", target.name).casefold())
 
     @classmethod
     def _durable_move(cls, src, dst) -> None:
@@ -1789,7 +1760,7 @@ class Files(QObject):
                 raise
             return part, written
 
-        pending_parts, pending_bytes, dirty_dirs = [], [0], set()
+        pending_parts, pending_keys, pending_bytes, dirty_dirs, folder_written = [], set(), [0], set(), set()
 
         def drop_pending_parts() -> None:
             for part, _target, _sz in pending_parts:
@@ -1798,8 +1769,10 @@ class Files(QObject):
                 except OSError:
                     pass
             pending_parts.clear()
+            pending_keys.clear()
             pending_bytes[0] = 0
             dirty_dirs.clear()
+            folder_written.clear()
 
         def flush_parts() -> None:
             if not pending_parts:
@@ -1821,6 +1794,7 @@ class Files(QObject):
                     raise
                 dirty_dirs.add(target.parent)
                 tick(1)
+            pending_keys.clear()
             pending_bytes[0] = 0
 
         def flush_tree() -> None:
@@ -1830,10 +1804,29 @@ class Files(QObject):
                     raise InterruptedError
                 self._fsync_dir(folder)
             dirty_dirs.clear()
+            folder_written.clear()
+
+        def guard_folder_clash(target: Path) -> None:
+            """If an earlier sibling in this same folder differs only by case or Unicode form, flush it to the drive
+            and ask the drive whether the name clashes (ext4 keeps both; FAT/exFAT/SMB says it exists)."""
+            import errno
+            key = self._fold_key(target)
+            if key in pending_keys:
+                flush_parts()
+            if key in folder_written and os.path.lexists(target):
+                raise OSError(
+                    errno.EEXIST,
+                    f"this drive can't keep two names that differ only in case or spelling (“{target.name}”)",
+                    str(target),
+                )
 
         def copy_file(src: Path, target: Path) -> None:
+            guard_folder_clash(target)
             part, written = stream_to_part(src, target)
+            key = self._fold_key(target)
             pending_parts.append((part, target, written))
+            pending_keys.add(key)
+            folder_written.add(key)
             pending_bytes[0] += written
             if len(pending_parts) >= self._SYNC_BATCH_FILES or pending_bytes[0] >= self._SYNC_BATCH_BYTES:
                 flush_parts()
@@ -1844,17 +1837,21 @@ class Files(QObject):
             if src.is_symlink():
                 if target.is_dir() and not target.is_symlink():
                     raise IsADirectoryError(21, "a folder with that name is in the way", str(target))
+                guard_folder_clash(target)
                 put_aside(target)
                 os.symlink(os.readlink(src), target)
+                folder_written.add(self._fold_key(target))
                 dirty_dirs.add(target.parent)
                 tick(1)
             elif src.is_dir():
+                guard_folder_clash(target)
                 if os.path.lexists(target) and not target.is_dir():
                     put_aside(target)
                 if not target.is_dir():
                     target.mkdir()
                     journal.append(("new", target))
                     dirty_dirs.add(target.parent)
+                folder_written.add(self._fold_key(target))
                 dirty_dirs.add(target)
                 for child in sorted(os.listdir(src)):
                     copy_any(src / child, target / child)          # an existing folder is merged into, never emptied
@@ -1874,7 +1871,7 @@ class Files(QObject):
         def work():
             state["total"] = max(1, sum(self._weigh(s) for s in sources))
             count, errors, stopped = 0, [], False
-            file_batch, file_batch_bytes, batch_targets = [], 0, set()
+            file_batch, file_batch_bytes, batch_keys = [], 0, set()
 
             def drop_file_batch() -> None:
                 nonlocal file_batch_bytes
@@ -1884,7 +1881,7 @@ class Files(QObject):
                     except OSError:
                         pass
                 file_batch.clear()
-                batch_targets.clear()
+                batch_keys.clear()
                 file_batch_bytes = 0
 
             def commit_file_batch() -> None:
@@ -1893,7 +1890,7 @@ class Files(QObject):
                     return
                 batch = list(file_batch)
                 file_batch.clear()
-                batch_targets.clear()
+                batch_keys.clear()
                 file_batch_bytes = 0
                 synced = []
                 try:
@@ -1922,6 +1919,13 @@ class Files(QObject):
                         synced.append((b_src, b_part, b_target, b_fresh))
                     placed, sync_dirs = [], set()
                     for b_src, b_part, b_target, b_fresh in synced:
+                        if b_fresh and os.path.lexists(b_target):
+                            try:
+                                os.unlink(b_part)
+                            except OSError:
+                                pass
+                            errors.append(f"“{b_src.name}”: “{b_target.name}” is already there (what was there is as it was)")
+                            continue
                         mark = len(journal)
                         try:
                             put_aside(b_target)
@@ -1983,7 +1987,7 @@ class Files(QObject):
                     break
                 target = dest / src.name
                 try:
-                    if target in batch_targets:
+                    if self._fold_key(target) in batch_keys:
                         commit_file_batch()
                     if src.parent == dest:
                         if move:
@@ -1994,8 +1998,13 @@ class Files(QObject):
                             continue
                         if mode == "keep":
                             target = free_name(dest, src.name)
-                    if target in batch_targets:
+                    if self._fold_key(target) in batch_keys:
                         commit_file_batch()
+                        if os.path.lexists(target):
+                            if mode == "skip":
+                                continue
+                            if mode == "keep":
+                                target = free_name(dest, src.name, " copy" if src.parent == dest else "")
                     if move:
                         moved = False
                         fresh = not os.path.lexists(target)
@@ -2014,12 +2023,13 @@ class Files(QObject):
                         if src.is_file() and not src.is_symlink():
                             part, written = stream_to_part(src, target)
                             file_batch.append((src, part, target, written, fresh))
-                            batch_targets.add(target)
+                            batch_keys.add(self._fold_key(target))
                             file_batch_bytes += written
                             if len(file_batch) >= self._SYNC_BATCH_FILES or file_batch_bytes >= self._SYNC_BATCH_BYTES:
                                 commit_file_batch()
                             continue
                         commit_file_batch()
+                        folder_written.clear()
                         copy_any(src, target)
                         flush_tree()
                         settle()
@@ -2032,12 +2042,13 @@ class Files(QObject):
                         if src.is_file() and not src.is_symlink():
                             part, written = stream_to_part(src, target)
                             file_batch.append((src, part, target, written, fresh))
-                            batch_targets.add(target)
+                            batch_keys.add(self._fold_key(target))
                             file_batch_bytes += written
                             if len(file_batch) >= self._SYNC_BATCH_FILES or file_batch_bytes >= self._SYNC_BATCH_BYTES:
                                 commit_file_batch()
                             continue
                         commit_file_batch()
+                        folder_written.clear()
                         copy_any(src, target)
                         flush_tree()
                         settle()

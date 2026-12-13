@@ -70,6 +70,56 @@ def _uid() -> int:
     return os.getuid() if hasattr(os, "getuid") else 0
 
 
+def fsync_file(path: Path, expected_size: int = None) -> None:
+    """Force a file's data and metadata to disk; optionally verify its size. Ignores only unsupported-fsync errnos."""
+    import errno
+    fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        if expected_size is not None and os.fstat(fd).st_size != expected_size:
+            raise OSError(errno.EIO, "copied file size mismatch", str(path))
+        try:
+            os.fsync(fd)
+        except OSError as err:
+            if err.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS):
+                raise
+    finally:
+        os.close(fd)
+
+
+def fsync_dir(folder: Path) -> None:
+    """Force a folder's entries to disk. Ignores filesystems without directory fsync; raises real I/O errors."""
+    import errno
+    ignore = (errno.EINVAL, errno.EBADF, errno.EROFS, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EPERM, errno.EACCES)
+    try:
+        fd = os.open(str(folder), os.O_RDONLY)
+    except OSError as err:
+        if err.errno in ignore:
+            return
+        raise
+    try:
+        os.fsync(fd)
+    except OSError as err:
+        if err.errno not in ignore:
+            raise
+    finally:
+        os.close(fd)
+
+
+def copy_stat(src: Path, dst: Path) -> None:
+    """Copy permissions and timestamps from `src` to `dst`, keeping timestamps even on drives without Unix permissions."""
+    import errno
+    try:
+        shutil.copystat(src, dst, follow_symlinks=True)
+    except OSError as err:
+        if err.errno not in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EACCES):
+            raise
+        try:
+            st = os.stat(src)
+            os.utime(dst, ns=(st.st_atime_ns, st.st_mtime_ns))
+        except OSError:
+            pass
+
+
 def move_to_trash(path: str) -> None:
     """Move a file or folder to the trash (never deletes outright). Raises OSError."""
     import errno
@@ -78,54 +128,14 @@ def move_to_trash(path: str) -> None:
     if not os.path.lexists(src):
         raise FileNotFoundError(2, "It is no longer there", str(src))
 
-    def _fsync_file(p: Path, expected_size: int = None) -> None:
-        fd_r = os.open(str(p), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-        try:
-            if expected_size is not None and os.fstat(fd_r).st_size != expected_size:
-                raise OSError(errno.EIO, "copied file size mismatch", str(p))
-            try:
-                os.fsync(fd_r)
-            except OSError as err:
-                if err.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS):
-                    raise
-        finally:
-            os.close(fd_r)
-
-    def _fsync_dir(folder: Path) -> None:
-        try:
-            fd_d = os.open(str(folder), os.O_RDONLY)
-        except OSError as err:
-            if err.errno in (errno.EINVAL, errno.EBADF, errno.EROFS, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EPERM, errno.EACCES):
-                return
-            raise
-        try:
-            os.fsync(fd_d)
-        except OSError as err:
-            if err.errno not in (errno.EINVAL, errno.EBADF, errno.EROFS, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EPERM, errno.EACCES):
-                raise
-        finally:
-            os.close(fd_d)
-
-    def _copy_stat(s: Path, d: Path) -> None:
-        try:
-            shutil.copystat(s, d, follow_symlinks=True)
-        except OSError as err:
-            if err.errno not in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EACCES):
-                raise
-            try:
-                st = os.stat(s)
-                os.utime(d, ns=(st.st_atime_ns, st.st_mtime_ns))
-            except OSError:
-                pass
-
-    def _durable_cross_move(s: Path, dst: Path) -> None:
+    def _durable_cross_copy(s: Path, dst: Path) -> None:
         part = dst.parent / f".{dst.name}.{secrets.token_hex(4)}.huginn-part"
         pending, pending_bytes, dirs = [], 0, set()
 
         def flush_pending() -> None:
             nonlocal pending_bytes
             for p, sz in pending:
-                _fsync_file(p, sz)
+                fsync_file(p, sz)
             pending.clear()
             pending_bytes = 0
 
@@ -155,7 +165,7 @@ def move_to_trash(path: str) -> None:
                             break
                         fout.write(chunk)
                         written += len(chunk)
-                _copy_stat(a, b)
+                copy_stat(a, b)
                 pending.append((b, written))
                 pending_bytes += written
                 dirs.add(b.parent)
@@ -168,9 +178,9 @@ def move_to_trash(path: str) -> None:
             copy_node(s, part)
             flush_pending()
             for d in sorted(dirs, key=lambda p: -len(p.parts)):
-                _fsync_dir(d)
+                fsync_dir(d)
             os.rename(part, dst)
-            _fsync_dir(dst.parent)
+            fsync_dir(dst.parent)
         except BaseException:
             if os.path.lexists(part):
                 try:
@@ -178,7 +188,6 @@ def move_to_trash(path: str) -> None:
                 except OSError:
                     pass
             raise
-        _rm(s)
 
     home = trash_home()
     (home / "files").mkdir(parents=True, exist_ok=True)
@@ -215,23 +224,35 @@ def move_to_trash(path: str) -> None:
             except OSError as err:
                 if err.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS):
                     raise
-        _fsync_dir(bin_dir / "info")
+        fsync_dir(bin_dir / "info")
     except BaseException:
         if fd >= 0:
             os.close(fd)
         note.unlink(missing_ok=True)
         raise
     dst = bin_dir / "files" / name
+    copied = False
     try:
         try:
             os.rename(src, dst)
         except OSError as err:
             if err.errno != errno.EXDEV:
                 raise
-            _durable_cross_move(src, dst)
+            _durable_cross_copy(src, dst)
+            copied = True
     except BaseException:
         note.unlink(missing_ok=True)
         raise
+    if copied:
+        # The full copy and its .trashinfo note are safely in Trash: keep the note even if removing the original fails.
+        try:
+            _rm(src)
+        except OSError as err:
+            raise OSError(
+                err.errno,
+                f"copied to the Trash, but the original couldn't be fully deleted ({err.strerror or err})",
+                str(src),
+            ) from err
 
 
 def trash_bins() -> list:

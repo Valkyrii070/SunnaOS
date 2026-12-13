@@ -1598,44 +1598,28 @@ BACKUP_VERIFY_MAX_TOTAL = 256 * 1024 * 1024
 
 
 def _backup_fsync_file(path: Path, expected_size: int = None) -> None:
-    import errno
-    fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-    try:
-        if expected_size is not None and os.fstat(fd).st_size != expected_size:
-            raise OSError(errno.EIO, "backup file size mismatch", str(path))
-        try:
-            os.fsync(fd)
-        except OSError as err:
-            if err.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS):
-                raise
-    finally:
-        os.close(fd)
+    from huginn_app_core import fsync_file
+    fsync_file(path, expected_size)
 
 
 def _backup_fsync_dir(folder: Path) -> None:
-    import errno
-    try:
-        fd = os.open(str(folder), os.O_RDONLY)
-    except OSError as err:
-        if err.errno in (errno.EINVAL, errno.EBADF, errno.EROFS, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EPERM, errno.EACCES):
-            return
-        raise
-    try:
-        os.fsync(fd)
-    except OSError as err:
-        if err.errno not in (errno.EINVAL, errno.EBADF, errno.EROFS, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EPERM, errno.EACCES):
-            raise
-    finally:
-        os.close(fd)
+    from huginn_app_core import fsync_dir
+    fsync_dir(folder)
 
 
 def _backup_verify_file(path: Path, expected_size: int, expected_sha256: str, stopped=None) -> None:
-    """Read a flushed backup file back from disk in 1 MiB chunks and verify its size and SHA-256."""
+    """Best-effort read-back check of a flushed backup file: asks the OS to drop clean cached pages first
+    (POSIX_FADV_DONTNEED) where supported, then reads in 1 MiB chunks and verifies size and SHA-256."""
     import errno
     fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     try:
         if os.fstat(fd).st_size != expected_size:
             raise OSError(errno.EIO, "backup file size mismatch on read-back", str(path))
+        if hasattr(os, "posix_fadvise") and hasattr(os, "POSIX_FADV_DONTNEED"):
+            try:
+                os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+            except OSError:
+                pass
         digest = hashlib.sha256()
         got = 0
         with os.fdopen(fd, "rb") as fin:
@@ -1761,6 +1745,7 @@ def run_backup(source: Path, dest: str, keep: int = 30, progress=None, stopped=N
         pending_sync.clear()
         pending_bytes = 0
 
+    bad_name_errnos = (errno.EINVAL, errno.ENAMETOOLONG, errno.EILSEQ)
     try:
         work.mkdir()
         made = {""}
@@ -1770,7 +1755,13 @@ def run_backup(source: Path, dest: str, keep: int = 30, progress=None, stopped=N
             src, target = source / rel, work / rel
             parent = os.path.dirname(rel)
             if parent not in made:
-                target.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                except OSError as err:
+                    if err.errno in bad_name_errnos:
+                        result["skipped"] += 1
+                        continue
+                    raise
                 made.add(parent)
             try:
                 if S.S_ISLNK(st.st_mode):
@@ -1782,7 +1773,7 @@ def run_backup(source: Path, dest: str, keep: int = 30, progress=None, stopped=N
                     try:
                         os.symlink(link_to, target)
                     except OSError as err:
-                        if err.errno in (errno.EINVAL, errno.ENAMETOOLONG, errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP):
+                        if err.errno in (*bad_name_errnos, errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP):
                             result["skipped"] += 1
                             continue
                         raise
@@ -1806,28 +1797,35 @@ def run_backup(source: Path, dest: str, keep: int = 30, progress=None, stopped=N
                             try:
                                 fout = open(target, "wb")
                             except OSError as err:
-                                if err.errno in (errno.EINVAL, errno.ENAMETOOLONG):
+                                if err.errno in bad_name_errnos:
                                     result["skipped"] += 1
                                     continue
                                 raise
-                            with fout:
-                                while True:
-                                    if stopped and stopped():
-                                        raise InterruptedError
-                                    try:
-                                        block = fin.read(1024 * 1024)
-                                    except OSError:
-                                        target.unlink(missing_ok=True)
-                                        written = -1
-                                        break
-                                    if not block:
-                                        break
-                                    fout.write(block)
-                                    digest.update(block)
-                                    written += len(block)
-                                    done_bytes += len(block)
-                                    if progress:
-                                        progress(min(1.0, done_bytes / max(1, need)))
+                            try:
+                                with fout:
+                                    while True:
+                                        if stopped and stopped():
+                                            raise InterruptedError
+                                        try:
+                                            block = fin.read(1024 * 1024)
+                                        except OSError:
+                                            target.unlink(missing_ok=True)
+                                            written = -1
+                                            break
+                                        if not block:
+                                            break
+                                        fout.write(block)
+                                        digest.update(block)
+                                        written += len(block)
+                                        done_bytes += len(block)
+                                        if progress:
+                                            progress(min(1.0, done_bytes / max(1, need)))
+                            except OSError as err:
+                                if err.errno == errno.EFBIG:       # e.g. >4 GB file on a FAT32 drive: skip and remove partial copy
+                                    target.unlink(missing_ok=True)
+                                    written = -1
+                                else:
+                                    raise
                         finally:
                             fin.close()
                         if written < 0:
@@ -1836,7 +1834,8 @@ def run_backup(source: Path, dest: str, keep: int = 30, progress=None, stopped=N
                         digest_hex = digest.hexdigest()
                         sums[rel] = [digest_hex, S.S_IMODE(st.st_mode)]
                         try:
-                            shutil.copystat(src, target)
+                            from huginn_app_core import copy_stat
+                            copy_stat(src, target)
                             # read-only in the backup: a file shared between backups is one file, and changing it
                             # through one of them (or ransomware doing so) changed it in all
                             os.chmod(target, S.S_IMODE(st.st_mode) & ~0o222)
@@ -1862,7 +1861,7 @@ def run_backup(source: Path, dest: str, keep: int = 30, progress=None, stopped=N
             try:
                 (work / rel_dir).mkdir(parents=True, exist_ok=True)
             except OSError as err:
-                if err.errno in (errno.EINVAL, errno.ENAMETOOLONG):
+                if err.errno in bad_name_errnos:
                     continue
                 raise
         work_dirs = [Path(r) for r, _ds, _fs in os.walk(work)]
