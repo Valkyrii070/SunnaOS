@@ -315,8 +315,9 @@ try:
     cp_corrupt_dst = tmp_root / "corrupt_dst.bin"
     def _corrupt_before_verify(path, exp_sz, exp_h, cs):
         with open(path, "r+b") as cf:
+            first = cf.read(1)[0]
             cf.seek(0)
-            cf.write(b"\x00" if cf.read(1) != b"\x00" else b"\xff")
+            cf.write(bytes([first ^ 0xFF]))                       # (always another byte than the one that was there)
         return real_verify(path, exp_sz, exp_h, cs)
     with patch.object(store, "_verify_copy", side_effect=_corrupt_before_verify):
         try:
