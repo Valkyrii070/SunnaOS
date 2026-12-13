@@ -26,6 +26,8 @@ import shiboken6
 from PySide6.QtCore import QObject, Slot
 from PySide6.QtQml import QJSValue
 
+from huginn_portal_name import said_who
+
 PORTAL = ("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.FileChooser")
 CHOSEN, CLOSED = 0, 1                    # the portal's answers; anything else means its window stopped working
 NAME_BYTES = 255                         # the longest file name Linux takes
@@ -224,8 +226,8 @@ class Picker(QObject):
             except GLib.Error as err:                             # no portal running: say nothing was chosen
                 print("picker: the desktop portal didn't answer:", err.message, file=sys.stderr)
                 finish(None, {})
-        bus.call(PORTAL[0], PORTAL[1], PORTAL[2], method, GLib.Variant("(ssa{sv})", ("", title, options)), None,
-                 Gio.DBusCallFlags.NONE, -1, None, asked)
+        said_who(bus, lambda: bus.call(PORTAL[0], PORTAL[1], PORTAL[2], method, GLib.Variant("(ssa{sv})", ("", title, options)), None,
+                                       Gio.DBusCallFlags.NONE, -1, None, asked))
 
     def _living_engine(self):
         """The app's engine, or None once it has closed (an answer can still come after that)."""

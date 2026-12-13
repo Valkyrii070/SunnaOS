@@ -19,6 +19,7 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication, QImage, QImageReade
 
 import huginn_dragout
 from huginn_app_core import said_place
+from huginn_portal_name import said_who
 
 HERE = Path(__file__).resolve().parent
 PORTAL = ("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Screenshot")
@@ -225,7 +226,7 @@ class Capture(QObject):
         waiting.append(bus.signal_subscribe(PORTAL[0], "org.freedesktop.portal.Request", "Response", handle, None,
                                             Gio.DBusSignalFlags.NONE, answered))
         options = {"handle_token": GLib.Variant("s", token), "interactive": GLib.Variant("b", choose), "modal": GLib.Variant("b", False)}
-        bus.call(*PORTAL, "Screenshot", GLib.Variant("(sa{sv})", ("", options)), None, Gio.DBusCallFlags.NONE, -1, None, asked)
+        said_who(bus, lambda: bus.call(*PORTAL, "Screenshot", GLib.Variant("(sa{sv})", ("", options)), None, Gio.DBusCallFlags.NONE, -1, None, asked))
         return True
 
     def _direct(self, why: str = "") -> bool:

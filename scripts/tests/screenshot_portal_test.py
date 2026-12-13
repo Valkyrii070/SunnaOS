@@ -5,6 +5,8 @@
    read, so every picture ended as "No screenshot was taken.", although the portal had taken it.)
 2. The portal's helper hears that a question was closed while it waited its turn. (It opened a window for nobody, which
    kept every later question from any app waiting.)
+3. The portal is told which app asks. (Without a name the question was "Allow Apps to Take Screenshots?", and its answer was
+   kept for every program without one.)
 
     QT_QPA_PLATFORM=offscreen python3 scripts/tests/screenshot_portal_test.py .       (not as root; needs dbus-daemon)
 """
@@ -35,6 +37,7 @@ from huginn_app_screenshot import Capture  # noqa: E402
 
 PORTAL = ("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop")
 app = QGuiApplication([])
+app.setDesktopFileName("huginn-screenshot")
 passed = failed = 0
 
 
@@ -62,12 +65,15 @@ def connection():
 # ---------------------------------------------------------------- 1. the app, with a stand-in portal
 PORTAL_XML = """<node><interface name="org.freedesktop.portal.Screenshot"><method name="Screenshot">
   <arg type="s" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method></interface></node>"""
-portal_side, asked, answers = connection(), [], []
+REGISTRY_XML = """<node><interface name="org.freedesktop.host.portal.Registry"><method name="Register">
+  <arg type="s" direction="in"/><arg type="a{sv}" direction="in"/></method></interface></node>"""
+portal_side, asked, answers, names = connection(), [], [], {}
 
 
 def portal_call(conn, sender, _path, _iface, _method, params, inv):
     _window, options = params.unpack()
     asked.append(options)
+    asked_by.append(names.get(sender, ""))
     answer = answers.pop(0)
     if answer is None:
         inv.return_dbus_error("org.freedesktop.DBus.Error.Failed", "not today")
@@ -77,6 +83,16 @@ def portal_call(conn, sender, _path, _iface, _method, params, inv):
     conn.emit_signal(sender, handle, "org.freedesktop.portal.Request", "Response", GLib.Variant("(ua{sv})", answer))
 
 
+def register_call(_conn, sender, _path, _iface, _method, params, inv):
+    if sender in names:
+        inv.return_dbus_error("org.freedesktop.DBus.Error.Failed", "Connection already associated with an application ID")
+        return
+    names[sender] = params.unpack()[0]
+    inv.return_value(None)
+
+
+asked_by = []                                                 # the app the portal would name in "Allow … to Take Screenshots?"
+portal_side.register_object(PORTAL[1], Gio.DBusNodeInfo.new_for_xml(REGISTRY_XML).interfaces[0], register_call, None, None)
 portal_side.register_object(PORTAL[1], Gio.DBusNodeInfo.new_for_xml(PORTAL_XML).interfaces[0], portal_call, None, None)
 portal_side.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
                       GLib.Variant("(su)", (PORTAL[0], 4)), None, 0, 3000, None)
@@ -106,6 +122,23 @@ for what, answer in (("a failure", (2, {})), ("an answer with no picture", (0, {
     check(f"{what}: says so", not image and said == ["No screenshot was taken."], (image, said))
 image, said = take(None)
 check("the portal refuses: Qt is tried instead, once", bool(image) != bool(said) and len(said) < 2, (image, said))
+
+check("the portal knew which app asked, every time", asked_by == ["huginn-screenshot"] * len(asked_by) and len(asked_by) == 8, asked_by)
+
+
+# each of the others that asks through GLib: the colour panel and Picker
+import huginn_colour_panel  # noqa: E402
+import huginn_picker  # noqa: E402
+import huginn_portal_name  # noqa: E402
+
+for module in (huginn_colour_panel, huginn_picker):
+    check(f"{module.__name__} says who asks", module.said_who is huginn_portal_name.said_who)
+named = []
+app.setDesktopFileName("huginn-nobody")
+quiet = connection()                                          # (its own connection, and a portal that's too old to know the question)
+huginn_portal_name.REGISTRY = ("org.freedesktop.DBus", "/nowhere", "org.freedesktop.host.portal.Registry")
+huginn_portal_name.said_who(quiet, lambda: named.append("asked"))
+check("a portal that can't hear a name is still asked, once", until(lambda: named) and named == ["asked"], named)
 
 
 # ---------------------------------------------------------------- 2. the portal's helper, and questions waiting their turn

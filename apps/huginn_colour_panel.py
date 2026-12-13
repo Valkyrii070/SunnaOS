@@ -20,6 +20,7 @@ from PySide6.QtCore import Property, QObject, Signal, Slot
 from PySide6.QtGui import QColor
 
 import huginn_store
+from huginn_portal_name import said_who
 
 MOST_RECENT = 16
 PORTAL = ("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Screenshot")
@@ -152,8 +153,8 @@ class Colours(QObject):
                 self._no_portal(ticket, err.message)
         self._waiting[handle] = bus.signal_subscribe(PORTAL[0], "org.freedesktop.portal.Request", "Response", handle, None,
                                                      Gio.DBusSignalFlags.NONE, answered)
-        bus.call(*PORTAL, "PickColor", GLib.Variant("(sa{sv})", ("", {"handle_token": GLib.Variant("s", token)})), None,
-                 Gio.DBusCallFlags.NONE, -1, None, asked)
+        said_who(bus, lambda: bus.call(*PORTAL, "PickColor", GLib.Variant("(sa{sv})", ("", {"handle_token": GLib.Variant("s", token)})), None,
+                                       Gio.DBusCallFlags.NONE, -1, None, asked))
 
     def _no_portal(self, ticket: int, why) -> None:
         print("colour from the screen:", why, file=sys.stderr)
