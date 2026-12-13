@@ -181,14 +181,14 @@ Item {
             Seg { objectName: "edPlay"; icon: ed.playing ? "stop" : "play"; tip: ed.playing ? "Stop (Space)" : edv.hasSel ? "Play the selection (Space)" : "Play from the cursor (Space)"; on: ed.playing; onClicked: ed.toggle() }
             Pressable { objectName: "edRecord"; width: 30; height: 30; radius: 11; anchors.verticalCenter: parent.verticalCenter; color: ed.recording ? "#33E5484D" : hovered ? Theme.t.hover : "transparent"
                 onClicked: ed.recording ? ed.stopRecording() : ed.record()
-                Rectangle { anchors.centerIn: parent; width: ed.recording ? 11 : 13; height: width; radius: ed.recording ? 3 : width / 2; color: "#E5484D" } }
+                Rectangle { anchors.centerIn: parent; width: ed.recording ? 11 : 13; height: width; radius: ed.recording ? 3 : width / 2; color: Theme.t.danger } }
             Seg { icon: "repeat"; tip: "Go round the selection"; on: ed.looping; onClicked: ed.looping = !ed.looping }
             Rectangle { width: 1; height: 26; anchors.verticalCenter: parent.verticalCenter; color: Theme.t.islandLine }
             Column { anchors.verticalCenter: parent.verticalCenter; width: 196; leftPadding: 6
                 Text { objectName: "edClock"; text: ed.recording ? "● " + (ed.recInfo.time || "0:00.0") : ed.timeText(ed.playing ? ed.playhead : ed.selA); color: ed.recording ? "#FF6B6B" : edv.lcd
                     font.pixelSize: 19; font.weight: Font.DemiBold; font.family: "monospace"; font.letterSpacing: 0.5 }
                 Label { text: ed.recording ? (edv.hasSel ? "Recording over the selection" : "Recording into the cursor") : edv.hasSel ? (ed.selInfo.length + " s selected") : ed.info.about || ""; font.pixelSize: 10; secondary: true; width: 190; elide: Text.ElideRight } }
-            Meter { visible: ed.recording; width: 70; anchors.verticalCenter: parent.verticalCenter; value: Math.max(0, (ed.recInfo.db || -60) + 60) / 60; fill: (ed.recInfo.db || -60) > -3 ? "#E5484D" : "#4CC38A" }
+            Meter { visible: ed.recording; width: 70; anchors.verticalCenter: parent.verticalCenter; value: Math.max(0, (ed.recInfo.db || -60) + 60) / 60; fill: (ed.recInfo.db || -60) > -3 ? Theme.t.danger : Theme.t.success || Theme.t.accent }
             Rectangle { width: 1; height: 26; anchors.verticalCenter: parent.verticalCenter; color: Theme.t.islandLine }
             Seg { icon: "undo"; tip: ed.canUndo ? "Undo " + ed.undoName : "Nothing to undo"; enabled: ed.canUndo; opacity: enabled ? 1 : 0.4; onClicked: ed.undo() }
             Seg { icon: "redo"; tip: ed.canRedo ? "Redo " + ed.redoName : "Nothing to redo"; enabled: ed.canRedo; opacity: enabled ? 1 : 0.4; onClicked: ed.redo() } } }
@@ -262,7 +262,7 @@ Item {
                 Rectangle { visible: !parent.boxed; width: 1.5; height: parent.height; color: edv.hot }
                 Rectangle { visible: !parent.boxed; x: parent.width - 1.5; width: 1.5; height: parent.height; color: edv.hot } }
             Rectangle { objectName: "edCursor"; visible: !edv.hasSel && !ed.playing; z: 3; x: edv.xOf(ed.selA) - 0.75; width: 1.5; height: parent.height; color: edv.hot }
-            Rectangle { objectName: "edPlayhead"; visible: ed.playing || ed.recording; z: 4; x: edv.xOf(ed.playhead) - 1; width: 2; height: parent.height; color: ed.recording ? "#E5484D" : "#FFFFFF"; opacity: 0.9 }
+            Rectangle { objectName: "edPlayhead"; visible: ed.playing || ed.recording; z: 4; x: edv.xOf(ed.playhead) - 1; width: 2; height: parent.height; color: ed.recording ? Theme.t.danger : "#FFFFFF"; opacity: 0.9 }
             // the box, just made: quieten what's inside it
             Rectangle { objectName: "boxIsland"; visible: edv.hasSel && ed.specHigh > 0 && wave.specHeight > 0 && ed.busy === ""; z: 6
                 x: Math.max(4, Math.min(parent.width - width - 4, edv.xOf(ed.selA))); y: Math.max(4, wave.yOfFreq(ed.specHigh) - height - 6)
@@ -534,7 +534,7 @@ Item {
 
     // ================================================================ sheets: export, batch, closing
     Item { anchors.fill: parent; z: 40; visible: edv.sheet !== ""
-        Rectangle { anchors.fill: parent; radius: host ? host.r : 14; color: "#77000000"; MouseArea { anchors.fill: parent; onClicked: if (!ed.batch.running && !host.editorCloseWorking) edv.setSheet("") } }
+        Rectangle { anchors.fill: parent; radius: host ? host.r : 14; color: Theme.t.scrim || "#66000000"; MouseArea { anchors.fill: parent; onClicked: if (!ed.batch.running && !host.editorCloseWorking) edv.setSheet("") } }
         Rectangle { objectName: "edSheet"; anchors.centerIn: parent; width: edv.sheet === "batch" ? 720 : 560; height: edv.sheet === "close" ? closeDetails.height + 120 : edv.sheet === "batch" ? Math.min(parent.height - 60, 560) : 420; radius: 18
             color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
             MouseArea { anchors.fill: parent }
@@ -578,7 +578,7 @@ Item {
                 Meter { visible: ed.batch.running || (ed.batch.results || []).length > 0; width: parent.width; value: ed.batch.frac || 0 }
                 ListView { id: batchList; width: parent.width; height: Math.max(0, Math.min(150, count * 26)); clip: true; model: ed.batch.results || []
                     delegate: Row { required property var modelData; spacing: 8; height: 26
-                        Rectangle { anchors.verticalCenter: parent.verticalCenter; width: 8; height: 8; radius: 4; color: modelData.ok ? "#4CC38A" : "#E5484D" }
+                        Rectangle { anchors.verticalCenter: parent.verticalCenter; width: 8; height: 8; radius: 4; color: modelData.ok ? Theme.t.success || Theme.t.accent : Theme.t.danger }
                         Label { anchors.verticalCenter: parent.verticalCenter; text: modelData.name; font.pixelSize: 11; font.weight: Font.DemiBold; width: 200; elide: Text.ElideRight }
                         Label { anchors.verticalCenter: parent.verticalCenter; text: modelData.said; font.pixelSize: 10; secondary: true; width: batchList.width - 220; elide: Text.ElideRight } } } }
             // ---- closing with changes

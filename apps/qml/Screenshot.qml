@@ -51,8 +51,8 @@ GlassWindow {
             Label { text: "Wait first:"; secondary: true; anchors.verticalCenter: parent.verticalCenter }
             Repeater { model: [[0, "No"], [3, "3 seconds"], [10, "10 seconds"]]; Btn { required property var modelData; pill: true; primary: win.delay === modelData[0]; text: modelData[1]; onClicked: win.delay = modelData[0] } } }
         Label { anchors.horizontalCenter: parent.horizontalCenter; text: win.notice || (Backend.busy ? "Taking the screenshot…" : "Screenshots are saved in " + Backend.folderName); color: win.notice ? Theme.t.danger : Theme.t.text_secondary; font.pixelSize: 12 }
-        Rectangle { anchors.horizontalCenter: parent.horizontalCenter; width: 516; height: 58; radius: 16; color: Backend.recording === "on" ? Qt.rgba(0.9, 0.28, 0.3, 0.16) : Theme.t.group; border.width: 1; border.color: Backend.recording === "on" ? "#E5484D" : Theme.t.islandLine
-            Rectangle { x: 18; anchors.verticalCenter: parent.verticalCenter; width: 14; height: 14; radius: Backend.recording === "on" ? 3 : 7; color: "#E5484D"
+        Rectangle { anchors.horizontalCenter: parent.horizontalCenter; width: 516; height: 58; radius: 16; color: Backend.recording === "on" ? Qt.alpha(Theme.t.danger, 0.16) : Theme.t.group; border.width: 1; border.color: Backend.recording === "on" ? Theme.t.danger : Theme.t.islandLine
+            Rectangle { x: 18; anchors.verticalCenter: parent.verticalCenter; width: 14; height: 14; radius: Backend.recording === "on" ? 3 : 7; color: Theme.t.danger
                 SequentialAnimation on opacity { running: Backend.recording === "on"; loops: Animation.Infinite; NumberAnimation { to: 0.3; duration: 700 } NumberAnimation { to: 1; duration: 700 } } }
             Label { x: 44; y: 11; text: Backend.recording === "on" ? "Recording" : Backend.recording === "asking" ? "Choose what to record…" : Backend.recording === "ending" ? "Finishing the video…" : "Record a Video"; font.weight: Font.DemiBold }
             Label { id: recClock; x: 44; y: 31; secondary: true; font.pixelSize: 11; visible: Backend.recording === "on"; text: "0:00" }

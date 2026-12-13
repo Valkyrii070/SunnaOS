@@ -108,6 +108,8 @@ GlassWindow {
     readonly property color addInk: "#3FB950"
     readonly property color modInk: "#4D8DFF"
     readonly property color delInk: "#F85149"
+    // a warning over the code: the theme's own, unless an imported colour theme is light in the dark or dark in the light
+    readonly property color codeWarn: codeDark === Theme.t.dark ? Theme.t.cautionText : codeDark ? "#FFB340" : "#8F4A00"
     readonly property string unit: Backend.status.indentText || "    "
     function colours() {
         var d = codeDark, t = themed ? vsTheme : ({})
@@ -679,7 +681,7 @@ GlassWindow {
         for (var j = 0, h = -1; j < out.length; j++) { if (out[j].header) h = j; else out[h].count++ }
         return out
     }
-    function gitInk(kind) { return kind === "new" || kind === "added" ? addInk : kind === "deleted" ? delInk : kind === "conflict" ? "#E3B341" : kind === "inside" ? Theme.t.text_secondary : modInk }
+    function gitInk(kind) { return kind === "new" || kind === "added" ? addInk : kind === "deleted" ? delInk : kind === "conflict" ? Theme.t.cautionText : kind === "inside" ? Theme.t.text_secondary : modInk }
     function gitLetter(kind) { return ({ "new": "U", "added": "A", "deleted": "D", "renamed": "R", "conflict": "!", "changed": "M", "inside": "•" })[kind] || "" }
     function langInk(lang) {
         return ({ "Python": "#4B8BBE", "JavaScript": "#E8C547", "TypeScript": "#3178C6", "C": "#8C9EFF", "C++": "#F06292", "Rust": "#DEA584", "Go": "#00ADD8", "QML": "#41CD52",
@@ -868,7 +870,7 @@ GlassWindow {
                             onModelChanged: Qt.callLater(function () { logRows.positionViewAtEnd() })
                             delegate: Text { required property var modelData; width: logRows.width; wrapMode: Text.WrapAnywhere; textFormat: Text.PlainText; font.family: win.mono; font.pixelSize: 11
                                 text: modelData.text; font.underline: !!modelData.rel
-                                color: modelData.rel ? Theme.t.accent : modelData.kind === "bad" ? win.delInk : modelData.kind === "warn" ? "#E3B341" : Theme.t.text
+                                color: modelData.rel ? Theme.t.accent : modelData.kind === "bad" ? win.delInk : modelData.kind === "warn" ? Theme.t.cautionText : Theme.t.text
                                 MouseArea { anchors.fill: parent; enabled: !!parent.modelData.rel; cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                                     onClicked: { var p = parent.modelData; win.bug = null; Backend.openRel(p.rel, p.line0, 0) } } }
                             Label { visible: logRows.count === 0; secondary: true; font.pixelSize: 11; text: "No logs in this report." } } }
@@ -937,7 +939,7 @@ GlassWindow {
 
         // sheets: open a folder, unsaved changes, a clash on disk, names, the Run command, a diff
         Item { anchors.fill: parent; z: 32; visible: !!win.sheet
-            Rectangle { anchors.fill: parent; radius: win.r; color: "#77000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: if (win.sheet && win.sheet.kind === "sure") win.unsure(); else if (win.sheet && win.sheet.kind !== "dirty" && win.sheet.kind !== "clash") win.sheet = null } }
+            Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: if (win.sheet && win.sheet.kind === "sure") win.unsure(); else if (win.sheet && win.sheet.kind !== "dirty" && win.sheet.kind !== "clash") win.sheet = null } }
             Rectangle { id: card; anchors.centerIn: parent; radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 readonly property string kind: win.sheet ? win.sheet.kind : ""
                 width: kind === "settle" ? 640 : kind === "move" ? 470 : kind === "deck" ? 580 : kind === "lfs" || kind === "locks" || kind === "reconcile" || kind === "replaced" ? 540 : kind === "diff" ? win.width - 120 : kind === "settings" || kind === "keys" ? Math.min(win.width - 80, 760) : kind === "open" || kind === "langs" || kind === "branches" || kind === "history" || kind === "attach" || kind === "container" ? 560 : kind === "extensions" ? Math.min(win.width - 80, 720) : 470
@@ -1300,7 +1302,7 @@ GlassWindow {
                         Repeater { model: card.kind === "deck" ? Backend.decks.decks : []
                             Rectangle { id: dRow; required property var modelData; width: deckCol.width; height: dCol.height + 20; radius: 10; color: Theme.t.hover
                                 Rectangle { x: 12; y: 15; width: 9; height: 9; radius: 4.5
-                                    color: dRow.modelData.state === "ok" && dRow.modelData.mode === "desktop" ? "#3DDC84" : dRow.modelData.state === "ok" || dRow.modelData.state === "checking" ? "#F5B83D"
+                                    color: dRow.modelData.state === "ok" && dRow.modelData.mode === "desktop" ? Theme.t.success : dRow.modelData.state === "ok" || dRow.modelData.state === "checking" ? Theme.t.caution
                                            : dRow.modelData.state === "off" ? win.delInk : Theme.t.islandLine }
                                 Column { id: dCol; x: 30; y: 10; width: parent.width - 30 - 120; spacing: 2
                                     Label { width: parent.width; elide: Text.ElideRight; font.weight: Font.DemiBold; text: dRow.modelData.name + (dRow.modelData.default ? "  ·  runs go to this one" : "") }
@@ -1540,7 +1542,7 @@ GlassWindow {
                     Text { x: 6; width: 14; anchors.verticalCenter: parent.verticalCenter; text: win.gitLetter(pf.act); color: win.gitInk(pf.act); font.weight: Font.Bold; font.pixelSize: 11 }
                     Label { x: 24; width: parent.width - 24 - (pf.hovered ? 84 : 26 + (pf.modelData.others.length ? 60 : 0)); elide: Text.ElideLeft; anchors.verticalCenter: parent.verticalCenter; text: pf.modelData.path; font.pixelSize: 12 }
                     Row { visible: !pf.hovered; anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } spacing: 6
-                        Label { visible: pf.modelData.others.length > 0; text: "also " + pf.modelData.others.map(function (o) { return o.split("@")[0] }).join(", "); font.pixelSize: 10; color: "#E3B341" }
+                        Label { visible: pf.modelData.others.length > 0; text: "also " + pf.modelData.others.map(function (o) { return o.split("@")[0] }).join(", "); font.pixelSize: 10; color: Theme.t.cautionText }
                         Label { visible: pf.modelData.change !== "default"; text: "#" + pf.modelData.change; font.pixelSize: 10; secondary: true }
                         Glyph { visible: pf.modelData.locked; name: "lock"; size: 11; ink: Theme.t.accent } }
                     Row { visible: pf.hovered; anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter } spacing: 2
@@ -1654,7 +1656,7 @@ GlassWindow {
             boundsBehavior: Flickable.StopAtBounds
             delegate: Pressable { required property var modelData; width: probList.width; height: probText.height + 26; radius: 8; color: hovered ? Theme.t.hover : "transparent"
                 onClicked: { Backend.select(modelData.tab); Qt.callLater(function () { var v = docs.itemAt(modelData.tab); if (v) v.goTo(modelData.line, modelData.col) }) }
-                Rectangle { x: 8; y: 9; width: 8; height: 8; radius: 4; color: modelData.severity === 1 ? win.delInk : modelData.severity === 2 ? "#E3B341" : win.modInk }
+                Rectangle { x: 8; y: 9; width: 8; height: 8; radius: 4; color: modelData.severity === 1 ? win.delInk : modelData.severity === 2 ? Theme.t.caution : win.modInk }
                 Label { id: probText; x: 24; y: 5; width: parent.width - 30; wrapMode: Text.WordWrap; maximumLineCount: 3; elide: Text.ElideRight; text: modelData.message; font.pixelSize: 12 }
                 Label { x: 24; y: probText.height + 7; text: modelData.name + "  " + (modelData.line + 1) + ":" + (modelData.col + 1) + (modelData.source ? "  ·  " + modelData.source : ""); font.pixelSize: 10; secondary: true } }
             Label { visible: probList.count === 0 && Backend.scenes.broken.length === 0; anchors.centerIn: parent; secondary: true; text: "No problems in your open files" }
@@ -1664,7 +1666,7 @@ GlassWindow {
                 Repeater { model: Backend.scenes.broken
                     Pressable { required property var modelData; width: probList.width; height: bpText.height + 24; radius: 8; color: hovered ? Theme.t.hover : "transparent"
                         name: modelData.message + " in " + modelData.rel; onClicked: Backend.openRel(modelData.rel, modelData.line, modelData.col)
-                        Rectangle { x: 8; y: 9; width: 8; height: 8; radius: 4; color: "#E3B341" }
+                        Rectangle { x: 8; y: 9; width: 8; height: 8; radius: 4; color: Theme.t.caution }
                         Label { id: bpText; x: 24; y: 4; width: parent.width - 30; wrapMode: Text.WrapAnywhere; maximumLineCount: 2; elide: Text.ElideRight; text: modelData.res; font.family: win.mono; font.pixelSize: 11 }
                         Label { x: 24; y: bpText.height + 6; text: modelData.rel + "  " + (modelData.line + 1); font.pixelSize: 10; secondary: true } } } } }
 
@@ -1689,7 +1691,7 @@ GlassWindow {
                     name: tc.modelData.name + (tc.modelData.status ? ", " + tc.modelData.status : "")
                     onClicked: Backend.openTest(modelData.id)
                     Rectangle { x: 8; y: 10; width: 9; height: 9; radius: 4.5
-                        color: tc.modelData.status === "passed" ? "#3DDC84" : tc.modelData.status === "failed" ? win.delInk : tc.modelData.status === "running" ? "#F5B83D" : tc.modelData.status === "skipped" ? "#9CA3AF" : Theme.t.islandLine }
+                        color: tc.modelData.status === "passed" ? Theme.t.success : tc.modelData.status === "failed" ? win.delInk : tc.modelData.status === "running" ? Theme.t.caution : tc.modelData.status === "skipped" ? "#9CA3AF" : Theme.t.islandLine }
                     Column { id: tcCol; x: 24; y: 6; width: parent.width - 30; spacing: 4
                         Label { width: parent.width - 30; elide: Text.ElideRight; text: tc.modelData.name; font.pixelSize: 12; font.family: win.mono }
                         Text { id: msg; visible: (tc.modelData.status === "failed" || tc.modelData.status === "skipped") && tc.modelData.message !== ""; width: parent.width; wrapMode: Text.WrapAnywhere
@@ -1710,7 +1712,7 @@ GlassWindow {
                                 var top = Math.max(budget * 1.6, Math.max.apply(null, pts)), bw = width / n
                                 for (var k = 0; k < n; k++) {
                                     var h = Math.max(1, pts[k] / top * height)
-                                    g.fillStyle = budget && pts[k] > budget ? "#F85149" : Qt.rgba(0.24, 0.86, 0.52, 0.75)
+                                    g.fillStyle = budget && pts[k] > budget ? Theme.t.danger : Qt.alpha(Theme.t.success, 0.75)
                                     g.fillRect(k * bw, height - h, Math.max(1, bw - 0.5), h) }
                                 if (budget) { var y = height - budget / top * height; g.strokeStyle = Theme.t.text_secondary; g.lineWidth = 1; g.setLineDash([3, 3])
                                     g.beginPath(); g.moveTo(0, y); g.lineTo(width, y); g.stroke() } } }
@@ -1759,7 +1761,7 @@ GlassWindow {
                         var bw = w / 240
                         for (i = 0; i < n; i++) {
                             var bh = Math.max(1, h * g[i].ms / top)
-                            c.fillStyle = g[i].hitch ? win.delInk : g[i].ms > budget ? "#E3B341" : Qt.alpha(Theme.t.accent, 0.75)
+                            c.fillStyle = g[i].hitch ? win.delInk : g[i].ms > budget ? Theme.t.caution : Qt.alpha(Theme.t.accent, 0.75)
                             c.fillRect(w - (n - i) * bw, h - bh, Math.max(1, bw - 0.5), bh)
                         }
                         var by = h - h * budget / top
@@ -1804,7 +1806,7 @@ GlassWindow {
                 delegate: Column { id: ge; required property var modelData; width: gameErrList.width; spacing: 1
                     Pressable { width: parent.width; height: geText.height + 22; radius: 8; color: hovered ? Theme.t.hover : "transparent"; name: (ge.modelData.warning ? "Warning: " : "Error: ") + ge.modelData.message
                         onClicked: Backend.game.open(ge.modelData.rel, ge.modelData.line0)
-                        Rectangle { x: 6; y: 8; width: 7; height: 7; radius: 3.5; color: ge.modelData.warning ? "#E3B341" : win.delInk }
+                        Rectangle { x: 6; y: 8; width: 7; height: 7; radius: 3.5; color: ge.modelData.warning ? Theme.t.caution : win.delInk }
                         Label { id: geText; x: 20; y: 3; width: parent.width - 26; wrapMode: Text.WordWrap; maximumLineCount: 3; elide: Text.ElideRight; text: ge.modelData.message; font.pixelSize: 12 }
                         Label { x: 20; y: geText.height + 4; text: ge.modelData.where + (ge.modelData.func ? "  ·  " + ge.modelData.func : ""); font.pixelSize: 10; secondary: true } }
                     Repeater { model: ge.modelData.stack.slice(0, 4)
@@ -1912,7 +1914,7 @@ GlassWindow {
                                         color: hovered ? Theme.t.hover : "transparent"; enabled: modelData.state !== "failed" || modelData.placed === 0
                                         onClicked: win.reviewProposal(index)
                                         Glyph { x: 6; anchors.verticalCenter: parent.verticalCenter; size: 14; name: prow.modelData.isNew ? "newfile" : "file"
-                                            ink: prow.modelData.state === "failed" ? win.delInk : prow.modelData.state === "applied" ? "#3DDC84" : Theme.t.icon }
+                                            ink: prow.modelData.state === "failed" ? win.delInk : prow.modelData.state === "applied" ? Theme.t.success : Theme.t.icon }
                                         Column { x: 28; width: parent.width - 28 - acts.width - 6; anchors.verticalCenter: parent.verticalCenter
                                             Label { width: parent.width; elide: Text.ElideLeft; text: prow.modelData.rel; font.pixelSize: 12; font.family: win.mono
                                                 font.strikeout: prow.modelData.state === "left"; opacity: prow.modelData.state === "left" ? 0.55 : 1 }
@@ -2684,7 +2686,7 @@ GlassWindow {
                     Repeater { model: Backend.wrap ? [] : v.bpm
                         Item { id: bpMark; required property var modelData; x: 3; visible: !v.hid.length || !v.isHidden(modelData.line); y: edit.y + v.row(modelData.line) * v.lh + (v.lh - 11) / 2
                             width: 11; height: 11
-                            readonly property color ink: modelData.kind === "off" ? "#8A8F98" : "#E5484D"
+                            readonly property color ink: modelData.kind === "off" ? "#8A8F98" : Theme.t.danger
                             Rectangle { visible: bpMark.modelData.kind !== "log"; anchors.fill: parent; radius: 5.5; color: bpMark.modelData.verified && bpMark.modelData.kind !== "off" ? bpMark.ink : "transparent"
                                 border.width: bpMark.modelData.verified && bpMark.modelData.kind !== "off" ? 1 : 2; border.color: bpMark.modelData.verified && bpMark.modelData.kind !== "off" ? "#33000000" : bpMark.ink
                                 Rectangle { visible: bpMark.modelData.kind === "condition"; x: 3; y: 3.5; width: 5; height: 1.5; color: "white" }
@@ -2699,7 +2701,7 @@ GlassWindow {
                     // a breakpoint's condition, hit count or message, edited in place under its line (as VS Code's)
                     Rectangle { id: bpBox; objectName: "bpEditor"; visible: !!v.bpEdit && v.visible; z: 8
                         x: edit.x + 8; y: v.bpEdit ? edit.y + (v.row(v.bpEdit.line) + 1) * v.lh + 2 : 0; width: Math.min(680, scroll.width - edit.x - 30); height: 44; radius: 12
-                        color: Theme.t.menu_bg; border.width: 1; border.color: "#E5484D"
+                        color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.danger
                         readonly property string mode: v.bpEdit ? v.bpEdit.mode : "condition"
                         function pick(m) { var e = Object.assign({}, v.bpEdit); e[e.mode] = bpText.text; e.mode = m; v.bpEdit = e; bpText.text = e[m] || ""; bpText.focusIn() }
                         function save() { var e = Object.assign({}, v.bpEdit); e[e.mode] = bpText.text; v.bpEdit = null; Backend.editBreakpoint(v.index, e.line, e.condition, e.hit, e.log); v.focusEditor() }
@@ -2728,7 +2730,7 @@ GlassWindow {
                     // where the debugger stopped
                     Rectangle { visible: win.dbg.whereFile === v.path && win.dbg.whereLine >= 0; x: 0; y: edit.y + v.row(win.dbg.whereLine) * v.lh - 1
                         width: scroll.contentWidth; height: v.lh + 2; color: Qt.rgba(1, 0.78, 0.2, 0.22)
-                        Text { x: 1; anchors.verticalCenter: parent.verticalCenter; text: "➜"; color: "#F5B83D"; font.pixelSize: Backend.size; visible: !Backend.wrap } }
+                        Text { x: 1; anchors.verticalCenter: parent.verticalCenter; text: "➜"; color: win.codeWarn; font.pixelSize: Backend.size; visible: !Backend.wrap } }
                     // Git's marks beside the numbers
                     Repeater { model: Backend.wrap ? [] : v.marksShown
                         Rectangle { required property string modelData; readonly property string kind: v.marks[modelData]
@@ -2739,7 +2741,7 @@ GlassWindow {
                         Item { required property var modelData
                             readonly property rect a: edit.positionToRectangle(v.posOf(modelData.line, modelData.col))
                             readonly property rect b: edit.positionToRectangle(v.posOf(modelData.endLine, Math.max(modelData.endCol, modelData.col + 1)))
-                            readonly property color ink: modelData.severity === 1 ? win.delInk : modelData.severity === 2 ? "#E3B341" : win.modInk
+                            readonly property color ink: modelData.severity === 1 ? win.delInk : modelData.severity === 2 ? win.codeWarn : win.modInk
                             Rectangle { visible: !Backend.wrap; x: 6; y: edit.y + parent.a.y + parent.a.height / 2 - 4; width: 8; height: 8; radius: 4; color: parent.ink }
                             Rectangle { x: edit.x + parent.a.x; y: edit.y + parent.a.y + parent.a.height - 2; width: Math.max(8, (parent.b.y === parent.a.y ? parent.b.x : edit.contentWidth) - parent.a.x); height: 2; color: parent.ink; opacity: 0.85 } } }
                     TextEdit { id: edit; objectName: "editor"; x: Backend.wrap ? 20 : gutter.width + 6; y: 12
@@ -3183,9 +3185,9 @@ GlassWindow {
             Flickable { anchors.fill: parent; contentHeight: studioCol.height + 80; clip: true; boundsBehavior: Flickable.StopAtBounds
                 Column { id: studioCol; y: 40; x: Math.max(24, (parent.width - width) / 2); width: Math.min(640, parent.width - 48); spacing: 14
                     Row { spacing: 12
-                        Rectangle { width: 44; height: 44; radius: 13; color: studioView.st.allDone ? Qt.rgba(0.24, 0.86, 0.52, 0.18) : Theme.t.accent
+                        Rectangle { width: 44; height: 44; radius: 13; color: studioView.st.allDone ? Qt.alpha(Theme.t.success, 0.18) : Theme.t.accent
                             Text { visible: !studioView.st.allDone; anchors.centerIn: parent; text: "{ }"; color: Theme.t.onAccent; font.family: win.mono; font.pixelSize: 16; font.bold: true }
-                            Glyph { visible: studioView.st.allDone; anchors.centerIn: parent; name: "check"; size: 20; ink: "#3DDC84" } }
+                            Glyph { visible: studioView.st.allDone; anchors.centerIn: parent; name: "check"; size: 20; ink: Theme.t.success } }
                         Column { anchors.verticalCenter: parent.verticalCenter; spacing: 2
                             Label { text: (studioView.st.allDone ? "STUDIO SETUP  ·  DONE" : "STUDIO SETUP  ·  " + (studioView.st.doneCount || 0) + " OF 5 DONE")
                                           + (studioView.st.skippedCount ? "  ·  " + studioView.st.skippedCount + " SKIPPED" : ""); font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.2; secondary: true }
@@ -3201,9 +3203,9 @@ GlassWindow {
                             opacity: modelData.skipped ? 0.55 : modelData.enabled || modelData.done ? 1 : 0.6
                             Column { id: srCol; x: 16; y: 14; width: parent.width - 32; spacing: 12
                                 Item { width: parent.width; height: Math.max(36, srText.y + srText.height)
-                                    Rectangle { y: 4; width: 26; height: 26; radius: 13; color: srow.modelData.done ? Qt.rgba(0.24, 0.86, 0.52, 0.18) : srow.cur ? Theme.t.accent : "transparent"
+                                    Rectangle { y: 4; width: 26; height: 26; radius: 13; color: srow.modelData.done ? Qt.alpha(Theme.t.success, 0.18) : srow.cur ? Theme.t.accent : "transparent"
                                         border.width: srow.modelData.done || srow.cur ? 0 : 1.5; border.color: win.glassLine
-                                        Glyph { visible: srow.modelData.done; anchors.centerIn: parent; name: "check"; size: 13; ink: "#3DDC84" }
+                                        Glyph { visible: srow.modelData.done; anchors.centerIn: parent; name: "check"; size: 13; ink: Theme.t.success }
                                         Label { visible: !srow.modelData.done; anchors.centerIn: parent; text: srow.modelData.skipped ? "–" : srow.index + 1; font.pixelSize: 11; font.weight: Font.Bold; secondary: !srow.cur } }
                                     Label { x: 40; width: parent.width - 40 - srBtns.width - 10; text: srow.modelData.title + (srow.modelData.skipped ? "  ·  Skipped" : ""); font.weight: Font.DemiBold; font.pixelSize: 14 }
                                     Label { id: srText; x: 40; y: 21; width: parent.width - 40 - srBtns.width - 10; wrapMode: Text.WordWrap; font.pixelSize: 12; secondary: !srow.cur
@@ -3295,7 +3297,7 @@ GlassWindow {
     Rectangle { visible: win.split; z: 4; x: slab.x + slab.width / 2 - 1; y: slab.y + 8; width: 2; height: slab.height - 16; radius: 1; color: win.glassLine }
     // the debugger's controls: in the bottom panel's header, or floating at the foot of the editor when the panel is closed
     component DebugButtons: Row { spacing: 2
-        Rectangle { width: 8; height: 8; radius: 4; anchors.verticalCenter: parent.verticalCenter; color: win.dbg.state === "stopped" ? "#F5B83D" : "#30A46C" }
+        Rectangle { width: 8; height: 8; radius: 4; anchors.verticalCenter: parent.verticalCenter; color: win.dbg.state === "stopped" ? Theme.t.caution : Theme.t.success }
         Label { text: win.dbg.state === "stopped" ? "Paused" : win.dbg.state === "starting" ? "Starting…" : "Running"; font.pixelSize: 11; leftPadding: 4; rightPadding: 6; anchors.verticalCenter: parent.verticalCenter }
         Seg { icon: win.dbg.state === "stopped" ? "play" : "pause"; tip: win.dbg.state === "stopped" ? "Continue (F5)" : "Pause (F6)"; onClicked: win.dbg.state === "stopped" ? win.dbg.resume() : win.dbg.pause() }
         Seg { icon: "next"; tip: "Step over (F10)"; enabled: win.dbg.state === "stopped"; opacity: enabled ? 1 : 0.4; onClicked: win.dbg.stepOver() }
@@ -3349,7 +3351,7 @@ GlassWindow {
                     Label { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12; font.weight: Font.DemiBold; text: win.bld.taskName || "Build" }
                     Label { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12; secondary: true; width: Math.min(implicitWidth, buildOut.width - 260); elide: Text.ElideRight
                         text: !win.bld.running && buildPanel.hint ? buildPanel.hint : win.bld.status }
-                    Label { visible: win.bld.errors + win.bld.warnings > 0 && win.bld.running; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12; color: win.bld.errors ? win.delInk : "#E3B341"
+                    Label { visible: win.bld.errors + win.bld.warnings > 0 && win.bld.running; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12; color: win.bld.errors ? win.delInk : Theme.t.cautionText
                         text: (win.bld.errors ? win.bld.errors + (win.bld.errors === 1 ? " error" : " errors") : "") + (win.bld.errors && win.bld.warnings ? ", " : "") + (win.bld.warnings ? win.bld.warnings + (win.bld.warnings === 1 ? " warning" : " warnings") : "") } }
                 Row { anchors.right: parent.right; height: 26; spacing: 2
                     Seg { visible: win.bld.running; icon: "stop"; tip: "Stop"; onClicked: win.bld.stop() }
@@ -3366,7 +3368,7 @@ GlassWindow {
                         Rectangle { anchors.fill: parent; visible: outMouse.containsMouse && !!outRow.path; color: Theme.t.hover; radius: 4 }
                         Text { id: outText; x: 4; width: parent.width - 8; wrapMode: Text.WrapAnywhere; textFormat: Text.PlainText; text: outRow.text; font.family: win.mono; font.pixelSize: 12; renderType: Text.NativeRendering
                             font.underline: outMouse.containsMouse && !!outRow.path
-                            color: outRow.kind === "error" ? win.delInk : outRow.kind === "warning" ? "#E3B341" : outRow.kind === "command" || outRow.kind === "note" ? Theme.t.text_secondary : outRow.kind === "done" ? win.addInk : Theme.t.text }
+                            color: outRow.kind === "error" ? win.delInk : outRow.kind === "warning" ? Theme.t.cautionText : outRow.kind === "command" || outRow.kind === "note" ? Theme.t.text_secondary : outRow.kind === "done" ? win.addInk : Theme.t.text }
                         MouseArea { id: outMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: outRow.path ? Qt.PointingHandCursor : Qt.ArrowCursor; onClicked: if (outRow.path) win.bld.open(outRow.index) } } }
                 Label { visible: buildOut.count === 0; anchors.centerIn: parent; width: Math.min(460, parent.width - 20); wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; secondary: true
                     text: "Choose a task, or press Ctrl+Shift+B to build. Errors in the output open the file at the line when clicked; F8 goes to the next one." } } }
@@ -3416,7 +3418,7 @@ GlassWindow {
                     model: Backend.breakpointList.concat(win.dbg.functionBreakpoints.map(function (f) { return { fn: true, index: f.index, name: f.name, on: f.on } }))
                     delegate: Pressable { id: bpRow; required property var modelData; width: bpList.width; height: 26; radius: 6; color: hovered ? Theme.t.hover : "transparent"
                         onClicked: if (!modelData.fn) Backend.openAt(modelData.path, modelData.line)
-                        Text { x: 6; anchors.verticalCenter: parent.verticalCenter; text: bpRow.modelData.on ? "☑" : "☐"; color: bpRow.modelData.on ? "#E5484D" : Theme.t.text_secondary; font.pixelSize: 13
+                        Text { x: 6; anchors.verticalCenter: parent.verticalCenter; text: bpRow.modelData.on ? "☑" : "☐"; color: bpRow.modelData.on ? Theme.t.danger : Theme.t.text_secondary; font.pixelSize: 13
                             MouseArea { anchors.fill: parent; anchors.margins: -4; onClicked: { if (bpRow.modelData.fn) win.dbg.enableFunction(bpRow.modelData.index, !bpRow.modelData.on); else Backend.enableBreakpoint(bpRow.modelData.path, bpRow.modelData.line, !bpRow.modelData.on); Backend.keepDebug() } } }
                         Text { x: 26; width: parent.width - 52; elide: Text.ElideMiddle; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12; textFormat: Text.PlainText
                             color: bpRow.modelData.on ? Theme.t.text : Theme.t.text_secondary
@@ -3564,7 +3566,7 @@ GlassWindow {
                         + (Backend.game.hitches.length ? " · " + Backend.game.hitches.length + (Backend.game.hitches.length === 1 ? " stutter" : " stutters") : "") } } }
             StatusPill { objectName: "problemsPill"; width: prRow.width + 24; onClicked: win.showPanel("problems")
                 Row { id: prRow; x: 12; spacing: 6; anchors.verticalCenter: parent.verticalCenter
-                    Rectangle { width: 7; height: 7; radius: 4; anchors.verticalCenter: parent.verticalCenter; color: Backend.problems.length ? win.delInk : Backend.scenes.broken.length ? "#E3B341" : win.addInk }
+                    Rectangle { width: 7; height: 7; radius: 4; anchors.verticalCenter: parent.verticalCenter; color: Backend.problems.length ? win.delInk : Backend.scenes.broken.length ? Theme.t.caution : win.addInk }
                     Label { text: Backend.problems.length ? Backend.problems.length + (Backend.problems.length === 1 ? " problem" : " problems")
                                 : Backend.scenes.broken.length ? Backend.scenes.broken.length + (Backend.scenes.broken.length === 1 ? " path points" : " paths point") + " at nothing" : "No problems"; font.pixelSize: 11 } } }
             StatusPill { objectName: "remotePill"; visible: !!Backend.remote.spec; width: rmRow.width + 24; color: hovered ? win.glassHover : Qt.tint(win.glass, Qt.alpha(Theme.t.accent, 0.18)); onClicked: win.openPalette(">Remote")
@@ -3580,11 +3582,11 @@ GlassWindow {
                 onClicked: if (Backend.fileVcs.state === "needs") { var why = Backend.claimFile(Backend.current); if (why) toast.say(why, true) } else win.showPanel("git")
                 Row { id: vcRow; x: 12; spacing: 6; anchors.verticalCenter: parent.verticalCenter
                     Glyph { name: Backend.fileVcs.state === "mine" ? "unlock" : "lock"; size: 11; anchors.verticalCenter: parent.verticalCenter
-                        ink: Backend.fileVcs.state === "mine" ? win.addInk : Backend.fileVcs.state === "blocked" ? win.delInk : "#E3B341" }
+                        ink: Backend.fileVcs.state === "mine" ? win.addInk : Backend.fileVcs.state === "blocked" ? win.delInk : Theme.t.caution }
                     Label { font.pixelSize: 11; text: Backend.fileVcs.text || "" } } }
             StatusPill { objectName: "buildPill"; visible: win.bld.running || win.bld.errors + win.bld.warnings > 0; width: bpRow.width + 24; onClicked: win.showBuild()
                 Row { id: bpRow; x: 12; spacing: 6; anchors.verticalCenter: parent.verticalCenter
-                    Rectangle { width: 7; height: 7; radius: 4; anchors.verticalCenter: parent.verticalCenter; color: win.bld.running ? win.modInk : win.bld.errors ? win.delInk : "#E3B341" }
+                    Rectangle { width: 7; height: 7; radius: 4; anchors.verticalCenter: parent.verticalCenter; color: win.bld.running ? win.modInk : win.bld.errors ? win.delInk : Theme.t.caution }
                     Label { font.pixelSize: 11; text: win.bld.running ? "Building…" : win.bld.errors ? win.bld.errors + (win.bld.errors === 1 ? " build error" : " build errors") : win.bld.warnings + (win.bld.warnings === 1 ? " build warning" : " build warnings") } } }
             Rectangle { objectName: "crumbs"; visible: !!win.tab && win.crumbs.length > 0; height: 28; radius: 14; width: crumbRow.width + 8; color: win.glass; border.width: 1; border.color: win.glassLine
                 Row { id: crumbRow; x: 4; spacing: 0; anchors.verticalCenter: parent.verticalCenter

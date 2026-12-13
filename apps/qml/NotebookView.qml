@@ -127,7 +127,7 @@ Rectangle {
                         // ---- what the cell gave
                         Repeater { model: cell.outputs
                             delegate: Item { id: out; required property var modelData; width: body.width; height: (modelData.kind === "image" ? pic.height : words.contentHeight) + 8
-                                Rectangle { visible: out.modelData.kind === "error"; anchors.fill: parent; radius: 7; color: Qt.alpha(nbv.host ? nbv.host.delInk : "#F85149", 0.10) }
+                                Rectangle { visible: out.modelData.kind === "error"; anchors.fill: parent; radius: 7; color: Qt.alpha(nbv.host ? nbv.host.delInk : Theme.t.danger, 0.10) }
                                 TextEdit { id: words; objectName: "nbOutput"; visible: out.modelData.kind !== "image"; x: 10; y: 4; width: parent.width - 20; readOnly: true; selectByMouse: true; wrapMode: TextEdit.WrapAnywhere
                                     textFormat: out.modelData.kind === "html" ? TextEdit.RichText : out.modelData.kind === "markdown" ? TextEdit.MarkdownText : TextEdit.PlainText
                                     text: out.modelData.text.length > 60000 && out.modelData.kind !== "html" ? "… (" + (out.modelData.text.length - 60000) + " characters before this aren't shown; they are in the file)\n" + out.modelData.text.slice(-60000) : out.modelData.text

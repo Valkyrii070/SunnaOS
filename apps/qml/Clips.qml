@@ -408,7 +408,7 @@ GlassWindow {
         Item { anchors.fill: parent; z: 30; visible: win.sheet !== null
             // (a card closed with the keys still in its name box: the hidden box kept them, and every shortcut waited)
             onVisibleChanged: if (!visible && win.activeFocusItem && !win.activeFocusItem.visible) win.activeFocusItem.focus = false
-            Rectangle { anchors.fill: parent; radius: win.r; color: "#77000000"; MouseArea { anchors.fill: parent; onClicked: if (!Backend.exporting) win.sheet = null } }
+            Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; onClicked: if (!Backend.exporting) win.sheet = null } }
             Rectangle { id: card; anchors.centerIn: parent; width: Math.min(560, parent.width - 48); radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 readonly property string kind: win.sheet ? win.sheet.kind : ""
                 height: kind === "export" ? (Backend.markedRange.length === 2 ? 566 : 520) + (Backend.chapters.length >= 2 ? 40 : 0) + (!!win.sheet && ["h265", "av1"].indexOf(win.sheet.preset) >= 0 ? 40 : 0) : kind === "captions" ? Math.min(win.height - 100, 330 + Math.min(6, capFiles.count) * 36)
@@ -1123,7 +1123,7 @@ GlassWindow {
                                 readonly property bool on: wordsTab.sel[modelData.i] === true
                                 readonly property bool now: index === wordsTab.nowIdx
                                 width: wt.implicitWidth + 8; height: 22; radius: 5
-                                color: on ? Qt.alpha("#EF4444", 0.35) : modelData.filler ? Qt.alpha("#F59E0B", 0.22) : now ? Qt.alpha(Theme.t.accent, 0.25) : "transparent"
+                                color: on ? Qt.alpha(Theme.t.danger, 0.35) : modelData.filler ? Qt.alpha(Theme.t.caution, 0.22) : now ? Qt.alpha(Theme.t.accent, 0.25) : "transparent"
                                 border.width: now || (wordFlow.activeFocus && index === wordsTab.cursor) ? 1 : 0; border.color: Theme.t.accent
                                 Accessible.role: Accessible.ListItem; Accessible.name: modelData.w + (on ? ", picked" : "") + (modelData.filler ? ", filler" : "")
                                 Text { id: wt; anchors.centerIn: parent; text: modelData.w; font.pixelSize: 13; color: Theme.t.text; font.strikeout: parent.on }
@@ -1412,9 +1412,9 @@ GlassWindow {
                                 Text { anchors.centerIn: parent; text: "⋈"; font.pixelSize: 13; color: Theme.t.dark ? "#111" : "#FFF" }
                                 MouseArea { anchors.fill: parent; onClicked: { Backend.pick(modelData.id, false); win.tab = "video" } } } } } } }
             // the playhead
-            Rectangle { objectName: "playhead"; x: Backend.head * win.z - 1; y: 0; width: 2; height: Math.max(lanes.height, lanesCol.height); color: "#FF3B30"; z: 20 } }
+            Rectangle { objectName: "playhead"; x: Backend.head * win.z - 1; y: 0; width: 2; height: Math.max(lanes.height, lanesCol.height); color: Theme.t.danger; z: 20 } }
         // the playhead's head can be dragged to scrub (it was only drawn)
-        Rectangle { x: win.headW + Backend.head * win.z - lanes.contentX - 6; y: 26; width: 12; height: 12; radius: 3; rotation: 45; color: "#FF3B30"; visible: x > win.headW - 8 && x < tl.width
+        Rectangle { x: win.headW + Backend.head * win.z - lanes.contentX - 6; y: 26; width: 12; height: 12; radius: 3; rotation: 45; color: Theme.t.danger; visible: x > win.headW - 8 && x < tl.width
             MouseArea { anchors.fill: parent; anchors.margins: -6; cursorShape: Qt.SizeHorCursor; preventStealing: true
                 onPositionChanged: function (m) { if (pressed) { var p = mapToItem(lanes, m.x, 0); Backend.seek(Math.max(0, (p.x + lanes.contentX) / win.z)) } } } }
     }

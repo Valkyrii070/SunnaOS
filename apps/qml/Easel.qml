@@ -634,7 +634,7 @@ GlassWindow {
         // (sheets and the folder veil float above the islands, so nothing behind them can be clicked while they're open)
         // ---------------------------------------------------------------- sheets
         Item { anchors.fill: parent; z: 40; visible: win.sheet !== "" && !(win.sheet === "new" && !Backend.hasDoc)
-            Rectangle { anchors.fill: parent; radius: win.r; color: win.sheet === "styles" || win.sheet === "history" || win.sheet === "filter" || win.sheet === "range" ? "transparent" : "#77000000"   // styles, history, a filter or colour range being tried: the picture stays in view
+            Rectangle { anchors.fill: parent; radius: win.r; color: win.sheet === "styles" || win.sheet === "history" || win.sheet === "filter" || win.sheet === "range" ? "transparent" : Theme.t.scrim   // styles, history, a filter or colour range being tried: the picture stays in view
                 MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: win.sheet = "" } }
             Rectangle { id: card; radius: 20
                 x: kind === "styles" || kind === "history" || kind === "filter" || kind === "range" ? parent.width - width - 312 : (parent.width - width) / 2; y: kind === "styles" || kind === "history" ? 64 : kind === "filter" || kind === "range" ? parent.height - height - 28 : (parent.height - height) / 2; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
@@ -1011,9 +1011,9 @@ GlassWindow {
     ]
 
 
-    Rectangle { visible: Backend.recording; z: 30; anchors { top: parent.top; topMargin: 14; horizontalCenter: parent.horizontalCenter } width: recRow.width + 22; height: 28; radius: 14; color: Qt.rgba(1, 0.37, 0.34, 0.18); border.width: 1; border.color: "#FF5F57"
+    Rectangle { visible: Backend.recording; z: 30; anchors { top: parent.top; topMargin: 14; horizontalCenter: parent.horizontalCenter } width: recRow.width + 22; height: 28; radius: 14; color: Qt.alpha(Theme.t.danger, 0.18); border.width: 1; border.color: Theme.t.danger
         Row { id: recRow; anchors.centerIn: parent; spacing: 7
-            Rectangle { width: 9; height: 9; radius: 4.5; color: "#FF5F57"; anchors.verticalCenter: parent.verticalCenter }
+            Rectangle { width: 9; height: 9; radius: 4.5; color: Theme.t.danger; anchors.verticalCenter: parent.verticalCenter }
             Label { text: "Recording an action"; font.pixelSize: 12; font.weight: Font.DemiBold } } }
 
     // ---------------------------------------------------------------- the menu

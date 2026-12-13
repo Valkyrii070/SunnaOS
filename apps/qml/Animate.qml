@@ -331,7 +331,7 @@ GlassWindow {
                                 Pressable { width: 22; height: 22; radius: 6; visible: lrow.modelData.kind === "folder"; onClicked: Backend.setLayer(lrow.index, "open", !lrow.modelData.open)
                                     Glyph { anchors.centerIn: parent; name: lrow.modelData.open ? "folderopen" : "folder"; size: 13; ink: Theme.t.accent } }
                                 Glyph { visible: lrow.modelData.kind === "sound" || lrow.modelData.kind === "camera"; width: 22; height: 22; name: lrow.modelData.kind === "sound" ? "music" : "camera"; size: 13
-                                    ink: lrow.modelData.kind === "camera" ? "#E5484D" : Theme.t.accent }
+                                    ink: lrow.modelData.kind === "camera" ? Theme.t.danger : Theme.t.accent }
                                 Pressable { width: 22; height: 22; radius: 6; onClicked: Backend.setLayer(lrow.index, "visible", !lrow.modelData.visible)
                                     Glyph { anchors.centerIn: parent; name: lrow.modelData.visible ? "eye" : "eyeoff"; size: 13 } }
                                 Pressable { width: 22; height: 22; radius: 6; visible: lrow.modelData.kind !== "sound"; onClicked: Backend.setLayer(lrow.index, "locked", !lrow.modelData.locked)
@@ -358,8 +358,8 @@ GlassWindow {
                                     Label { visible: !!parent.modelData.label; x: win.cw + 2; width: Math.max(0, parent.width - win.cw - 6); anchors.verticalCenter: parent.verticalCenter
                                         text: "⚑ " + parent.modelData.label; font.pixelSize: 10; elide: Text.ElideRight; color: Theme.t.accent }
                                     Rectangle { x: win.cw / 2 - 4; y: parent.height / 2 - 4; width: 8; height: 8; radius: lrow.modelData.kind === "camera" ? 1 : 4; rotation: lrow.modelData.kind === "camera" ? 45 : 0
-                                        color: parent.modelData.empty ? "transparent" : lrow.modelData.kind === "camera" ? "#E5484D" : Theme.t.text; border.width: 1.5
-                                        border.color: lrow.modelData.kind === "camera" ? "#E5484D" : Theme.t.text }
+                                        color: parent.modelData.empty ? "transparent" : lrow.modelData.kind === "camera" ? Theme.t.danger : Theme.t.text; border.width: 1.5
+                                        border.color: lrow.modelData.kind === "camera" ? Theme.t.danger : Theme.t.text }
                                     Rectangle { visible: parent.modelData.path; x: win.cw / 2 + 5; y: 5; width: 5; height: 5; radius: 2.5; color: "#7B61FF" } } }
                             // a sound: its waveform, from where it starts
                             Canvas { id: wave; visible: lrow.modelData.kind === "sound"; anchors.fill: parent
@@ -413,8 +413,8 @@ GlassWindow {
                 onWheel: function (w) { if (w.modifiers & Qt.ControlModifier) win.cw = Math.max(6, Math.min(40, win.cw + (w.angleDelta.y > 0 ? 2 : -2))); else w.accepted = false } } }
         Rectangle { objectName: "playhead"; x: win.names + Backend.frame * win.cw - frames.contentX; y: 36; width: win.cw; height: parent.height - 36 - 40; color: "transparent"
             visible: x >= win.names - 1 && x < timeline.width
-            Rectangle { x: parent.width / 2 - 1; y: 14; width: 2; height: parent.height - 14; color: "#E5484D" }
-            Rectangle { width: parent.width; height: 14; radius: 3; color: "#E5484D" } }
+            Rectangle { x: parent.width / 2 - 1; y: 14; width: 2; height: parent.height - 14; color: Theme.t.danger }
+            Rectangle { width: parent.width; height: 14; radius: 3; color: Theme.t.danger } }
         // under the layers: length, frames a second; frame by frame; onion skin; the timeline's zoom
         Row { objectName: "lengthRow"; x: 8; anchors { bottom: parent.bottom; bottomMargin: 7 } spacing: 3; height: 26
             Label { text: "Length"; font.pixelSize: 11; secondary: true; anchors.verticalCenter: parent.verticalCenter; rightPadding: 2 }

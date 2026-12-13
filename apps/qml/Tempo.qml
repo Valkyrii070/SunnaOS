@@ -204,9 +204,9 @@ GlassWindow {
             Seg { icon: "prev"; tip: "To the start (Return)"; onClicked: Backend.toStart() }
             Pressable { objectName: "playBtn"; name: Backend.playing ? "Stop" : "Play"; width: 40; height: 34; radius: 12; color: Backend.playing ? win.hot : (hovered ? Theme.t.hover : "transparent"); onClicked: Backend.toggle()
                 Glyph { anchors.centerIn: parent; name: Backend.playing ? "pause" : "play"; size: 16; ink: Backend.playing ? Theme.t.onAccent : Theme.t.icon } }
-            Pressable { objectName: "recBtn"; name: Backend.recording ? "Stop Recording" : "Record"; width: 40; height: 34; radius: 12; color: Backend.recording ? "#E5484D" : (hovered ? Theme.t.hover : "transparent")
+            Pressable { objectName: "recBtn"; name: Backend.recording ? "Stop Recording" : "Record"; width: 40; height: 34; radius: 12; color: Backend.recording ? Theme.t.danger : (hovered ? Theme.t.hover : "transparent")
                 onClicked: Backend.recording ? Backend.stop() : Backend.record()
-                Rectangle { anchors.centerIn: parent; width: 14; height: 14; radius: 7; color: Backend.recording ? "#FFFFFF" : "#E5484D" } }
+                Rectangle { anchors.centerIn: parent; width: 14; height: 14; radius: 7; color: Backend.recording ? Theme.t.onDanger : Theme.t.danger } }
             Seg { icon: "refresh"; tip: "Cycle (C)"; on: !!(win.song.cycle && win.song.cycle.on); onClicked: Backend.setSong("cycle", Object.assign({}, win.song.cycle, { on: !win.song.cycle.on })) }
             // the display
             Rectangle { width: 330; height: 38; radius: 10; color: "#0E0A08"; border.width: 1; border.color: "#2A1C14"; anchors.verticalCenter: parent.verticalCenter
@@ -422,11 +422,11 @@ GlassWindow {
                                 Text { anchors.centerIn: parent; text: "M"; font.pixelSize: 10; font.weight: Font.Bold; color: head.modelData.mute ? "#FFFFFF" : Theme.t.text } }
                             Pressable { name: "Solo " + head.modelData.name; width: 24; height: 22; radius: 6; color: head.modelData.solo ? "#F5C542" : (hovered ? Theme.t.hover : "transparent"); onClicked: Backend.setTrack(head.modelData.id, "solo", !head.modelData.solo)
                                 Text { anchors.centerIn: parent; text: "S"; font.pixelSize: 10; font.weight: Font.Bold; color: head.modelData.solo ? "#111111" : Theme.t.text } }
-                            Pressable { visible: !head.stack; name: "Arm " + head.modelData.name + " for Recording"; width: 24; height: 22; radius: 6; color: head.modelData.arm ? "#E5484D" : (hovered ? Theme.t.hover : "transparent"); onClicked: Backend.setTrack(head.modelData.id, "arm", !head.modelData.arm)
-                                Rectangle { anchors.centerIn: parent; width: 9; height: 9; radius: 4.5; color: head.modelData.arm ? "#FFFFFF" : "#E5484D" } } }
+                            Pressable { visible: !head.stack; name: "Arm " + head.modelData.name + " for Recording"; width: 24; height: 22; radius: 6; color: head.modelData.arm ? Theme.t.danger : (hovered ? Theme.t.hover : "transparent"); onClicked: Backend.setTrack(head.modelData.id, "arm", !head.modelData.arm)
+                                Rectangle { anchors.centerIn: parent; width: 9; height: 9; radius: 4.5; color: head.modelData.arm ? Theme.t.onDanger : Theme.t.danger } } }
                         // the track's level: a small fader with its meter underneath
                         Item { x: 56; y: 46; width: parent.width - 56 - 12; height: 10
-                            Rectangle { y: 7; width: parent.width * Math.min(1, (Backend.levels[head.modelData.id] || 0)); height: 3; radius: 1.5; color: "#3DDC84"; opacity: 0.85 }
+                            Rectangle { y: 7; width: parent.width * Math.min(1, (Backend.levels[head.modelData.id] || 0)); height: 3; radius: 1.5; color: Theme.t.success; opacity: 0.85 }
                             Meter { width: parent.width; height: 6; interactive: true; value: (head.modelData.volume + 60) / 66; onMoved: function (v) { Backend.setTrack(head.modelData.id, "volume", Math.round((v * 66 - 60) * 2) / 2) } } }
                         // which knob the automation lane draws
                         Pressable { objectName: "laneKnob"; visible: win.autoOn; x: 10; y: win.rowH + 2; width: parent.width - 20; height: 24; radius: 7; color: hovered ? Theme.t.hover : "transparent"
@@ -542,8 +542,8 @@ GlassWindow {
                                         onCanceled: autoLane.live = null
                                         onDoubleClicked: { var p = autoLane.pts.slice(); p.splice(index, 1); Backend.setAutomation(lane.modelData.id, autoLane.param, p) } } } } } } } }
             // the playhead
-            Rectangle { objectName: "playhead"; x: Backend.position * win.ppb - 1; width: 2; height: Math.max(lanes.height, lanesCol.height); color: Backend.recording ? "#E5484D" : "#FFFFFF"; z: 20; opacity: 0.9 } }
-        Rectangle { visible: Backend.hasSong; x: win.headW + Backend.position * win.ppb - lanes.contentX - 6; y: 48; width: 12; height: 12; radius: 3; rotation: 45; color: Backend.recording ? "#E5484D" : "#FFFFFF" }
+            Rectangle { objectName: "playhead"; x: Backend.position * win.ppb - 1; width: 2; height: Math.max(lanes.height, lanesCol.height); color: Backend.recording ? Theme.t.danger : "#FFFFFF"; z: 20; opacity: 0.9 } }
+        Rectangle { visible: Backend.hasSong; x: win.headW + Backend.position * win.ppb - lanes.contentX - 6; y: 48; width: 12; height: 12; radius: 3; rotation: 45; color: Backend.recording ? Theme.t.danger : "#FFFFFF" }
         Label { visible: Backend.tracks.length === 0; anchors.centerIn: parent; secondary: true; text: "Add an instrument, a drummer or a microphone above, or drag in a loop." } }
 
     // ================================================================ the bench
@@ -1110,7 +1110,7 @@ GlassWindow {
                         text: parent.now.s <= -69.9 ? "– LUFS" : parent.now.s.toFixed(1) + " LUFS" }
                     Label { width: parent.width; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 9; font.family: Theme.t.fontMono; secondary: true
                         text: "whole " + (parent.now.i <= -69.9 ? "–" : parent.now.i.toFixed(1)) }
-                    Label { width: parent.width; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 9; font.family: Theme.t.fontMono; color: parent.now.over ? "#F85149" : Theme.t.text_secondary
+                    Label { width: parent.width; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 9; font.family: Theme.t.fontMono; color: parent.now.over ? Theme.t.danger : Theme.t.text_secondary
                         text: parent.now.over ? "OVER" : "peak " + (parent.now.peak <= -119 ? "–" : parent.now.peak.toFixed(1)) }
                 }
                 Item { x: 12; y: 46; width: parent.width - 24; height: parent.height - 46 - (strip.t ? 40 : 52)
@@ -1279,7 +1279,7 @@ GlassWindow {
 
     // ================================================================ sheets: songs, key, export
     Item { anchors.fill: parent; z: 40; visible: win.sheet !== ""
-        Rectangle { anchors.fill: parent; radius: win.r; color: "#77000000"; MouseArea { anchors.fill: parent; onClicked: if (Backend.hasSong) win.sheet = "" } }
+        Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; onClicked: if (Backend.hasSong) win.sheet = "" } }
         Rectangle { anchors.centerIn: parent; width: win.sheet === "songs" || win.sheet === "sfx" ? 760 : win.sheet === "game" ? 680 : 520
             height: win.sheet === "songs" ? Math.min(win.height - 80, 650) : win.sheet === "game" || win.sheet === "sfx" ? Math.min(win.height - 60, 640) : win.sheet === "key" ? 250 : 330; radius: 18
             color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border

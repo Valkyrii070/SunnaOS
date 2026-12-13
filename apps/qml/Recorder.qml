@@ -27,7 +27,7 @@ GlassWindow {
     islands: [
         Toast { id: toast; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 18 } },
         Item { anchors.fill: parent; z: 20; visible: win.sheet !== null
-            Rectangle { anchors.fill: parent; radius: win.r; color: "#66000000"; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons } }
+            Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons } }
             Rectangle { anchors.centerIn: parent; width: 420; height: 176; radius: 16; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
                 function go() { var why = Backend.rename(win.sheet.path, nameBox.text); if (why === "") { win.sheet = null; if (Backend.items.length) win.at = "" } else win.sheet = { kind: "rename", path: win.sheet.path, name: nameBox.text, why: why } }
                 Label { x: 22; y: 20; font.pixelSize: 16; font.weight: Font.DemiBold; text: "Rename" }
@@ -51,7 +51,7 @@ GlassWindow {
                     SequentialAnimation on scale { running: win.recording && !win.paused; loops: Animation.Infinite; NumberAnimation { from: 0.86; to: 1.12; duration: 900; easing.type: Easing.InOutSine } NumberAnimation { from: 1.12; to: 0.86; duration: 900; easing.type: Easing.InOutSine } } }
                 Pressable { id: big; objectName: "big"; name: win.recording ? (win.paused ? "Carry On Recording" : "Pause") : "Record"; anchors.centerIn: parent; width: 88; height: 88; radius: 44; color: Theme.t.island; border.width: 2; border.color: Theme.t.islandLine; opacity: win.noMic ? 0.4 : 1
                     onClicked: if (!win.noMic) { if (win.recording) rec.stop(); else win.start() }
-                    Rectangle { anchors.centerIn: parent; width: win.recording ? 30 : 56; height: width; radius: win.recording ? 7 : 28; color: "#E5484D"
+                    Rectangle { anchors.centerIn: parent; width: win.recording ? 30 : 56; height: width; radius: win.recording ? 7 : 28; color: Theme.t.danger
                         Behavior on width { NumberAnimation { duration: 140 } } Behavior on radius { NumberAnimation { duration: 140 } } } } }
             Btn { anchors.horizontalCenter: parent.horizontalCenter; opacity: win.recording ? 1 : 0; text: win.paused ? "Carry On" : "Pause"; onClicked: if (win.recording) { if (win.paused) rec.record(); else rec.pause() } }
         }

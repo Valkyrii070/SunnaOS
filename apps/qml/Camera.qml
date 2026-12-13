@@ -41,11 +41,11 @@ GlassWindow {
             Item { width: 86; height: 72
                 Pressable { id: shutter; objectName: "shutter"; name: win.video ? "Record" : "Take a Photo"; anchors.centerIn: parent; width: 58; height: 58; radius: 29; color: "transparent"; border.width: 3; border.color: "#FFFFFF"; opacity: win.none ? 0.4 : 1
                     onClicked: win.press()
-                    Rectangle { anchors.centerIn: parent; width: win.recording ? 22 : 46; height: width; radius: win.recording ? 5 : 23; color: win.video ? "#E5484D" : "#FFFFFF"
+                    Rectangle { anchors.centerIn: parent; width: win.recording ? 22 : 46; height: width; radius: win.recording ? 5 : 23; color: win.video ? Theme.t.danger : "#FFFFFF"
                         Behavior on width { NumberAnimation { duration: 140 } } Behavior on radius { NumberAnimation { duration: 140 } } } } }
             Seg { visible: !win.video; icon: "clock"; text: win.delay === 0 ? "Off" : win.delay + " s"; tip: "Wait before the photo"; tipAbove: true; onClicked: win.delay = win.delay === 0 ? 3 : win.delay === 3 ? 10 : 0 }
             Label { visible: win.video; width: 62; horizontalAlignment: Text.AlignHCenter; anchors.verticalCenter: parent.verticalCenter; font.family: Theme.t.fontMono; font.pixelSize: 13
-                text: win.clock(win.recording ? rec.duration : 0); color: win.recording ? "#E5484D" : Theme.t.text_secondary }
+                text: win.clock(win.recording ? rec.duration : 0); color: win.recording ? Theme.t.danger : Theme.t.text_secondary }
             Seg { visible: devices.videoInputs.length > 1; icon: "camera"; tip: "Other camera"; tipAbove: true; onClicked: if (!win.recording) win.which = (win.which + 1) % devices.videoInputs.length } },
         Pressable {   // the last one taken
             visible: Backend.last.path !== undefined; anchors { left: parent.left; leftMargin: 18; bottom: parent.bottom; bottomMargin: 22 } width: 64; height: 64; radius: 16
@@ -68,7 +68,7 @@ GlassWindow {
             Label { anchors.horizontalCenter: parent.horizontalCenter; color: "#8A8F98"; text: "Plug one in, or check that its cover or switch is open." } }
         Label { visible: win.counting > 0; anchors.centerIn: parent; text: win.counting; color: "#FFFFFF"; font.pixelSize: 160; font.weight: Font.Light }
         Rectangle { visible: win.recording; x: 16; y: 16; width: rl.width + 26; height: 26; radius: 13; color: "#B0000000"
-            Rectangle { x: 9; width: 8; height: 8; radius: 4; color: "#E5484D"; anchors.verticalCenter: parent.verticalCenter }
+            Rectangle { x: 9; width: 8; height: 8; radius: 4; color: Theme.t.danger; anchors.verticalCenter: parent.verticalCenter }
             Label { id: rl; x: 22; anchors.verticalCenter: parent.verticalCenter; color: "#FFFFFF"; font.pixelSize: 11; text: "REC" } }
         Rectangle { id: flash; anchors.fill: parent; color: "#FFFFFF"; opacity: 0; NumberAnimation on opacity { id: fade; to: 0; duration: 260; running: false } }
     }

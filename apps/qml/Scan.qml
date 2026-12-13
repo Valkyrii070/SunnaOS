@@ -215,7 +215,7 @@ GlassWindow {
 
     // ---------------------------------------------------------------- sheets
     Item { anchors.fill: parent; z: 40; visible: win.sheet !== ""
-        Rectangle { anchors.fill: parent; radius: win.r; color: "#77000000"; MouseArea { anchors.fill: parent; onClicked: win.sheet = "" } }
+        Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; onClicked: win.sheet = "" } }
         Rectangle { anchors.centerIn: parent; width: 600; height: win.sheet === "rename" ? 170 : Math.min(win.height - 100, 520); radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
             MouseArea { anchors.fill: parent }
             Label { x: 24; y: 20; font.pixelSize: 17; font.weight: Font.DemiBold; text: win.sheet === "rename" ? "Name this document" : "Add photos of pages" }
