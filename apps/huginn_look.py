@@ -21,18 +21,39 @@ which GTK reads on Wayland. A gtk.css the user wrote themselves is left alone.
 """
 import argparse
 import configparser
+import contextlib
 import json
 import os
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
+
+import huginn_store
 
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
 STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "huginn" / "look"
 SHARE = Path(os.environ.get("HUGINN_LOOK_SHARE") or "/usr/share")
 MARK = "/* Sunna OS: written by huginn_look.py. Delete this line to keep your own changes. */"
+
+_APPLY_LOCK = threading.Lock()
+_FILE_LOCKS_GUARD = threading.Lock()
+_FILE_LOCKS = {}
+
+
+@contextlib.contextmanager
+def _lock_file(path: Path):
+    """Serialize read-modify-write on `path` both across threads in this process and across processes."""
+    real = Path(os.path.realpath(path))
+    with _FILE_LOCKS_GUARD:
+        tlock = _FILE_LOCKS.get(real)
+        if tlock is None:
+            tlock = threading.Lock()
+            _FILE_LOCKS[real] = tlock
+    with tlock, huginn_store.locked(real):
+        yield real
 
 
 def name_for(realm: str, dark: bool) -> str:
@@ -47,28 +68,28 @@ def read_settings() -> tuple:
     return s.get("realm", "aurora"), s.get("dark", "true") == "true", s.get("contrast", "false") == "true"
 
 
-def _write(path: Path, text: str) -> bool:
-    import huginn_store
-    try:
-        if path.exists() and path.read_text(encoding="utf-8") == text:
-            return False
-        huginn_store.write_text(path, text, mode=None)
+def _write(path: Path, text: str, *, lock: bool = True) -> bool:
+    """Write `text` through huginn_store, preserving permissions and following symlinks. Raises OSError on failure."""
+    ctx = _lock_file(path) if lock else contextlib.nullcontext(Path(os.path.realpath(path)))
+    with ctx as real:
+        try:
+            if real.exists() and real.read_text(encoding="utf-8") == text:
+                return False
+        except FileNotFoundError:
+            pass
+        huginn_store.write_text(path, text, mode=None, preserve_mode=True, follow_symlink=True)
         return True
-    except OSError:
-        return False
 
 
 def _copy_tree(src: Path, dst: Path) -> None:
-    """A copy kept up to date (only what's newer is copied)."""
-    try:
-        for f in src.rglob("*"):
-            if f.is_file():
-                to = dst / f.relative_to(src)
-                if not to.exists() or to.stat().st_mtime < f.stat().st_mtime:
-                    to.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(f, to)
-    except OSError:
-        pass
+    """A copy kept up to date (only what's newer is copied), written safely through huginn_store."""
+    if not src.exists():
+        return
+    for f in sorted(src.rglob("*")):
+        if f.is_file():
+            to = dst / f.relative_to(src)
+            if not to.exists() or to.stat().st_mtime < f.stat().st_mtime:
+                huginn_store.copy_file(f, to, preserve_mode=True, preserve_times=True, verify=False)
 
 
 def _ours(path: Path) -> bool:
@@ -79,20 +100,130 @@ def _ours(path: Path) -> bool:
         return False
 
 
-def _ini(path: Path, values: dict, section: str = "Settings") -> None:
-    ini = configparser.ConfigParser(interpolation=None)
-    ini.optionxform = str
+def _read_ini_key(path: Path, section: str, key: str, fallback: str = "") -> str:
+    """Read one key from an INI/KConfig file without rejecting comments, bare keys or nested KDE groups."""
     try:
-        ini.read(path, encoding="utf-8")
-    except configparser.Error:
-        return
-    if not ini.has_section(section):
-        ini.add_section(section)
-    for k, v in values.items():
-        ini.set(section, k, v)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        ini.write(f, space_around_delimiters=False)
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return fallback
+    cur = None
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            cur = stripped[1:-1]
+        elif cur == section and "=" in line and not stripped.startswith(("#", ";")):
+            k, v = line.split("=", 1)
+            if k.strip() == key:
+                return v.strip()
+    return fallback
+
+
+def _patch_ini_text(existing: str, *, updates: dict = None, replace_sections: dict = None, defaults: dict = None) -> str:
+    """Update only Sunna OS's sections/keys in an INI/KConfig text, keeping everything else verbatim: comments, blank
+    lines, bare keys before the first section, nested KDE [Group][Subgroup] headers, other sections and other keys."""
+    updates = updates or {}
+    replace_sections = replace_sections or {}
+    defaults = defaults or {}
+
+    blocks = []
+    cur_name, cur_lines = None, []
+    for line in existing.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            if cur_name is not None or cur_lines:
+                blocks.append([cur_name, cur_lines])
+            cur_name, cur_lines = stripped[1:-1], [line]
+        else:
+            cur_lines.append(line)
+    if cur_name is not None or cur_lines:
+        blocks.append([cur_name, cur_lines])
+
+    def _trailing_blanks(lines: list) -> int:
+        n = 0
+        while len(lines) - n > 1 and not lines[-1 - n].strip():
+            n += 1
+        return n
+
+    def _append_block(sec_name: str, items: dict) -> None:
+        if blocks and blocks[-1][1] and blocks[-1][1][-1].strip():
+            blocks[-1][1].append("")
+        blocks.append([sec_name, [f"[{sec_name}]"] + [f"{k}={v}" for k, v in items.items()]])
+
+    # 1. Replace full colour-scheme sections in place (leaving untouched sections and comments alone)
+    if replace_sections:
+        seen_replaced = set()
+        kept_blocks = []
+        for name, lines in blocks:
+            if name in replace_sections:
+                if name in seen_replaced:
+                    continue
+                seen_replaced.add(name)
+                trail = _trailing_blanks(lines)
+                new_lines = [lines[0]] + [f"{k}={v}" for k, v in replace_sections[name].items()] + ([""] * trail)
+                kept_blocks.append([name, new_lines])
+            else:
+                kept_blocks.append([name, lines])
+        blocks = kept_blocks
+        for name, items in replace_sections.items():
+            if name not in seen_replaced:
+                _append_block(name, items)
+
+    # 2. Patch specific keys (updates always set; defaults only set when missing or empty)
+    all_secs = list(dict.fromkeys([*updates.keys(), *defaults.keys()]))
+    for sec in all_secs:
+        upd = dict(updates.get(sec, {}))
+        dfl = dict(defaults.get(sec, {}))
+        idx = next((i for i, b in enumerate(blocks) if b[0] == sec), -1)
+        if idx < 0:
+            merged = {**dfl, **upd}
+            if merged:
+                _append_block(sec, merged)
+            continue
+        lines = blocks[idx][1]
+        out = [lines[0]]
+        handled = set()
+        for line in lines[1:]:
+            stripped = line.strip()
+            if not stripped or stripped.startswith(("#", ";")) or "=" not in line:
+                out.append(line)
+                continue
+            raw_k, raw_v = line.split("=", 1)
+            k = raw_k.strip()
+            if k in upd:
+                if k not in handled:
+                    out.append(f"{k}={upd[k]}")
+                    handled.add(k)
+            elif k in dfl:
+                if k not in handled:
+                    out.append(line if raw_v.strip() else f"{k}={dfl[k]}")
+                    handled.add(k)
+            else:
+                out.append(line)
+        missing = [f"{k}={v}" for k, v in upd.items() if k not in handled]
+        missing += [f"{k}={v}" for k, v in dfl.items() if k not in handled and k not in upd]
+        if missing:
+            trail = _trailing_blanks(out)
+            pos = len(out) - trail
+            out[pos:pos] = missing
+        blocks[idx][1] = out
+
+    out_lines = [ln for _name, blines in blocks for ln in blines]
+    text = "\n".join(out_lines)
+    return (text + "\n") if text else ""
+
+
+def _ini(path: Path, values: dict, section: str = "Settings") -> bool:
+    """Update `values` in `section` of an INI file safely via huginn_store, preserving everything else, mode and links."""
+    with _lock_file(path) as real:
+        try:
+            existing = real.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            existing = ""
+        updated = _patch_ini_text(existing, updates={section: values})
+        if updated == existing and real.exists():
+            return False
+        huginn_store.write_text(path, updated, mode=None, preserve_mode=True, follow_symlink=True)
+        return True
 
 
 QT_FONT = "Inter Variable,10"
@@ -135,57 +266,51 @@ def write_qt(realm: str = "", dark=None, icons: str = "") -> bool:
         colours = text[text.index("[Colours]"):].strip() + "\n"
     except (OSError, ValueError):
         pass                                                    # (the theme's own: Aurora dark)
-    top_bar = "true"
-    try:
-        old = path.read_text(encoding="utf-8")
-        if "[Menus]" in old and "top_bar=false" in old.replace(" ", "").split("[Menus]", 1)[1].split("[", 1)[0]:
-            top_bar = "false"
-    except OSError:
-        pass
-    text = (f"{QT_MARK}\n[Look]\nscheme={'dark' if dark else 'light'}\nicons={icons or icon_theme()}\n"
-            f"font={QT_FONT}\nfixed={QT_FIXED}\n\n[Menus]\ntop_bar={top_bar}\n\n{colours}")
-    return _write(path, text)
+    with _lock_file(path) as real:
+        top_bar = "true"
+        existing = None
+        try:
+            existing = real.read_text(encoding="utf-8")
+            if "[Menus]" in existing and "top_bar=false" in existing.replace(" ", "").split("[Menus]", 1)[1].split("[", 1)[0]:
+                top_bar = "false"
+        except FileNotFoundError:
+            pass
+        text = (f"{QT_MARK}\n[Look]\nscheme={'dark' if dark else 'light'}\nicons={icons or icon_theme()}\n"
+                f"font={QT_FONT}\nfixed={QT_FIXED}\n\n[Menus]\ntop_bar={top_bar}\n\n{colours}")
+        if existing == text:
+            return False
+        huginn_store.write_text(path, text, mode=None, preserve_mode=True, follow_symlink=True)
+        return True
 
 
-def _apply_colours(scheme: Path, name: str) -> None:
+def _apply_colours(scheme: Path, name: str) -> bool:
     """A KDE colour scheme into ~/.config/kdeglobals, as plasma-apply-colorscheme does: its [Colors:*] groups (and
-    the rest it carries) replace those in kdeglobals, which Qt apps read through KDE's platform theme."""
-    import configparser
-
-    def ini():
-        c = configparser.ConfigParser(strict=False, interpolation=None)
-        c.optionxform = str
-        return c
-    src, dst = ini(), ini()
-    try:
-        src.read(scheme, encoding="utf-8")
-        dst.read(CONFIG / "kdeglobals", encoding="utf-8")
-    except (configparser.Error, OSError):
-        return
+    the rest it carries) replace those in kdeglobals, keeping every other section, key, comment, permission and link."""
+    src = configparser.ConfigParser(strict=False, interpolation=None)
+    src.optionxform = str
+    src.read_string(scheme.read_text(encoding="utf-8"))
+    replace_sections = {}
     for section in src.sections():
         if section == "ColorEffects:Disabled" or section.startswith(("Colors:", "ColorEffects:", "WM")):
-            if dst.has_section(section):
-                dst.remove_section(section)
-            dst.add_section(section)
-            for k, v in src.items(section):
-                dst.set(section, k, v)
-    if not dst.has_section("General"):
-        dst.add_section("General")
-    dst.set("General", "ColorScheme", name)
-    # App Store Qt apps (KDE's Flatpak runtime) see only this file, not /etc/xdg's: Huginn's widget style (put where
-    # they find it: build.sh, the org.kde.KStyle.Huginn extension) and Huginn's fonts, unless fonts were chosen here
-    for key, font in KDE_FONTS.items():
-        if not dst.get("General", key, fallback=""):
-            dst.set("General", key, font)
-    if not dst.has_section("KDE"):
-        dst.add_section("KDE")
-    dst.set("KDE", "widgetStyle", "Huginn")
-    try:
-        (CONFIG).mkdir(parents=True, exist_ok=True)
-        with open(CONFIG / "kdeglobals", "w", encoding="utf-8") as fh:
-            dst.write(fh, space_around_delimiters=False)
-    except OSError:
-        pass
+            replace_sections[section] = dict(src.items(section))
+    kdeglobals = CONFIG / "kdeglobals"
+    with _lock_file(kdeglobals) as real:
+        try:
+            existing = real.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            existing = ""
+        # App Store Qt apps (KDE's Flatpak runtime) see only this file, not /etc/xdg's: Huginn's widget style (put where
+        # they find it: build.sh, the org.kde.KStyle.Huginn extension) and Huginn's fonts, unless fonts were chosen here
+        updated = _patch_ini_text(
+            existing,
+            updates={"General": {"ColorScheme": name}, "KDE": {"widgetStyle": "Huginn"}},
+            replace_sections=replace_sections,
+            defaults={"General": KDE_FONTS},
+        )
+        if updated == existing and real.exists():
+            return False
+        huginn_store.write_text(kdeglobals, updated, mode=None, preserve_mode=True, follow_symlink=True)
+        return True
 
 
 def _run(cmd: list) -> None:
@@ -199,6 +324,25 @@ def _run(cmd: list) -> None:
             pass
 
 
+def _update_default_cursor(want: str, only_if_in) -> bool:
+    """Update Inherits= in ~/.icons/default/index.theme safely if it currently points to one of `only_if_in`."""
+    default = Path.home() / ".icons" / "default" / "index.theme"
+    if not default.exists():
+        return False
+    with _lock_file(default) as real:
+        if not real.exists():
+            return False
+        existing = real.read_text(encoding="utf-8")
+        cur = _read_ini_key(real, "Icon Theme", "Inherits", "")
+        if cur not in only_if_in or cur == want:
+            return False
+        updated = _patch_ini_text(existing, updates={"Icon Theme": {"Inherits": want}})
+        if updated == existing:
+            return False
+        huginn_store.write_text(default, updated, mode=None, preserve_mode=True, follow_symlink=True)
+        return True
+
+
 OLD_POINTERS = ("", "breeze_cursors", "Breeze_Light", "Oxygen_Black", "Oxygen_White", "Oxygen_Blue", "Oxygen_Yellow", "Oxygen_Zion")
 
 
@@ -207,13 +351,7 @@ def _huginn_pointers() -> None:
     chosen; Oxygen's only once they're gone): the compositor and Qt read kcminputrc, GTK its settings, X11 apps
     ~/.icons/default. Any other theme chosen in Settings stays."""
     kin = CONFIG / "kcminputrc"
-    ini = configparser.ConfigParser(interpolation=None, strict=False)
-    ini.optionxform = str
-    try:
-        ini.read(kin, encoding="utf-8")
-    except configparser.Error:
-        return
-    now = ini.get("Mouse", "cursorTheme", fallback="")
+    now = _read_ini_key(kin, "Mouse", "cursorTheme", "")
     if now not in OLD_POINTERS or not (SHARE / "icons" / "Huginn" / "cursors" / "default").exists():
         return
     if now.startswith("Oxygen") and (SHARE / "icons" / now / "cursors").is_dir():
@@ -223,12 +361,7 @@ def _huginn_pointers() -> None:
         if (CONFIG / version / "settings.ini").exists():
             _ini(CONFIG / version / "settings.ini", {"gtk-cursor-theme-name": "Huginn"})
     _run(["gsettings", "set", "org.gnome.desktop.interface", "cursor-theme", "Huginn"])
-    default = Path.home() / ".icons" / "default" / "index.theme"
-    try:
-        if default.exists() and any(f"Inherits={old}" in default.read_text(encoding="utf-8") for old in OLD_POINTERS if old):
-            default.write_text("[Icon Theme]\nInherits=Huginn\n", encoding="utf-8")
-    except OSError:
-        pass
+    _update_default_cursor("Huginn", {old for old in OLD_POINTERS if old})
 
 
 POINTER_THEMES = {"aurora": "Huginn", "bifrost": "Huginn-Bifrost", "muspelheim": "Huginn-Muspelheim", "niflheim": "Huginn-Niflheim"}
@@ -257,13 +390,7 @@ def _realm_pointers(realm: str) -> bool:
     (the compositor, Qt, GTK and X11 apps' default), plain ones staying plain. Any other theme chosen in Settings stays.
     True when it changed."""
     kin = CONFIG / "kcminputrc"
-    ini = configparser.ConfigParser(interpolation=None, strict=False)
-    ini.optionxform = str
-    try:
-        ini.read(kin, encoding="utf-8")
-    except configparser.Error:
-        return False
-    now = ini.get("Mouse", "cursorTheme", fallback="Huginn") or "Huginn"
+    now = _read_ini_key(kin, "Mouse", "cursorTheme", "Huginn") or "Huginn"
     want = pointer_theme_for(realm, is_plain_pointers(now))
     if not is_huginn_pointers(now) or now == want:
         return False
@@ -272,60 +399,60 @@ def _realm_pointers(realm: str) -> bool:
         if (CONFIG / version / "settings.ini").exists():
             _ini(CONFIG / version / "settings.ini", {"gtk-cursor-theme-name": want})
     _run(["gsettings", "set", "org.gnome.desktop.interface", "cursor-theme", want])
-    default = Path.home() / ".icons" / "default" / "index.theme"
-    try:
-        if default.exists() and any(f"Inherits={t}\n" in default.read_text(encoding="utf-8") + "\n"
-                                     for t in (*POINTER_THEMES.values(), *PLAIN_POINTER_THEMES.values())):
-            default.write_text(f"[Icon Theme]\nInherits={want}\n", encoding="utf-8")
-    except OSError:
-        pass
+    _update_default_cursor(want, {*POINTER_THEMES.values(), *PLAIN_POINTER_THEMES.values()})
     _run(["gdbus", "call", "--session", "--dest", "org.huginn.Compositor", "--object-path", "/org/huginn/Compositor",
           "--method", "org.huginn.Compositor.ReloadAccess"])          # (Huginn's compositor draws the new ones at once)
     return True
 
 
 def apply(realm: str, dark: bool, contrast: bool = False, force: bool = False) -> bool:
-    """Put the realm's look in place for this user. Returns False when it was already in place."""
+    """Put the realm's look in place for this user. Serialized across threads and processes so two changes cannot mix.
+    Returns False when it was already in place. Raises OSError (and logs to stderr) if saving settings fails."""
     name = name_for(realm, dark)
     stamp = f"{name} contrast={contrast} gtk=huginn qt=huginn kstyle=huginn pointers=huginn"  # (a new part of the look: in place once more)
-    changed = write_qt(realm, dark)                             # (each time: cheap, and only written when it changed)
-    changed = _realm_pointers(realm) or changed
-    if not force:
+    with _APPLY_LOCK, huginn_store.locked(STATE.with_name("apply")):
         try:
-            if STATE.read_text(encoding="utf-8").strip() == stamp:
-                return changed
-        except OSError:
-            pass
-    if (SHARE / "color-schemes" / f"{name}.colors").exists():
-        # (for apps built on KDE's libraries, from the App Store: they read their colours from kdeglobals, and are told
-        # it changed the way they listen for it, so the ones open take the new colours at once)
-        _apply_colours(SHARE / "color-schemes" / f"{name}.colors", name)
-        for kind in ("0", "2"):                                 # the palette; the style
-            _run(["dbus-send", "--session", "--type=signal", "/KGlobalSettings", "org.kde.KGlobalSettings.notifyChange",
-                  f"int32:{kind}", "int32:0"])
-    # GTK 3: Huginn's own theme (Adwaita's shapes) in the realm's colours; GTK 4: libadwaita's named colours
-    _copy_tree(SHARE / "themes" / "Huginn", DATA / "themes" / "Huginn")   # (App Store apps see this copy, not /usr/share)
-    gtk = SHARE / "huginn-os" / "gtk"
-    three, adw = gtk / f"{name}-gtk3.css", gtk / f"{name}.css"
-    theme = "HighContrast" if contrast else "Huginn"
-    for version, source, named in (("gtk-3.0", three, theme), ("gtk-4.0", adw, "HighContrast" if contrast else "Default")):
-        if not source.exists():
-            continue
-        folder = CONFIG / version
-        _write(folder / "colors.css", source.read_text(encoding="utf-8"))
-        if _ours(folder / "gtk.css"):
-            _write(folder / "gtk.css", f"{MARK}\n@import 'colors.css';\n")
-        _ini(folder / "settings.ini", {"gtk-theme-name": named, "gtk-application-prefer-dark-theme": "true" if dark else "false",
-                                       "gtk-font-name": "Inter Variable 10"})
-    _huginn_pointers()
-    _realm_pointers(realm)
-    # GTK on Wayland reads GNOME's interface settings (dconf) rather than settings.ini
-    iface = "org.gnome.desktop.interface"
-    _run(["gsettings", "set", iface, "gtk-theme", theme])
-    _run(["gsettings", "set", iface, "color-scheme", "prefer-dark" if dark else "prefer-light"])
-    _run(["gsettings", "set", iface, "font-name", "Inter Variable 10"])
-    _write(STATE, stamp + "\n")
-    return True
+            changed = write_qt(realm, dark)                             # (each time: cheap, and only written when it changed)
+            changed = _realm_pointers(realm) or changed
+            if not force:
+                try:
+                    if STATE.read_text(encoding="utf-8").strip() == stamp:
+                        return changed
+                except OSError:
+                    pass
+            if (SHARE / "color-schemes" / f"{name}.colors").exists():
+                # (for apps built on KDE's libraries, from the App Store: they read their colours from kdeglobals, and are told
+                # it changed the way they listen for it, so the ones open take the new colours at once)
+                _apply_colours(SHARE / "color-schemes" / f"{name}.colors", name)
+                for kind in ("0", "2"):                                 # the palette; the style
+                    _run(["dbus-send", "--session", "--type=signal", "/KGlobalSettings", "org.kde.KGlobalSettings.notifyChange",
+                          f"int32:{kind}", "int32:0"])
+            # GTK 3: Huginn's own theme (Adwaita's shapes) in the realm's colours; GTK 4: libadwaita's named colours
+            _copy_tree(SHARE / "themes" / "Huginn", DATA / "themes" / "Huginn")   # (App Store apps see this copy, not /usr/share)
+            gtk = SHARE / "huginn-os" / "gtk"
+            three, adw = gtk / f"{name}-gtk3.css", gtk / f"{name}.css"
+            theme = "HighContrast" if contrast else "Huginn"
+            for version, source, named in (("gtk-3.0", three, theme), ("gtk-4.0", adw, "HighContrast" if contrast else "Default")):
+                if not source.exists():
+                    continue
+                folder = CONFIG / version
+                _write(folder / "colors.css", source.read_text(encoding="utf-8"))
+                if _ours(folder / "gtk.css"):
+                    _write(folder / "gtk.css", f"{MARK}\n@import 'colors.css';\n")
+                _ini(folder / "settings.ini", {"gtk-theme-name": named, "gtk-application-prefer-dark-theme": "true" if dark else "false",
+                                               "gtk-font-name": "Inter Variable 10"})
+            _huginn_pointers()
+            _realm_pointers(realm)
+            # GTK on Wayland reads GNOME's interface settings (dconf) rather than settings.ini
+            iface = "org.gnome.desktop.interface"
+            _run(["gsettings", "set", iface, "gtk-theme", theme])
+            _run(["gsettings", "set", iface, "color-scheme", "prefer-dark" if dark else "prefer-light"])
+            _run(["gsettings", "set", iface, "font-name", "Inter Variable 10"])
+            _write(STATE, stamp + "\n")
+            return True
+        except (OSError, configparser.Error) as err:
+            print(f"Sunna OS couldn't save theme settings for {name}: {getattr(err, 'strerror', None) or err}", file=sys.stderr)
+            raise
 
 
 def main() -> int:
@@ -341,7 +468,11 @@ def main() -> int:
         realm = args.realm
     if args.dark or args.light:
         dark = args.dark
-    changed = apply(realm, dark, contrast, force=args.force)
+    try:
+        changed = apply(realm, dark, contrast, force=args.force)
+    except (OSError, configparser.Error) as err:
+        print(f"Couldn't apply {name_for(realm, dark)}: {getattr(err, 'strerror', None) or err}", file=sys.stderr)
+        return 1
     print(("Applied " if changed else "Already in place: ") + name_for(realm, dark))
     return 0
 
