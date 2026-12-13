@@ -22,7 +22,17 @@ GlassWindow {
         if (Backend.busy) return
         win.hide(); framed ? Backend.frame(win.delay) : Backend.take(false, win.delay) }
     Timer { id: hide; interval: 6000; onTriggered: win.notice = "" }
-    function write(path, then) { win.drawing = null; frame.grabToImage(function (r) { if (r.saveToFile(path)) then(path); else win.notice = "The picture couldn't be saved." }, Qt.size(shot.sourceSize.width, shot.sourceSize.height)) }
+    function grab(then) { win.drawing = null; return frame.grabToImage(then, Qt.size(shot.sourceSize.width, shot.sourceSize.height)) }     // at its own size, with what's drawn on it
+    function write(path, then) { grab(function (r) { if (r.saveToFile(path)) then(path); else win.notice = "The picture couldn't be saved." }) }
+    function copyShot() { write(Backend.nextPath().replace(/[^/]+$/, ".copy.png"), function (p) { Backend.copy(p); Backend.wasSaved(""); win.notice = "Copied. Paste it anywhere."; hide.restart() }) }
+    function saveShot() { var drawn = JSON.stringify(win.marks); write(Backend.nextPath(), function (p) { win.savedMarks = drawn; Backend.wasSaved(p) }) }
+    property string savedMarks: ""                        // what was drawn on it when it was saved
+    DragOut { id: dragger; shelf: Backend.dragShelf; onTrouble: function (why) { win.notice = why; hide.restart() } }
+    function dragShot(ticket) {
+        var drawn = JSON.stringify(win.marks)
+        if (Backend.saved !== "" && drawn === win.savedMarks) Backend.dragSaved(ticket)
+        else grab(function (r) { Backend.dragOut(ticket, drawn, r.image) }) }
+    Shortcut { sequences: [StandardKey.Copy]; enabled: !!Backend.image && !Backend.framing; onActivated: win.copyShot() }
 
     toolbar: [
         Seg { visible: !!Backend.image; icon: "back"; text: "Undo"; opacity: win.marks.length ? 1 : 0.4; onClicked: win.marks = win.marks.slice(0, -1) },
@@ -86,13 +96,14 @@ GlassWindow {
                 onReleased: { if (win.drawing) { win.marks = win.marks.concat([win.drawing]); win.drawing = null } } } } }
     Island {   // what happens to the picture: the main island
         visible: !!Backend.image && !Backend.framing; z: 6; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 14 }
-        Label { leftPadding: 10; rightPadding: 6; width: Math.min(implicitWidth, win.width - 460); elide: Text.ElideMiddle; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter
+        Label { leftPadding: 10; rightPadding: 6; width: Math.min(implicitWidth, win.width - 540); elide: Text.ElideMiddle; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter
             color: win.notice ? Theme.t.danger : Theme.t.text_secondary; text: win.notice || (Backend.saved ? "Saved as " + Backend.saved : "Draw on the picture, then save or copy it.") }
         IslandGap {}
         Seg { text: "Discard"; danger: true; onClicked: Backend.discard() }
         Seg { visible: Backend.saved !== ""; text: "Show in Files"; onClicked: Backend.reveal(Backend.saved) }
-        Seg { text: "Copy"; onClicked: win.write(Backend.nextPath().replace(/[^/]+$/, ".copy.png"), function (p) { Backend.copy(p); win.notice = ""; Backend.wasSaved("") ; win.notice = "Copied. Paste it anywhere." ; hide.restart() }) }
-        Seg { text: "Save"; on: true; onClicked: win.write(Backend.nextPath(), function (p) { Backend.wasSaved(p) }) }
+        DragOut.Handle { out: dragger; ask: win.dragShot; tile: frame; tipAbove: true; tip: "Drag the picture to a folder or another app. A click copies it"; onClicked: win.copyShot() }
+        Seg { text: "Copy"; onClicked: win.copyShot() }
+        Seg { text: "Save"; on: true; onClicked: win.saveShot() }
     }
     // ---------------- Frame it: the screen as it was, filling the display. Drag the part you want.
     Item { id: stage; objectName: "stage"; visible: Backend.framing; anchors.fill: parent; z: 50

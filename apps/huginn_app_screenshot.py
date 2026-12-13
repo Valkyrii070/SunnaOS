@@ -17,6 +17,7 @@ from pathlib import Path
 from PySide6.QtCore import Property, QObject, QSize, QStandardPaths, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QImage, QImageReader
 
+import huginn_dragout
 from huginn_app_core import said_place
 
 HERE = Path(__file__).resolve().parent
@@ -36,6 +37,7 @@ class Capture(QObject):
         self._rec, self._rec_state, self._rec_path, self._rec_since = None, "", "", 0.0      # "", "asking", "on", "ending"
         self._rec_line.connect(self._rec_said)
         self._live = None
+        self._drag_shelf = huginn_dragout.Shelf(self)
 
     def set_live(self, live) -> None:
         """While recording, the dock's live island shows it (a red bubble, as for any screen sharing) with Stop."""
@@ -246,6 +248,22 @@ class Capture(QObject):
     def wasSaved(self, path: str) -> None:
         self._saved = path
         self.changed.emit()
+
+    # ---------------------------------------------------------------- dragged to another app
+    dragShelf = Property(QObject, lambda self: self._drag_shelf, constant=True)
+
+    @Slot(int, str, QImage)
+    def dragOut(self, ticket: int, drawn: str, picture: QImage) -> None:
+        """Hand over the picture with what's drawn on it. `drawn` says what that is, so it's written once for each change."""
+        def write(path: str) -> None:
+            if not picture.save(path):
+                raise OSError("the picture couldn't be written.")
+        self._drag_shelf.put(ticket, self._image + drawn, Path(self.nextPath()).name, write)
+
+    @Slot(int)
+    def dragSaved(self, ticket: int) -> None:
+        """Hand over the file it was saved as: nothing was drawn on it since."""
+        self._drag_shelf.lend(ticket, self._saved)
 
     @Slot(str)
     def copy(self, path: str) -> None:
