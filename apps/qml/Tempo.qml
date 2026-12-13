@@ -182,28 +182,40 @@ GlassWindow {
         }
     }
     toolbar: [
-        Seg { visible: !win.editing; icon: "download"; text: "Export"; enabled: Backend.hasSong; onClicked: win.sheet = "export" },
-        DragOut.Handle { objectName: "dragSong"; visible: !win.editing && Backend.hasSong; icon: "music"; tip: "Drag the song to a folder or another app, as a WAV. A click copies it"
+        Seg { visible: !win.editing; icon: "download"; property string word: "Export"; text: topWords.shown(word); tip: word; enabled: Backend.hasSong; onClicked: win.sheet = "export" },
+        DragOut.Handle { objectName: "dragSong"; visible: !win.editing && Backend.hasSong; property string word: "Drag"; icon: "hand"; text: topWords.shown(word); tip: "Drag the song to a folder or another app, as a WAV. A click copies it"
             out: dragger; ask: function (ticket) { Backend.dragOut(ticket, "") } onClicked: Backend.copySound("") },
-        Seg { visible: !win.editing; objectName: "sfxButton"; icon: "bolt"; text: "Effect"; tip: "Make a sound effect"; onClicked: win.sheet = "sfx" },
-        Seg { visible: !win.editing; icon: "sliders"; text: "Mixer"; on: win.benchOpen && win.benchKind === "mixer"; onClicked: { win.bench = win.bench === "mixer" ? "auto" : "mixer"; win.benchOpen = true } },
-        Seg { visible: !win.editing; icon: "music"; text: "Instruments"; on: win.drawer === "library"; onClicked: win.drawer = win.drawer === "library" ? "" : "library" },
-        Seg { visible: !win.editing; icon: "refresh"; text: "Loops"; on: win.drawer === "loops"; onClicked: win.drawer = win.drawer === "loops" ? "" : "loops" },
+        Seg { visible: !win.editing; objectName: "sfxButton"; icon: "bolt"; property string word: "Effect"; text: topWords.shown(word); tip: "Make a sound effect"; onClicked: win.sheet = "sfx" },
+        Seg { visible: !win.editing; icon: "sliders"; property string word: "Mixer"; text: topWords.shown(word); tip: word; on: win.benchOpen && win.benchKind === "mixer"; onClicked: { win.bench = win.bench === "mixer" ? "auto" : "mixer"; win.benchOpen = true } },
+        Seg { visible: !win.editing; icon: "music"; property string word: "Instruments"; text: topWords.shown(word); tip: word; on: win.drawer === "library"; onClicked: win.drawer = win.drawer === "library" ? "" : "library" },
+        Seg { visible: !win.editing; icon: "refresh"; property string word: "Loops"; text: topWords.shown(word); tip: word; on: win.drawer === "loops"; onClicked: win.drawer = win.drawer === "loops" ? "" : "loops" },
         Seg { visible: !win.editing; objectName: "editSoundButton"; icon: "wave"; tip: "Edit a recording on its own"; onClicked: win.openRecording() },
         Seg { visible: !win.editing; icon: "list"; tip: "Songs"; onClicked: win.sheet = "songs" },
         // the sound editor's (first is rightmost)
-        Seg { visible: win.editing; enabled: win.edSheet !== "close"; objectName: "edClose"; icon: Backend.editor.region ? "back" : "x"; text: Backend.editor.region ? "Back to the Song" : ""
-              tip: Backend.editor.region ? "" : "Close the recording"; onClicked: win.leaveEditor() },
-        Seg { visible: win.editing; enabled: win.edSheet !== "close"; objectName: "edSave"; icon: Backend.editor.region ? "check" : "save"; text: Backend.editor.region ? "Done" : "Save"; primary: Backend.editor.dirty
+        Seg { visible: win.editing; enabled: win.edSheet !== "close"; objectName: "edClose"; icon: Backend.editor.region ? "back" : "x"; property string word: Backend.editor.region ? "Back to the Song" : ""; text: topWords.shown(word)
+              tip: word || "Close the recording"; onClicked: win.leaveEditor() },
+        Seg { visible: win.editing; enabled: win.edSheet !== "close"; objectName: "edSave"; icon: Backend.editor.region ? "check" : "save"; property string word: Backend.editor.region ? "Done" : "Save"; text: topWords.shown(word); primary: Backend.editor.dirty
               tip: Backend.editor.region ? "Put the edited sound back into the song" : "Save over the file (Ctrl+S)"; onClicked: Backend.editor.save() },
-        Seg { visible: win.editing && !Backend.editor.region; enabled: win.edSheet !== "close"; objectName: "edExport"; icon: "download"; text: "Save a Copy"; onClicked: win.edSheet = "export" },
+        Seg { visible: win.editing && !Backend.editor.region; enabled: win.edSheet !== "close"; objectName: "edExport"; icon: "download"; property string word: "Save a Copy"; text: topWords.shown(word); tip: word; onClicked: win.edSheet = "export" },
         Seg { visible: win.editing && !Backend.editor.region; enabled: win.edSheet !== "close"; objectName: "edBatch"; icon: "layers"; tip: "A recipe on many files at once"; onClicked: win.edSheet = "batch" },
         Seg { visible: win.editing && !Backend.editor.region; enabled: win.edSheet !== "close"; icon: "folderopen"; tip: "Open another recording"
               onClicked: if (win.askEditorClose("open")) win.openRecording() }
     ]
 
+    // ================================================================ room in the top row
+    // Between the name and the toolbar sits the transport. When they don't all fit, the toolbar's buttons give up their
+    // words, the ones beside the transport first. When even that isn't enough, the transport gets a row of its own and
+    // everything under it moves down (Slides does the same with its formatting).
+    readonly property int topGap: 12
+    readonly property real middleWidth: editing ? (editorLoader.item ? editorLoader.item.transportWidth : 0) : Backend.hasSong ? transport.width + topGap : 0
+    readonly property real topRoom: width - liftRight - titleEnd - topGap - topWords.barWidth(toolbar)      // what the name and the bare toolbar leave
+    readonly property bool ownRow: middleWidth > topRoom
+    readonly property int transportY: ownRow ? 60 : 10
+    readonly property int rowDown: transportY - 10          // how far that moves what's below
+    TempoWords { id: topWords; buttons: win.toolbar; room: win.topRoom - (win.ownRow ? 0 : win.middleWidth) }
+
     // ================================================================ the transport display
-    Rectangle { id: transport; objectName: "transport"; z: 6; visible: Backend.hasSong && !win.editing; x: Math.max(win.titleEnd + 12, Math.min((parent.width - width) / 2 - 90, win.toolStart - width - 12)); y: 10; height: 50; width: tRow.width + 16; radius: 18
+    Rectangle { id: transport; objectName: "transport"; z: 6; visible: Backend.hasSong && !win.editing; x: win.ownRow ? Math.max(12, (parent.width - width) / 2) : Math.max(win.titleEnd + 12, Math.min((parent.width - width) / 2 - 90, win.toolStart - width - 12)); y: win.transportY; height: 50; width: tRow.width + 16; radius: 18
         color: win.topGlass; border.width: 1; border.color: win.topGlassLine
         Row { id: tRow; x: 8; anchors.verticalCenter: parent.verticalCenter; spacing: 3
             Seg { icon: "prev"; tip: "To the start (Return)"; onClicked: Backend.toStart() }
@@ -247,28 +259,34 @@ GlassWindow {
             Seg { icon: "keyboard"; tip: "Musical typing (Ctrl+K): A–K play notes, Z and X change octave"; on: win.typing; onClicked: { win.typing = !win.typing; if (win.typing) keyCatcher.forceActiveFocus() } } } }
 
     // ================================================================ the arrangement's tools: islands over it
-    Row { id: arrTools; objectName: "arrangeTools"; visible: Backend.hasSong && !win.editing; x: arrange.x; y: 70; height: 40; spacing: 8
-        Island { objectName: "addIsland"; color: win.glass; border.color: win.glassLine
-            Seg { icon: "plus"; text: "Instrument"; onClicked: Backend.addTrack("instrument", "grand") }
-            Seg { text: "Drummer"; onClicked: Backend.addTrack("drummer", "drums") }
-            Seg { icon: "mic"; text: "Voice or Guitar"; onClicked: Backend.addTrack("audio", "") }
+    // They share one row with what can be done to the selected region or section, so their words go too when it's full.
+    // (z: above the arrangement, or it would cover their tips)
+    TempoWords { id: arrWords; buttons: addIsland.items.concat(regionIsland.items, secIsland.items)
+        readonly property int gaps: 4 * 8                   // between the five islands there can be
+        readonly property real bare: [addIsland, undoIsland, zoomIsland, regionIsland, secIsland].reduce(function (sum, island) { return sum + (island.visible ? barWidth(island.items) : 0) }, 0)
+        room: arrange.width - gaps - bare }
+    Row { id: arrTools; objectName: "arrangeTools"; z: 1; visible: Backend.hasSong && !win.editing; x: arrange.x; y: 70 + win.rowDown; height: 40; spacing: 8
+        Island { id: addIsland; objectName: "addIsland"; color: win.glass; border.color: win.glassLine
+            Seg { icon: "plus"; property string word: "Instrument"; text: arrWords.shown(word); tip: word; onClicked: Backend.addTrack("instrument", "grand") }
+            Seg { property string word: "Drummer"; icon: text ? "" : "disc"; text: arrWords.shown(word); tip: word; onClicked: Backend.addTrack("drummer", "drums") }
+            Seg { icon: "mic"; property string word: "Voice or Guitar"; text: arrWords.shown(word); tip: word; onClicked: Backend.addTrack("audio", "") }
             Seg { objectName: "autoBtn"; text: "A"; tip: "Automation: draw any knob over time"; on: win.autoOn; onClicked: win.autoOn = !win.autoOn }
-            Seg { objectName: "tempoBtn"; text: "Tempo"; tip: "Tempo and time signature: changes along the song"; on: win.tempoOn; onClicked: win.tempoChoice = { song: Backend.songId, on: !win.tempoOn } }
+            Seg { objectName: "tempoBtn"; property string word: "Tempo"; icon: text ? "" : "gauge"; text: arrWords.shown(word); tip: "Tempo and time signature: changes along the song"; on: win.tempoOn; onClicked: win.tempoChoice = { song: Backend.songId, on: !win.tempoOn } }
             Seg { objectName: "stackBtn"; visible: win.picked.length >= 2; icon: "layers"; text: "Stack " + win.picked.length; tip: "These tracks play into one stack with its own effects and fader"
                 onClicked: { Backend.makeStack(win.picked); win.picked = [] } } }
-        Island { objectName: "undoIsland"; color: win.glass; border.color: win.glassLine
+        Island { id: undoIsland; objectName: "undoIsland"; color: win.glass; border.color: win.glassLine
             Seg { icon: "undo"; enabled: Backend.canUndo; opacity: enabled ? 1 : 0.4; tip: "Undo (Ctrl+Z)"; onClicked: Backend.undo() }
             Seg { icon: "redo"; enabled: Backend.canRedo; opacity: enabled ? 1 : 0.4; tip: "Redo"; onClicked: Backend.redo() } } }
-    Row { objectName: "arrangeActions"; visible: Backend.hasSong && !win.editing; x: arrange.x + arrange.width - width; y: 70; height: 40; spacing: 8; layoutDirection: Qt.RightToLeft
-        Island { objectName: "zoomIsland"; color: win.glass; border.color: win.glassLine
+    Row { objectName: "arrangeActions"; z: 1; visible: Backend.hasSong && !win.editing; x: arrange.x + arrange.width - width; y: 70 + win.rowDown; height: 40; spacing: 8; layoutDirection: Qt.RightToLeft
+        Island { id: zoomIsland; objectName: "zoomIsland"; color: win.glass; border.color: win.glassLine
             Item { width: 4; height: 1 }
             Glyph { name: "zoom"; size: 13; anchors.verticalCenter: parent.verticalCenter }
             Meter { width: 120; anchors.verticalCenter: parent.verticalCenter; interactive: true; value: (win.ppb - 8) / 92; onMoved: function (v) { win.ppb = 8 + v * 92 } }
             Item { width: 6; height: 1 } }
         // what to do with the selected region
-        Island { objectName: "regionIsland"; visible: Backend.selectedRegion !== "" && win.selSection === ""; color: win.glass; border.color: win.glassLine
-            Seg { text: "Split at Playhead"; tip: "Ctrl+T"; onClicked: Backend.splitRegion(Backend.selectedRegion, Backend.position) }
-            Seg { text: "Duplicate"; tip: "Ctrl+D"; onClicked: Backend.duplicateRegion(Backend.selectedRegion) }
+        Island { id: regionIsland; objectName: "regionIsland"; visible: Backend.selectedRegion !== "" && win.selSection === ""; color: win.glass; border.color: win.glassLine
+            Seg { property string word: "Split at Playhead"; icon: text ? "" : "cut"; text: arrWords.shown(word); tip: text ? "Ctrl+T" : "Split at Playhead (Ctrl+T)"; onClicked: Backend.splitRegion(Backend.selectedRegion, Backend.position) }
+            Seg { property string word: "Duplicate"; icon: text ? "" : "copy"; text: arrWords.shown(word); tip: text ? "Ctrl+D" : "Duplicate (Ctrl+D)"; onClicked: Backend.duplicateRegion(Backend.selectedRegion) }
             Seg { text: "Loop ×" + (win.reg.loops || 1); tip: "Repeat it"; onClicked: Backend.setLoops(Backend.selectedRegion, ((win.reg.loops || 1) % 8) + 1) }
             DragOut.Handle { objectName: "dragRegion"; icon: "wave"; tip: "Drag its sound to a folder or another app, as a WAV. A click copies it (Ctrl+C)"
                 out: dragger; ask: function (ticket) { Backend.dragOut(ticket, Backend.selectedRegion) } onClicked: Backend.copySound(Backend.selectedRegion) }
@@ -278,13 +296,13 @@ GlassWindow {
             readonly property int at: { var s = Backend.sections; for (var i = 0; i < s.length; i++) if (s[i].id === win.selSection) return i; return -1 }
             Seg { icon: "back"; tip: "Earlier in the song"; enabled: secIsland.at > 0; opacity: enabled ? 1 : 0.4; onClicked: Backend.moveSection(win.selSection, secIsland.at - 1) }
             Seg { icon: "forward"; tip: "Later in the song"; enabled: secIsland.at >= 0 && secIsland.at < Backend.sections.length - 1; opacity: enabled ? 1 : 0.4; onClicked: Backend.moveSection(win.selSection, secIsland.at + 1) }
-            Seg { objectName: "copySection"; text: "Copy After"; tip: "Play it again straight after; the rest moves along"; onClicked: win.selSection = Backend.duplicateSection(win.selSection) }
-            Seg { text: "Remove Marker"; tip: "The music stays"; onClicked: { Backend.removeSection(win.selSection); win.selSection = "" } }
-            Seg { icon: "trash"; danger: true; text: "Delete with Music"; tip: "The section and its music go; the song closes up"; onClicked: { Backend.deleteSection(win.selSection); win.selSection = "" } } } }
+            Seg { objectName: "copySection"; property string word: "Copy After"; icon: text ? "" : "copy"; text: arrWords.shown(word); tip: "Copy After: play it again straight after; the rest moves along"; onClicked: win.selSection = Backend.duplicateSection(win.selSection) }
+            Seg { property string word: "Remove Marker"; icon: text ? "" : "x"; text: arrWords.shown(word); tip: "Remove the marker; the music stays"; onClicked: { Backend.removeSection(win.selSection); win.selSection = "" } }
+            Seg { icon: "trash"; danger: true; property string word: "Delete with Music"; text: arrWords.shown(word); tip: "The section and its music go; the song closes up"; onClicked: { Backend.deleteSection(win.selSection); win.selSection = "" } } } }
     // ================================================================ tracks and their lanes
     readonly property int headW: 218
     readonly property int rowH: 64
-    Rectangle { id: arrange; objectName: "arrange"; visible: Backend.hasSong && !win.editing; x: 12; y: 122; width: parent.width - 24 - (win.drawer !== "" ? 312 : 0)
+    Rectangle { id: arrange; objectName: "arrange"; visible: Backend.hasSong && !win.editing; x: 12; y: 122 + win.rowDown; width: parent.width - 24 - (win.drawer !== "" ? 312 : 0)
         height: parent.height - y - 12 - (win.benchOpen ? benchBox.height + 12 : 0); radius: 16; color: win.deepGlass; border.width: 1; border.color: win.glassLine; clip: true
         Behavior on width { NumberAnimation { duration: Theme.t.still ? 0 : 160; easing.type: Easing.OutCubic } }
         // the arrangement: Intro, Verse, Chorus… over the bars
@@ -556,13 +574,17 @@ GlassWindow {
     // ================================================================ the bench
     Rectangle { id: benchBox; objectName: "bench"; visible: Backend.hasSong && win.benchOpen && !win.editing; x: 12; width: arrange.width; height: Math.min(330, win.height * 0.38); y: parent.height - height - 12; radius: 16
         color: win.glass; border.width: 1; border.color: win.glassLine; clip: true
-        Row { id: benchTabs; x: 12; y: 8; spacing: 2; height: 30
-            Repeater { model: [["roll", "Piano Roll"], ["drums", "Drum Grid"], ["drummer", "Drummer"], ["region", "Region"], ["smart", "Smart Controls"], ["mixer", "Mixer"], ["keys", "Keyboard"]]
-                Seg { required property var modelData; text: modelData[1]; on: win.benchKind === modelData[0]; onClicked: win.bench = modelData[0] } }
+        // the piano roll's tools are in the tabs' row: when it's full, the tabs give up their words, and then the tools
+        TempoWords { id: benchWords; buttons: rollTools.children.concat(benchTabs.children)
+            room: benchBox.width - 36 - barWidth(benchTabs.children) - barWidth(rollTools.children) }
+        Row { id: benchTabs; objectName: "benchTabs"; z: 1; x: 12; y: 8; spacing: 2; height: 30
+            Repeater { model: [["roll", "Piano Roll", "music"], ["drums", "Drum Grid", "grid"], ["drummer", "Drummer", "disc"], ["region", "Region", "wave"], ["smart", "Smart Controls", "gauge"], ["mixer", "Mixer", "sliders"], ["keys", "Keyboard", "keyboard"]]
+                Seg { required property var modelData; property string word: modelData[1]; icon: text ? "" : modelData[2]; text: benchWords.shown(word); tip: word; on: win.benchKind === modelData[0]; onClicked: win.bench = modelData[0] } }
             IslandGap {}
-            Seg { icon: "down"; tip: "Hide"; onClicked: win.benchOpen = false }
-            Label { anchors.verticalCenter: parent.verticalCenter; leftPadding: 10; secondary: true; font.pixelSize: 11
-                text: win.selTrack ? win.selTrack.name + (win.reg.id ? "  ·  " + (win.reg.name || "Region") : "") : "" } }
+            Seg { icon: "down"; tip: "Hide"; onClicked: win.benchOpen = false } }
+        Label { anchors { left: benchTabs.right; leftMargin: 10; verticalCenter: benchTabs.verticalCenter } secondary: true; font.pixelSize: 11; elide: Text.ElideRight
+            width: Math.min(implicitWidth, parent.width - 24 - (rollTools.visible ? rollTools.width + 12 : 0) - x); visible: width > 40      // (what's picked, also named on its track)
+            text: win.selTrack ? win.selTrack.name + (win.reg.id ? "  ·  " + (win.reg.name || "Region") : "") : "" }
 
         // ---- the piano roll
         Item { id: roll; objectName: "pianoRoll"; visible: win.benchKind === "roll"; x: 12; y: 46; width: parent.width - 24; height: parent.height - 56
@@ -571,13 +593,13 @@ GlassWindow {
             readonly property real nh: 11
             readonly property real bpp: win.ppb * 2.2                         // the roll zooms closer than the arrangement
             Label { visible: !win.reg.id || win.reg.trackKind === "audio"; anchors.centerIn: parent; secondary: true; text: "Pick a region on an instrument track (or double-click a lane to make one) to write its notes here." }
-            Row { visible: !!win.reg.id; anchors.right: parent.right; y: -38; spacing: 3; height: 30
+            Row { id: rollTools; objectName: "rollTools"; z: 1; visible: !!win.reg.id; anchors.right: parent.right; y: -38; spacing: 3; height: 30
                 Repeater { model: [[1, "1/4"], [0.5, "1/8"], [0.25, "1/16"], [1 / 3, "1/8T"]]
                     Seg { required property var modelData; text: modelData[1]; on: Math.abs(win.grid - modelData[0]) < 1e-3; onClicked: win.grid = modelData[0] } }
                 IslandGap {}
-                Seg { text: "Quantize"; onClicked: Backend.quantize(win.reg.id, win.grid, 1.0) }
-                Seg { objectName: "legatoBtn"; text: "Legato"; tip: "Hold each note until the next one starts"; onClicked: Backend.legato(win.reg.id) }
-                Seg { objectName: "keyRowsBtn"; text: "Key"; tip: "Show the song's key on the rows, and put new notes on them"; on: win.keyRows; onClicked: win.keyRows = !win.keyRows }
+                Seg { property string word: "Quantize"; icon: text ? "" : "straighten"; text: benchWords.shown(word); tip: "Quantize: move the notes onto the grid"; onClicked: Backend.quantize(win.reg.id, win.grid, 1.0) }
+                Seg { objectName: "legatoBtn"; property string word: "Legato"; icon: text ? "" : "link"; text: benchWords.shown(word); tip: "Legato: hold each note until the next one starts"; onClicked: Backend.legato(win.reg.id) }
+                Seg { objectName: "keyRowsBtn"; property string word: "Key"; icon: text ? "" : "key"; text: benchWords.shown(word); tip: "Show the song's key on the rows, and put new notes on them"; on: win.keyRows; onClicked: win.keyRows = !win.keyRows }
                 Seg { text: "−12"; onClicked: Backend.transpose(win.reg.id, -12) }
                 Seg { text: "+12"; onClicked: Backend.transpose(win.reg.id, 12) } }
             Flickable { id: rollView; visible: !!win.reg.id && win.reg.trackKind !== "audio"; anchors { fill: parent; bottomMargin: 78 } clip: true; boundsBehavior: Flickable.StopAtBounds
@@ -1164,7 +1186,7 @@ GlassWindow {
         Label { anchors.centerIn: parent; text: "Show the Bench"; font.pixelSize: 11 } }
 
     // ================================================================ loops and instruments, from the right
-    Rectangle { id: drawerBox; objectName: "drawer"; visible: Backend.hasSong && win.drawer !== "" && !win.editing; x: parent.width - width - 12; y: 70; width: 300; height: parent.height - 82; radius: 16
+    Rectangle { id: drawerBox; objectName: "drawer"; visible: Backend.hasSong && win.drawer !== "" && !win.editing; x: parent.width - width - 12; y: 70 + win.rowDown; width: 300; height: parent.height - y - 12; radius: 16
         color: win.glass; border.width: 1; border.color: win.glassLine; clip: true
         Label { x: 16; y: 14; text: win.drawer === "loops" ? "Loops" : "Instruments"; font.pixelSize: 16; font.weight: Font.DemiBold }
         Label { x: 16; y: 36; width: parent.width - 32; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 11

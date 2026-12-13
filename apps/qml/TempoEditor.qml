@@ -13,6 +13,8 @@ Item {
     objectName: "soundEditor"
     readonly property var ed: Backend.editor
     readonly property var host: Window.window
+    readonly property int down: host && host.rowDown !== undefined ? host.rowDown : 0      // the top row was too full, and the transport has its own
+    readonly property real transportWidth: transport.width + 12 + (ed.recording ? 0 : recLevel.width + tRow.spacing)   // (with the level recording shows, so nothing jumps when it starts)
     property string tool: "select"                 // select | box | draw
     property string mode: "wave"                   // wave | spectrum | both
     property string tab: "check"                   // check | clean | volume | tone | time | space | make | labels | recipes
@@ -174,8 +176,8 @@ Item {
     MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onWheel: function (w) { w.accepted = true } }
 
     // ================================================================ the transport, in the top row
-    Rectangle { id: transport; objectName: "edTransport"; z: 6; x: host ? Math.max(host.titleEnd + 12, Math.min((parent.width - width) / 2, host.toolStart - width - 12)) : 200
-        y: 10; height: 50; width: tRow.width + 16; radius: 18; color: host ? host.topGlass : Theme.t.island; border.width: 1; border.color: host ? host.topGlassLine : Theme.t.islandLine
+    Rectangle { id: transport; objectName: "edTransport"; z: 6; x: edv.down ? Math.max(12, (parent.width - width) / 2) : host ? Math.max(host.titleEnd + 12, Math.min((parent.width - width) / 2, host.toolStart - width - 12)) : 200
+        y: 10 + edv.down; height: 50; width: tRow.width + 16; radius: 18; color: host ? host.topGlass : Theme.t.island; border.width: 1; border.color: host ? host.topGlassLine : Theme.t.islandLine
         Row { id: tRow; x: 8; anchors.verticalCenter: parent.verticalCenter; spacing: 4
             Seg { icon: "first"; tip: "To the start (Home)"; onClicked: ed.setCursor(0) }
             Seg { objectName: "edPlay"; icon: ed.playing ? "stop" : "play"; tip: ed.playing ? "Stop (Space)" : edv.hasSel ? "Play the selection (Space)" : "Play from the cursor (Space)"; on: ed.playing; onClicked: ed.toggle() }
@@ -188,13 +190,13 @@ Item {
                 Text { objectName: "edClock"; text: ed.recording ? "● " + (ed.recInfo.time || "0:00.0") : ed.timeText(ed.playing ? ed.playhead : ed.selA); color: ed.recording ? "#FF6B6B" : edv.lcd
                     font.pixelSize: 19; font.weight: Font.DemiBold; font.family: "monospace"; font.letterSpacing: 0.5 }
                 Label { text: ed.recording ? (edv.hasSel ? "Recording over the selection" : "Recording into the cursor") : edv.hasSel ? (ed.selInfo.length + " s selected") : ed.info.about || ""; font.pixelSize: 10; secondary: true; width: 190; elide: Text.ElideRight } }
-            Meter { visible: ed.recording; width: 70; anchors.verticalCenter: parent.verticalCenter; value: Math.max(0, (ed.recInfo.db || -60) + 60) / 60; fill: (ed.recInfo.db || -60) > -3 ? Theme.t.danger : Theme.t.success || Theme.t.accent }
+            Meter { id: recLevel; visible: ed.recording; width: 70; anchors.verticalCenter: parent.verticalCenter; value: Math.max(0, (ed.recInfo.db || -60) + 60) / 60; fill: (ed.recInfo.db || -60) > -3 ? Theme.t.danger : Theme.t.success || Theme.t.accent }
             Rectangle { width: 1; height: 26; anchors.verticalCenter: parent.verticalCenter; color: Theme.t.islandLine }
             Seg { icon: "undo"; tip: ed.canUndo ? "Undo " + ed.undoName : "Nothing to undo"; enabled: ed.canUndo; opacity: enabled ? 1 : 0.4; onClicked: ed.undo() }
             Seg { icon: "redo"; tip: ed.canRedo ? "Redo " + ed.redoName : "Nothing to redo"; enabled: ed.canRedo; opacity: enabled ? 1 : 0.4; onClicked: ed.redo() } } }
 
     // work in the background: what, how far, and a way to stop it
-    Rectangle { objectName: "edBusy"; visible: ed.busy !== ""; z: 20; anchors.horizontalCenter: parent.horizontalCenter; y: 68; height: 34; width: busyRow.width + 24; radius: 17
+    Rectangle { objectName: "edBusy"; visible: ed.busy !== ""; z: 20; anchors.horizontalCenter: parent.horizontalCenter; y: 68 + edv.down; height: 34; width: busyRow.width + 24; radius: 17
         color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
         Row { id: busyRow; anchors.centerIn: parent; spacing: 10
             Label { anchors.verticalCenter: parent.verticalCenter; text: ed.busy + "…"; font.pixelSize: 12; font.weight: Font.DemiBold }
@@ -202,7 +204,7 @@ Item {
             Seg { anchors.verticalCenter: parent.verticalCenter; text: "Stop"; onClicked: ed.cancel() } } }
 
     // ================================================================ the recording
-    Rectangle { id: pane; objectName: "edPane"; x: 12; y: 70; width: parent.width - 24; height: bench.y - 12 - y; radius: 16
+    Rectangle { id: pane; objectName: "edPane"; x: 12; y: 70 + edv.down; width: parent.width - 24; height: bench.y - 12 - y; radius: 16
         color: host ? host.deepGlass : "#111318"; border.width: 1; border.color: host ? host.glassLine : Theme.t.islandLine; clip: true
         // the tools, the view, and what the recording is
         Row { id: toolRow; x: 10; y: 8; height: 30; spacing: 4
