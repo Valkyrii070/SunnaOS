@@ -38,6 +38,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import urllib.request
 import zipfile
@@ -364,7 +365,13 @@ def _which(name: str) -> str:
 
 
 def find_butler(user: dict = None) -> str:
+    from huginn_store import replace_directory
+
     user = load_user() if user is None else user
+    try:
+        replace_directory(TOOLS / "butler")
+    except OSError:
+        pass
     for cand in [user.get("butler", ""), _which("butler"), str(TOOLS / "butler" / "butler")] + \
             sorted((str(p) for p in (Path.home() / ".config/itch/broth/butler/versions").glob("*/butler")), reverse=True):
         if cand and os.path.isfile(cand) and os.access(cand, os.X_OK):
@@ -373,7 +380,13 @@ def find_butler(user: dict = None) -> str:
 
 
 def find_steamcmd(user: dict = None) -> str:
+    from huginn_store import replace_directory
+
     user = load_user() if user is None else user
+    try:
+        replace_directory(TOOLS / "steamcmd")
+    except OSError:
+        pass
     sdk = user.get("steamworksSdk", "")
     for cand in [user.get("steamcmd", ""), (str(Path(sdk) / "tools/ContentBuilder/builder_linux/steamcmd.sh") if sdk else ""), _which("steamcmd"),
                  str(TOOLS / "steamcmd" / "steamcmd.sh"), str(Path.home() / "Steam/steamcmd.sh")]:
@@ -411,41 +424,49 @@ def _safe_name(name: str) -> bool:
 
 def get_butler(url: str = BUTLER_URL, dest: Path = None, fetch=None, *, sha256: str = BUTLER_SHA256) -> str:
     """Install itch.io's verified Butler archive and return its pinned version."""
+    from huginn_store import _set_mode, replace_directory
+
     dest = Path(dest or TOOLS / "butler")
+    replace_directory(dest, wait=5)
     data = _verified_download(url, sha256, "Butler", fetch)
-    z = zipfile.ZipFile(io.BytesIO(data))
-    names = z.namelist()
-    if "butler" not in names or not all(_safe_name(n) for n in names):
-        raise OSError("what came isn't butler")
-    part = dest.with_name(dest.name + ".part")
-    shutil.rmtree(part, ignore_errors=True)
-    part.mkdir(parents=True)
-    z.extractall(part)
-    for n in names:
-        if not n.endswith("/"):
-            os.chmod(part / n, 0o755)
-    shutil.rmtree(dest, ignore_errors=True)
-    os.replace(part, dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(io.BytesIO(data)) as z, tempfile.TemporaryDirectory(prefix=f".{dest.name}.unpacking-", dir=dest.parent) as work:
+        names = z.namelist()
+        if "butler" not in names or not all(_safe_name(n) for n in names):
+            raise OSError("what came isn't butler")
+        part = Path(work) / "tool"
+        part.mkdir()
+        z.extractall(part)
+        for n in names:
+            if not n.endswith("/"):
+                with (part / n).open("rb") as file:
+                    _set_mode(file.fileno(), 0o755)
+        replace_directory(dest, part, wait=5)
     return f"v{BUTLER_VERSION}"
 
 
 def get_steamcmd(url: str = STEAMCMD_URL, dest: Path = None, fetch=None, *, sha256: str = STEAMCMD_SHA256) -> str:
     """Valve's steamcmd, unpacked into Huginn's tools folder (it fetches the rest of itself the first time it runs,
     in Forge's terminal when you sign in). Returns where it is, or raises OSError."""
+    from huginn_store import _set_mode, replace_directory
+
     dest = Path(dest or TOOLS / "steamcmd")
+    replace_directory(dest, wait=5)
     data = _verified_download(url, sha256, "SteamCMD", fetch)
-    part = dest.with_name(dest.name + ".part")
-    shutil.rmtree(part, ignore_errors=True)
-    part.mkdir(parents=True)
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t, tempfile.TemporaryDirectory(prefix=f".{dest.name}.unpacking-", dir=dest.parent) as work:
         members = t.getmembers()
         if not any(m.name.lstrip("./") == "steamcmd.sh" for m in members) or not all(_safe_name(m.name) for m in members):
             raise OSError("what came isn't steamcmd")
+        part = Path(work) / "tool"
+        part.mkdir()
         t.extractall(part, filter="data")
-    sh = part / "steamcmd.sh"
-    os.chmod(sh, 0o755)
-    shutil.rmtree(dest, ignore_errors=True)
-    os.replace(part, dest)
+        script = part / "steamcmd.sh"
+        if not script.is_file():
+            raise OSError("what came isn't steamcmd")
+        with script.open("rb") as file:
+            _set_mode(file.fileno(), 0o755)
+        replace_directory(dest, part, wait=5)
     return str(dest / "steamcmd.sh")
 
 

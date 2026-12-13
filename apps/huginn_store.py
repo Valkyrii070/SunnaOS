@@ -404,6 +404,85 @@ def locked(path, wait: float = None):
             os.close(fd)                                           # (which lets go of it)
 
 
+def replace_directory(dest, staged=None, *, wait: float = 0) -> None:
+    """Install a complete staged directory, or restore a previous interrupted install.
+
+    A rollback directory means the install never committed. Its rename to a discard name marks the commit.
+    Staging is private to the calling installer and must be on the same filesystem as the destination.
+    """
+    import shutil
+    import uuid
+
+    dest = Path(dest)
+    if dest.name in ("", ".", ".."):
+        raise ValueError("A tool must be installed into its own folder.")
+    backup = dest.with_name(f".{dest.name}.rollback-tool")
+    discard_prefix = f".{dest.name}.discard-tool-"
+    if staged is None and not os.path.lexists(backup):
+        return
+    lock = dest.with_name(f".{dest.name}.install")
+
+    def check(path):
+        if path.is_symlink() or (path.exists() and not path.is_dir()):
+            raise OSError(f"Something that isn't a tool folder is at {path}.")
+
+    def discard(path):
+        path.rename(dest.with_name(discard_prefix + uuid.uuid4().hex))
+
+    def restore():
+        check(backup)
+        if backup.is_dir():
+            check(dest)
+            if dest.exists():
+                discard(dest)
+            backup.rename(dest)
+            _fsync_dir(dest.parent)
+
+    if staged is not None:
+        staged = Path(staged)
+        check(staged)
+        if not staged.is_dir():
+            raise FileNotFoundError(f"The staged tool folder is missing at {staged}.")
+        for root, _, files in os.walk(staged, topdown=False):
+            for name in files:
+                path = Path(root) / name
+                if not stat.S_ISREG(path.lstat().st_mode):
+                    continue
+                with path.open("rb") as file:
+                    try:
+                        os.fsync(file.fileno())
+                    except OSError as err:
+                        if err.errno not in (errno.EINVAL, errno.ENOTSUP, errno.ENOSYS):
+                            raise
+            _fsync_dir(Path(root))
+
+    with locked(lock, wait=wait):
+        restore()
+        if staged is None:
+            return
+        check(dest)
+        if dest.exists():
+            dest.rename(backup)
+            _fsync_dir(dest.parent)
+        try:
+            staged.rename(dest)
+            _fsync_dir(dest.parent)
+            if backup.exists():
+                discard(backup)
+                _fsync_dir(dest.parent)
+        except OSError:
+            restore()
+            raise
+    try:
+        for old in dest.parent.iterdir():
+            token = old.name.removeprefix(discard_prefix)
+            if old.name.startswith(discard_prefix) and len(token) == 32 and all(ch in "0123456789abcdef" for ch in token):
+                if not old.is_symlink() and old.is_dir():
+                    shutil.rmtree(old, ignore_errors=True)
+    except OSError:
+        pass                                                      # cleanup can wait for the next install
+
+
 def _same(a, b) -> bool:
     """The same JSON (Python alone would call 1 and true the same)."""
     return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)

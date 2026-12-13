@@ -24,6 +24,7 @@ import re
 import shutil
 import socket
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -223,9 +224,15 @@ def install_release(rel: dict, edition: str, home: Path, get=None, progress=None
     """One of Godot's builds into home/<id>: downloaded, checked against the release's SHA-512 sums, unpacked (only
     inside the folder), with huginn-godot.json saying what it is. Returns the id. Raises on any problem, leaving
     nothing half made."""
+    from huginn_store import _set_mode, replace_directory
+
     get = get or _get
+    if not TAG.fullmatch(rel["tag"]):
+        raise ValueError("That isn't a Godot release.")
     job = ident(rel["tag"], edition)
-    part = staging = None
+    dest = home / job
+    replace_directory(dest, wait=5)
+    work = None
     try:
         asset = rel["editions"][edition]
         with get(rel["sums"], 20) as r:
@@ -233,29 +240,24 @@ def install_release(rel: dict, edition: str, home: Path, get=None, progress=None
         if not expect:
             raise ValueError("Godot's checksums don't list this download, so it wasn't installed.")
         home.mkdir(parents=True, exist_ok=True)
-        part = home / f".{job}.zip.part"
+        work = Path(tempfile.mkdtemp(prefix=f".{job}.unpacking-", dir=home))
+        part = work / "editor.zip"
         download(asset["url"], part, expect, (lambda got, total: progress(got / total * 0.95 if total else 0.0)) if progress else None, stop, get)
-        staging = home / f".{job}.unpacking"
-        shutil.rmtree(staging, ignore_errors=True)
+        staging = work / "editor"
         staging.mkdir()
         with zipfile.ZipFile(part) as z:
             names = safe_extract(z, staging)
         editor = find_editor(names)
-        if not editor:
+        if not editor or not (staging / editor).is_file():
             raise ValueError("The download has no Godot editor in it.")
-        (staging / editor).chmod(0o755)
+        with (staging / editor).open("rb") as file:
+            _set_mode(file.fileno(), 0o755)
         (staging / "huginn-godot.json").write_text(json.dumps({"tag": rel["tag"], "edition": edition, "bin": editor}), encoding="utf-8")
-        dest = home / job
-        if dest.exists():
-            shutil.rmtree(dest)
-        staging.rename(dest)
-        staging = None
+        replace_directory(dest, staging, wait=5)
         return job
     finally:
-        if part is not None:
-            part.unlink(missing_ok=True)
-        if staging is not None:
-            shutil.rmtree(staging, ignore_errors=True)
+        if work is not None:
+            shutil.rmtree(work, ignore_errors=True)
 
 
 def write_entries(p: dict, default: str = "") -> None:
@@ -294,7 +296,16 @@ def fetch_newest(p: dict = None, get=None, log=print, entries: bool = True) -> s
 
 def installed(home: Path = None) -> list:
     """The versions here, newest first: {"id", "tag", "name", "edition", "bin", "major", "minor", "stable"}."""
+    from huginn_store import replace_directory
+
     home = home or places()["home"]
+    for backup in home.glob(".*.rollback-tool"):
+        name = backup.name[1:].removesuffix(".rollback-tool")
+        if TAG.fullmatch(name.removesuffix("-dotnet")):
+            try:
+                replace_directory(home / name)
+            except OSError:
+                continue
     out = []
     try:
         folders = [p for p in home.iterdir() if p.is_dir() and not p.name.startswith(".")]
@@ -681,7 +692,14 @@ class GodotManager(QObject):
         if not t:
             return None
         base = v["tag"].split("-")[0]                     # (Godot's own name for them: 4.3.stable, 4.4.rc2, 4.3.stable.mono)
-        return self._p["templates"] / (base + "." + t["status"] + (".mono" if v["edition"] == "dotnet" else ""))
+        from huginn_store import replace_directory
+
+        path = self._p["templates"] / (base + "." + t["status"] + (".mono" if v["edition"] == "dotnet" else ""))
+        try:
+            replace_directory(path)
+        except OSError:
+            pass
+        return path
 
     @Slot(str)
     def installTemplates(self, vid: str) -> None:
@@ -703,8 +721,10 @@ class GodotManager(QObject):
         threading.Thread(target=self._templates_work, args=(rel, v, job, stop), daemon=True).start()
 
     def _templates_work(self, rel: dict, v: dict, job: str, stop) -> None:
+        from huginn_store import replace_directory
+
         root = self._p["templates"]
-        part = staging = None
+        work = None
         try:
             asset = rel["templates"][v["edition"]]
             with self._get(rel["sums"], 20) as r:
@@ -712,10 +732,10 @@ class GodotManager(QObject):
             if not expect:
                 raise ValueError("Godot's checksums don't list the export templates, so they weren't installed.")
             root.mkdir(parents=True, exist_ok=True)
-            part = root / f".{v['id']}.tpz.part"
+            work = Path(tempfile.mkdtemp(prefix=f".{v['id']}.unpacking-", dir=root))
+            part = work / "templates.tpz"
             download(asset["url"], part, expect, lambda got, total: self._progress.emit(job, got / total * 0.95 if total else 0.0), stop, self._get)
-            staging = root / f".{v['id']}.unpacking"
-            shutil.rmtree(staging, ignore_errors=True)
+            staging = work / "export"
             staging.mkdir()
             with zipfile.ZipFile(part) as z:
                 safe_extract(z, staging)
@@ -723,20 +743,15 @@ class GodotManager(QObject):
             version = (got / "version.txt").read_text(encoding="utf-8").strip() if (got / "version.txt").is_file() else ""
             if not re.fullmatch(r"\d+\.\d+(\.\d+)*\.[a-z0-9]+(\.mono)?", version):
                 raise ValueError("The templates don't say which Godot they're for.")
-            dest = root / version
-            if dest.exists():
-                shutil.rmtree(dest)
-            got.rename(dest)
+            replace_directory(root / version, got, wait=5)
             self._finished.emit(job, "", "templates")
         except InterruptedError:
             self._finished.emit(job, "stopped", "templates")
         except Exception as err:                           # noqa: BLE001
             self._finished.emit(job, self._words(err), "templates")
         finally:
-            if part is not None:
-                part.unlink(missing_ok=True)
-            if staging is not None:
-                shutil.rmtree(staging, ignore_errors=True)
+            if work is not None:
+                shutil.rmtree(work, ignore_errors=True)
 
     # ------------------------------------------------------------------ opening
     def _start(self, argv: list) -> bool:

@@ -21,6 +21,7 @@ import re
 import shutil
 import subprocess
 import tarfile
+import tempfile
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QProcess, Signal, Slot
@@ -114,10 +115,16 @@ def _tools() -> Path:
 
 def netcoredbg() -> str:
     """The C# debugger: the system's, or the one Forge fetched ("" when neither)."""
+    from huginn_store import replace_directory
+
     found = shutil.which("netcoredbg")
     if found:
         return found
     mine = _tools() / "netcoredbg" / "netcoredbg"
+    try:
+        replace_directory(mine.parent)
+    except OSError:
+        pass
     return str(mine) if mine.is_file() and os.access(mine, os.X_OK) else ""
 
 
@@ -144,28 +151,30 @@ def netcoredbg_url() -> str:
 def get_netcoredbg(url: str = "", dest: Path = None, fetch=None, *, sha256: str = None) -> str:
     """Install Samsung's verified debugger archive and return its pinned version."""
     import huginn_ship
+    from huginn_store import _set_mode, replace_directory
 
     dest = Path(dest or _tools() / "netcoredbg")
+    replace_directory(dest, wait=5)
     expected = NETCOREDBG_SHA256[_netcoredbg_arch()] if sha256 is None else sha256
     data = huginn_ship._verified_download(url or netcoredbg_url(), expected, "NetCoreDbg", fetch)
-    part = dest.with_name(dest.name + ".part")
-    shutil.rmtree(part, ignore_errors=True)
-    part.mkdir(parents=True)
-    try:
-        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:
-            members = t.getmembers()
-            names = [m.name[2:] if m.name.startswith("./") else m.name for m in members]
-            if "netcoredbg/netcoredbg" not in names or any(n.startswith("/") or ".." in Path(n).parts for n in names):
-                raise OSError("what came isn't netcoredbg")
-            t.extractall(part, filter="data")
-    except (tarfile.TarError, EOFError, OSError) as err:
-        shutil.rmtree(part, ignore_errors=True)
-        raise OSError(str(err) if isinstance(err, OSError) and "isn't netcoredbg" in str(err) else f"what came isn't netcoredbg ({err})") from None
-    exe = part / "netcoredbg" / "netcoredbg"
-    os.chmod(exe, 0o755)
-    shutil.rmtree(dest, ignore_errors=True)
-    os.replace(part / "netcoredbg", dest)
-    shutil.rmtree(part, ignore_errors=True)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=f".{dest.name}.unpacking-", dir=dest.parent) as part:
+        try:
+            with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:
+                members = t.getmembers()
+                names = [m.name[2:] if m.name.startswith("./") else m.name for m in members]
+                if "netcoredbg/netcoredbg" not in names or any(n.startswith("/") or ".." in Path(n).parts for n in names):
+                    raise OSError("what came isn't netcoredbg")
+                t.extractall(part, filter="data")
+        except (tarfile.TarError, EOFError, OSError) as err:
+            raise OSError(str(err) if isinstance(err, OSError) and "isn't netcoredbg" in str(err) else f"what came isn't netcoredbg ({err})") from None
+        stage = Path(part) / "netcoredbg"
+        binary = stage / "netcoredbg"
+        if not binary.is_file():
+            raise OSError("what came isn't netcoredbg")
+        with binary.open("rb") as file:
+            _set_mode(file.fileno(), 0o755)
+        replace_directory(dest, stage, wait=5)
     return f"NET Core debugger {NETCOREDBG_VERSION}"
 
 

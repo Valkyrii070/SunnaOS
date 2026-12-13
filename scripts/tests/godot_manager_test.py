@@ -48,6 +48,10 @@ def settle(ms=200):
     loop.exec()
 
 
+def staging_files(folder: Path) -> list:
+    return [path for path in folder.glob(".*") if not (path.name.endswith(".install.lock") and path.is_file())]
+
+
 def zipped(files: dict) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
@@ -163,7 +167,7 @@ def model_checks():
     said.clear()
     run("4.4-stable", lambda: m.install("4.4-stable", "standard"))
     ok("a download that doesn't match its checksum isn't kept", not any(v["tag"] == "4.4-stable" for v in g.installed()) and said and said[-1][1]
-       and "checksum" in said[-1][0] and not list(p["home"].glob(".*")), said)
+       and "checksum" in said[-1][0] and not staging_files(p["home"]), said)
     said.clear()
     run("4.5-beta1", lambda: m.install("4.5-beta1", "standard"))
     ok("a zip reaching outside its folder isn't unpacked", not (Path(home) / ".local/share/escaped").exists() and not (Path(home) / "escaped").exists()
@@ -187,7 +191,7 @@ def model_checks():
         if "4.3-stable" not in m._jobs:
             break
     m._get = orig
-    ok("a download stopped halfway leaves nothing", not any(v["id"] == "4.3-stable" for v in g.installed()) and not list(p["home"].glob(".*")))
+    ok("a download stopped halfway leaves no staging files", not any(v["id"] == "4.3-stable" for v in g.installed()) and not staging_files(p["home"]))
     ok("…and removing took it off the app list", not entry.exists())
     run("4.3-stable", lambda: m.install("4.3-stable", "standard"))
 

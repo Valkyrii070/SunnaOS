@@ -16,6 +16,7 @@ import shlex
 import shutil
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
@@ -886,6 +887,15 @@ def ge_latest(url: str = GE_LATEST) -> dict:
 
 def ge_installed(folder: Path) -> list:
     """The GE-Protons in a compatibilitytools.d, newest first."""
+    from huginn_store import replace_directory
+
+    for backup in folder.glob(".GE-Proton*.rollback-tool"):
+        name = backup.name[1:].removesuffix(".rollback-tool")
+        if GE_NAME.fullmatch(name):
+            try:
+                replace_directory(folder / name)
+            except OSError:
+                continue
     try:
         names = [p.name for p in folder.iterdir() if p.is_dir() and GE_NAME.match(p.name)]
     except OSError:
@@ -897,15 +907,21 @@ def ge_install(rel: dict, folder: Path, progress=None) -> str:
     """Download a GE-Proton release, check it against its SHA-512, and unpack it into `folder`. Returns its name.
     Nothing is left half-unpacked: it's unpacked beside, then moved into place."""
     import tarfile
+
+    from huginn_store import replace_directory
+
     tag = rel["tag"]
     if not GE_NAME.match(tag):
         raise ValueError("That isn't a GE-Proton release.")
+    dest = folder / tag
+    replace_directory(dest, wait=5)
     folder.mkdir(parents=True, exist_ok=True)
     line = _get(rel["sum"], 20).read().decode("utf-8", "replace").split()
     expect = line[0].lower() if line else ""
     if not re.fullmatch(r"[0-9a-f]{128}", expect):
         raise ValueError("Its checksum couldn't be read, so it wasn't installed.")
-    part = folder / f".{tag}.tar.gz.part"
+    staging = Path(tempfile.mkdtemp(prefix=f".{tag}.unpacking-", dir=folder))
+    part = staging / f"{tag}.tar.gz"
     h, got = hashlib.sha512(), 0
     try:
         with _get(rel["tar"], 60) as resp, open(part, "wb") as out:
@@ -924,24 +940,19 @@ def ge_install(rel: dict, folder: Path, progress=None) -> str:
                     progress(got, total)
         if h.hexdigest() != expect:
             raise ValueError("The download didn't match its checksum, so it wasn't installed. Try again.")
-        staging = folder / f".{tag}.unpacking"
-        shutil.rmtree(staging, ignore_errors=True)
-        staging.mkdir()
+        unpacked = staging / "proton"
+        unpacked.mkdir()
         with tarfile.open(part, "r:gz") as t:
             names = t.getnames()
             if not names or any(not (n == tag or n.startswith(tag + "/")) for n in names):
                 raise ValueError("The archive isn't laid out as a GE-Proton release.")
-            t.extractall(staging, filter="data")
-        if not (staging / tag / "proton").exists():
+            t.extractall(unpacked, filter="data")
+        if not (unpacked / tag / "proton").is_file():
             raise ValueError("The archive has no Proton in it.")
-        dest = folder / tag
-        if dest.exists():
-            shutil.rmtree(dest)
-        (staging / tag).rename(dest)
+        replace_directory(dest, unpacked / tag, wait=5)
         return tag
     finally:
-        part.unlink(missing_ok=True)
-        shutil.rmtree(folder / f".{tag}.unpacking", ignore_errors=True)
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 def hours_words(minutes: float) -> str:
