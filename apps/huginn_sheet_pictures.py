@@ -109,7 +109,7 @@ def _starts_as_it_says(src: str) -> bool:
     return start.startswith(b"\x89PNG\r\n\x1a\n" if said[1] == "png" else b"\xff\xd8\xff")
 
 
-def _whole(src: str) -> bool:
+def _reads_to_the_end(src: str) -> bool:
     """Whether a data URI can be read to its end. A letter that isn't base64, or too few of them, stopped the whole workbook
     from being saved as Excel or PDF. It's asked once, when a file is read: clean() runs at every step of a drag."""
     try:
@@ -124,7 +124,7 @@ def clean_all(pictures) -> list:
     kept, ids = [], set()
     for picture in pictures if isinstance(pictures, list) else []:
         picture = clean(picture)
-        if picture and len(kept) < MOST_ON_A_SHEET and _whole(picture["src"]):
+        if picture and len(kept) < MOST_ON_A_SHEET and _reads_to_the_end(picture["src"]):
             if picture["id"] in ids:
                 picture["id"] = uuid.uuid4().hex[:12]
             ids.add(picture["id"])
