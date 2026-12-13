@@ -15,6 +15,7 @@ itself isn't kept. The Matrix work is done by matrix-nio (python3-matrix-nio) on
 Not yet: verifying devices with emoji, reading old encrypted messages from before this device signed in (they need
 the other device's key backup), calls."""
 import asyncio
+import contextlib
 import datetime as dt
 import json
 import mimetypes
@@ -33,6 +34,8 @@ from PySide6.QtCore import Property, QObject, QStandardPaths, QTimer, QUrl, Sign
 
 HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn" / "messages"
 DRAWER = "matrix"
+OLD_KEY = "locked-with-the-old-key"        # in an encryption store that is to be moved aside once its new key is in the vault
+KEY_RETRY = 60_000                         # ms until a key that couldn't be saved is tried again
 FILE_LIMIT = 100 * 1024 * 1024
 RECEIVE_LIMIT = 512 * 1024 * 1024        # a file received is downloaded only up to this (it's held in memory to decrypt)
 
@@ -256,6 +259,10 @@ def stamp_words(ms: int, now: float = None) -> str:
     return when.strftime("%-d %b")
 
 
+class KeyNotKept(Exception):
+    """The encryption store's key couldn't be saved, so nothing was replaced and no syncing was started."""
+
+
 class Messages(QObject):
     changed = Signal()
     said = Signal(str, bool)
@@ -348,7 +355,65 @@ class Messages(QObject):
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(target=self._loop.run_forever, daemon=True)
         self._thread.start()
-        self._run(self._connect(acct))
+        self._run(self._connect(acct, self._vault.key()), self._stopped)
+
+    def _stopped(self, result) -> None:
+        """The connection came to an end by itself (signed out elsewhere, which says so itself, or an error)."""
+        if not isinstance(result, Exception):
+            return
+        if self._loop:
+            self._loop.call_soon_threadsafe(self._loop.stop)
+        self._client, self._loop = None, None
+        if isinstance(result, KeyNotKept):
+            why = str(result)
+            QTimer.singleShot(KEY_RETRY, self._try_key_again)
+        else:
+            why = f"Your chats couldn't be opened ({result or type(result).__name__}). Nothing was removed. Quit Messages and open it again to try once more."
+        told = self._why == why
+        self._set("broken", why)
+        if not told:
+            self.said.emit(why, True)
+
+    def _try_key_again(self) -> None:
+        if self._state == "broken" and self._loop is None and not self._vault.locked():
+            self._vault.refresh()
+            acct = self._vault.secret(DRAWER, "account")
+            if acct:
+                why = self._why
+                self._start_client(acct)
+                self._why = why                                     # (still what's on the screen, until it works)
+
+    def _save_account(self, acct: dict, key: bytes) -> None:
+        """Put the account in the vault and read it back from the disk: raises VaultError or OSError unless it's really
+        there. Through a VaultFile of its own, so it can run off the screen's thread, and an account that couldn't be
+        saved isn't left in memory for a later save to write."""
+        vault = self._hv.VaultFile(self._vault.path)
+        vault.adopt(key)
+        vault.set_secret(DRAWER, "account", acct)
+        there = self._hv.VaultFile(self._vault.path)
+        there.adopt(key)
+        if there.secret(DRAWER, "account") != acct:
+            raise self._hv.VaultError("The vault doesn't have it after saving.")
+
+    def _new_key(self, acct: dict, store: Path, key: bytes) -> dict:
+        """An account saved without a key of its own gets one. Its store is marked first, then the key is saved and
+        checked, and only then is the store moved aside (_set_old_store_aside): stopped at any point in between, the
+        next start finds either the old store and no key, or the key and a marked store."""
+        fixed = dict(acct, pickle=secrets.token_urlsafe(24))
+        try:
+            if any(store.iterdir()):
+                (store / OLD_KEY).touch(mode=0o600)
+            self._save_account(fixed, key)
+        except (self._hv.VaultError, OSError) as err:
+            raise KeyNotKept("The key for your encrypted chats couldn't be saved in your vault, so Messages hasn't connected and your chats on this "
+                             f"computer were left as they were ({err}). It tries again every minute.") from err
+        return fixed
+
+    @staticmethod
+    def _set_old_store_aside(store: Path) -> None:
+        if (store / OLD_KEY).exists():
+            os.replace(store, HOME / f"store-unsafe-{int(time.time())}-{secrets.token_hex(2)}")
+            store.mkdir(mode=0o700)
 
     def _run(self, coro, then=None):
         """Run a coroutine on the Matrix thread; `then(result)` comes back on the screen's thread."""
@@ -365,21 +430,16 @@ class Messages(QObject):
                 self._back.emit(lambda: then(result))
         fut.add_done_callback(done)
 
-    async def _connect(self, acct: dict) -> None:
+    async def _connect(self, acct: dict, key: bytes) -> None:
         store = HOME / "store"
         store.mkdir(parents=True, exist_ok=True)
         os.chmod(store, 0o700)
-        pickle = acct.get("pickle")
-        if not pickle:
-            # never a key everyone knows: an account saved without one gets its own (its old store, locked with the
-            # well-known "huginn", is moved aside; this device's encryption keys start again)
-            pickle = secrets.token_urlsafe(24)
-            if any(store.iterdir()):
-                os.replace(store, HOME / f"store-unsafe-{int(time.time())}")
-                store.mkdir(mode=0o700)
-            fixed = dict(acct, pickle=pickle)
-            self._back.emit(lambda: self._keep_account(fixed))
-        config = nio.AsyncClientConfig(store_sync_tokens=False, encryption_enabled=ENCRYPTION_ENABLED, pickle_key=pickle)
+        # never a key everyone knows: an account saved without one gets its own (its old store, locked with the well-known
+        # "huginn", is moved aside; this device's encryption keys start again)
+        if not acct.get("pickle"):
+            acct = self._new_key(acct, store, key)
+        self._set_old_store_aside(store)
+        config = nio.AsyncClientConfig(store_sync_tokens=False, encryption_enabled=ENCRYPTION_ENABLED, pickle_key=acct["pickle"])
         client = nio.AsyncClient(acct["homeserver"], acct["user_id"], device_id=acct["device_id"], store_path=str(store), config=config)
         client.restore_login(acct["user_id"], acct["device_id"], acct["access_token"])
         self._client = client
@@ -414,19 +474,13 @@ class Messages(QObject):
                 except Exception:
                     pass
 
-    def _keep_account(self, acct: dict) -> None:
-        try:
-            self._vault.set_secret(DRAWER, "account", acct)
-        except (self._hv.VaultError, OSError):
-            pass
-
     def _set(self, state: str, why: str = "") -> None:
         self._state, self._why = state, why
         self.changed.emit()
 
     def _signed_out_elsewhere(self) -> None:
-        self._forget_account()
-        self._set("signin", "You were signed out (from another device, or the session ended). Sign in again.")
+        why = self._forget_account()
+        self._set("signin", " ".join(x for x in ("You were signed out (from another device, or the session ended). Sign in again.", why) if x))
 
     # ---- what arrives
     def _item(self, room, event) -> dict:
@@ -837,14 +891,14 @@ class Messages(QObject):
             if why:
                 return why
         user = address if address.startswith("@") else "@" + address
+        key = self._vault.key()
         self._busy = "signing in"
         self.changed.emit()
 
         def go():
             base = homeserver.strip().rstrip("/") if re.match(r"https?://", homeserver.strip()) else find_homeserver(server)
             if not base or not secure_url(base):
-                self._set("signin", "That server doesn't use a secure connection (https), so your password isn't sent to it.")
-                return
+                return "That server doesn't use a secure connection (https), so your password isn't sent to it."
             loop = asyncio.new_event_loop()
             try:
                 client = nio.AsyncClient(base, user)
@@ -852,30 +906,42 @@ class Messages(QObject):
                 loop.run_until_complete(client.close())
             finally:
                 loop.close()
-            return base, resp
+            if not isinstance(resp, nio.LoginResponse):
+                return None, resp
+            acct = {"user_id": resp.user_id, "device_id": resp.device_id, "access_token": resp.access_token, "homeserver": base, "pickle": secrets.token_urlsafe(24)}
+            try:
+                self._save_account(acct, key)
+            except (self._hv.VaultError, OSError) as err:
+                return f"Signed in, but the sign-in couldn't be kept in the vault, so Messages hasn't connected: {err}"
+            return acct, resp
 
         def done(result):
             self._busy = ""
             if isinstance(result, Exception):
                 self._set("signin", f"Couldn't reach {server}: {result}")
                 return
-            base, resp = result
-            if not isinstance(resp, nio.LoginResponse):
+            if isinstance(result, str):
+                self._set("signin", result)
+                return
+            acct, resp = result
+            if acct is None:
                 words = {"M_FORBIDDEN": "That address and password don't match.", "M_USER_DEACTIVATED": "That account was closed.",
                          "M_LIMIT_EXCEEDED": "Too many tries. Wait a minute."}.get(getattr(resp, "status_code", ""), getattr(resp, "message", "") or "Sign-in didn't work.")
                 self._set("signin", words)
                 return
-            acct = {"user_id": resp.user_id, "device_id": resp.device_id, "access_token": resp.access_token, "homeserver": base, "pickle": secrets.token_urlsafe(24)}
-            try:
-                self._vault.set_secret(DRAWER, "account", acct)
-            except (self._hv.VaultError, OSError) as err:
-                self._set("signin", f"Signed in, but the sign-in couldn't be kept in the vault: {err}")
-                return
-            HOME.mkdir(parents=True, exist_ok=True)
-            (HOME / "signed-in").write_text(resp.user_id, encoding="utf-8")
+            try:                                                   # (only a note, for "unlock" instead of "sign in" while the vault is locked)
+                HOME.mkdir(parents=True, exist_ok=True)
+                (HOME / "signed-in").write_text(resp.user_id, encoding="utf-8")
+            except OSError as err:
+                self.said.emit(f"You're signed in, but Messages couldn't write in its own folder: {err}", True)
+            self._vault.refresh()
             self._start_client(acct)
             self.changed.emit()
-        threading.Thread(target=lambda: self._back.emit(lambda: done(_safe(go))), daemon=True).start()
+
+        def work():
+            result = _safe(go)                                     # (here, not in what's sent back: that runs on the window's thread)
+            self._back.emit(lambda: done(result))
+        threading.Thread(target=work, daemon=True).start()
         return ""
 
     @Slot()
@@ -890,24 +956,30 @@ class Messages(QObject):
                 await client.logout()
             finally:
                 await client.close()
-        self._run(out(), lambda r: (self._forget_account(), self._set("signin", "")))
+        self._run(out(), lambda r: self._set("signin", self._forget_account()))
 
-    def _forget_account(self) -> None:
+    def _forget_account(self) -> str:
+        """Returns what couldn't be forgotten, in words ("" when all of it was)."""
         if self._loop:
             self._loop.call_soon_threadsafe(self._loop.stop)
         self._client, self._loop = None, None
         self._timeline.clear()
         self._prev.clear()
         self._open = ""
+        left = []
         try:
             if not self._vault.locked():
                 self._vault.set_secret(DRAWER, "account", None)
-        except (self._hv.VaultError, OSError):
-            pass
+        except (self._hv.VaultError, OSError) as err:
+            left.append(f"the old sign-in couldn't be taken out of the vault ({err})")
         shutil.rmtree(HOME / "store", ignore_errors=True)
-        (HOME / "signed-in").unlink(missing_ok=True)
+        if (HOME / "store").exists():
+            left.append(f"the old encryption keys couldn't be removed from {HOME / 'store'}")
+        with contextlib.suppress(OSError):
+            (HOME / "signed-in").unlink(missing_ok=True)
         self._badge = -1
         self._write_badge()
+        return ("But " + ", and ".join(left) + ".") if left else ""
 
     @Slot(str, bool)
     def setPref(self, key: str, on: bool) -> None:

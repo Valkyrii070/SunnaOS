@@ -398,7 +398,7 @@ try:
         ("apps/huginn_extensions.py", "install"): "swaps installed extension directory",
         ("apps/huginn_mail.py", "Mail.flushOutbox"): "renames .eml to .held on uncertain send",
         ("apps/huginn_mail.py", "Mail.sendAnyway"): "renames .held back to .eml",
-        ("apps/huginn_messages.py", "Messages._connect"): "quarantines unsafe store directory",
+        ("apps/huginn_messages.py", "Messages._set_old_store_aside"): "quarantines unsafe store directory",
         ("apps/huginn_more.py", "Vault._bring_old_across"): "moves legacy vault to .vault.moved",
         ("apps/huginn_more.py", "Vault.useSpare"): "moves damaged vault aside",
         ("apps/huginn_signind.py", "session_log"): "rotates session log to .1",
