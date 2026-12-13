@@ -9,16 +9,18 @@ Settings (~/.config/huginn-shell/stacks.json): the folders, sort ("date", "name"
 """
 from __future__ import annotations
 
+import ctypes
+import errno
 import json
 import mimetypes
 import os
-import shutil
+import stat
 import sys
 import time
 from pathlib import Path
 from urllib.parse import urlparse
 
-from PySide6.QtCore import Property, QFileSystemWatcher, QMimeData, QObject, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import Property, QFileSystemWatcher, QMimeData, QObject, QProcess, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 
 PARTS = (".part", ".crdownload", ".download", ".partial")
@@ -111,6 +113,20 @@ def store():
             break
     import huginn_store
     return huginn_store
+
+
+def move_without_replace(source: Path, target: Path) -> None:
+    if any(entry.name.casefold() == target.name.casefold() for entry in target.parent.iterdir()):
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), target.name)
+    # The kernel checks the exact name again while renaming, including dangling symlinks.
+    libc = ctypes.CDLL(None, use_errno=True)
+    rename = getattr(libc, "renameat2", None)
+    if rename is None:
+        raise OSError(errno.ENOSYS, os.strerror(errno.ENOSYS))
+    at_fdcwd, rename_noreplace = -100, 1
+    if rename(at_fdcwd, os.fsencode(source), at_fdcwd, os.fsencode(target), rename_noreplace):
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), target.name)
 
 
 class Stacks(QObject):
@@ -299,13 +315,40 @@ class Stacks(QObject):
         from gi.repository import Gio
         cutoff = time.time() - 30 * 86400
         folder = Path.home() / "Downloads"
-        for e in os.scandir(folder) if folder.is_dir() else []:
+        try:
+            with os.scandir(folder) as entries:
+                paths = [Path(e.path) for e in entries if not e.name.startswith(".") and not e.name.lower().endswith(PARTS)]
+        except OSError:
+            return
+        trashed = []
+        for path in paths:
             try:
-                if e.stat().st_mtime < cutoff and not e.name.startswith("."):
-                    Gio.File.new_for_path(e.path).trash(None)
+                info = path.lstat()
+                # On Linux a newly copied or renamed file has a fresh change time even if it keeps an old mtime.
+                if stat.S_ISREG(info.st_mode) and max(info.st_mtime, info.st_ctime) < cutoff:
+                    if Gio.File.new_for_path(str(path)).trash(None):
+                        trashed.append(path.name)
             except Exception:  # noqa: BLE001 — a file that won't go stays
                 pass
+        if trashed:
+            self._notice("Downloads moved to the Trash", "\n".join(sorted(trashed)))
         self.refresh()
+
+    @staticmethod
+    def _notice(title: str, message: str) -> None:
+        from html import escape
+        QProcess.startDetached("notify-send", ["-a", "Sunna OS", "--", title, escape(message)])
+
+    def _move(self, source: Path, folder: Path) -> bool:
+        try:
+            move_without_replace(source, folder / source.name)
+        except FileExistsError:
+            self._notice("File was not moved", f'{folder} already contains a file named "{source.name}".')
+            return False
+        except OSError as err:
+            self._notice("File was not moved", f"{source.name}: {err.strerror or str(err)}")
+            return False
+        return True
 
     # ------------------------------------------------------------------ what the dock does
     @Slot(str)
@@ -340,9 +383,7 @@ class Stacks(QObject):
         dest = Path(where) if os.path.isabs(where) else Path.home() / where
         if self._demo or not path or not dest.is_dir():
             return False
-        try:
-            shutil.move(path, str(dest / Path(path).name))
-        except OSError:
+        if not self._move(Path(path), dest):
             return False
         self.refresh()
         return True
@@ -378,15 +419,16 @@ class Stacks(QObject):
         """Files dropped on a stack's tile go into its folder."""
         if self._demo:
             return
+        self._drop_into(Path(folder), urls)
+
+    def _drop_into(self, folder: Path, urls: list) -> str:
+        first = ""
         for u in urls:
             src = QUrl(u).toLocalFile() if not isinstance(u, QUrl) else u.toLocalFile()
-            if not src or not os.path.exists(src) or Path(src).parent == Path(folder):
-                continue
-            try:
-                shutil.move(src, os.path.join(folder, Path(src).name))
-            except OSError:
-                pass
+            if src and Path(src).parent != folder and self._move(Path(src), folder):
+                first = first or Path(src).name
         self.refresh()
+        return first
 
     @Slot(str, result=bool)
     def addFolder(self, url: str) -> bool:
@@ -448,13 +490,8 @@ class Stacks(QObject):
         """Files dropped on the desktop from somewhere else move into the Desktop folder, the first at that cell."""
         if self._demo:
             return
-        first = ""
-        for u in urls:
-            src = QUrl(u).toLocalFile() if not isinstance(u, QUrl) else u.toLocalFile()
-            if src and os.path.exists(src) and Path(src).parent != self._desk_folder:
-                first = first or Path(src).name
-        self.dropInto(str(self._desk_folder), urls)
-        if first and (self._desk_folder / first).exists():
+        first = self._drop_into(self._desk_folder, urls)
+        if first:
             self.placeOnDesktop(first, column, row)
 
     @Slot(result=str)
