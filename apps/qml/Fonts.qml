@@ -6,8 +6,19 @@ import QtQuick
 GlassWindow {
     id: win
     title: "Fonts"; width: 1100; height: 760; minimumWidth: 780; minimumHeight: 540; glow: "top"
-    property var sheet: null
-    function addFonts() { sheet = { kind: "files", list: Backend.fileChoices() } }
+    function addFonts() {
+        if (demo) {
+            toast.say("Opening font files isn't available in the preview.", false)
+            return
+        }
+        Picker.open("Add a font", [["Font files", "*.ttf *.otf *.ttc *.otc *.woff *.woff2 *.pfb *.zip *.TTF *.OTF *.TTC *.OTC *.WOFF *.WOFF2 *.PFB *.ZIP"]], function (paths) {
+            if (!paths.length)
+                return
+            win.why = Backend.tryFile(paths[0])
+            if (win.why !== "")
+                toast.say(win.why, true)
+        })
+    }
     property string why: ""
     readonly property color paper: Theme.t.dark ? "#211D18" : "#FBF7EF"
     readonly property color ink: Theme.t.dark ? "#F2EADF" : "#2A2118"
@@ -24,34 +35,25 @@ GlassWindow {
                 Seg { required property var modelData; text: modelData[1] + "  " + (Backend.counts[modelData[0]] || 0); on: Backend.view === modelData[0]; onClicked: Backend.setView(modelData[0]) } } },
         Island { anchors { right: parent.right; rightMargin: win.liftRight } y: win.topY
             IslandField { width: 170; placeholder: "Find a font"; onTextChanged: Backend.search(text) }
-            Seg { icon: "plus"; text: "Add Fonts"; onClicked: win.sheet = { kind: "files", list: Backend.fileChoices() } } },
+            Seg { icon: "plus"; text: "Add Fonts"; onClicked: win.addFonts() } },
         Toast { id: toast; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 22 } },
 
-        Item { anchors.fill: parent; z: 20; visible: win.sheet !== null || !!win.tryIt.family
-            Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: { win.sheet = null; Backend.stopTrying() } } }
+        Item { anchors.fill: parent; z: 20; visible: !!win.tryIt.family
+            Rectangle { anchors.fill: parent; radius: win.r; color: Theme.t.scrim; MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: Backend.stopTrying() } }
             Rectangle { id: card; anchors.centerIn: parent; radius: 18; color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
-                readonly property bool trying: !!win.tryIt.family
-                width: trying ? Math.min(win.width - 80, 720) : 500
-                height: trying ? 330 : Math.min(win.height - 80, 150 + Math.max(1, picks.count) * 38)
+                width: Math.min(win.width - 80, 720)
+                height: 330
                 MouseArea { anchors.fill: parent }
                 Label { x: 24; y: 20; width: parent.width - 48; elide: Text.ElideRight; font.pixelSize: 17; font.weight: Font.DemiBold
-                    text: card.trying ? "Try “" + win.tryIt.family + "”" : "Add fonts" }
-                Label { visible: !card.trying; x: 24; y: 46; width: parent.width - 48; wrapMode: Text.WordWrap; secondary: true; font.pixelSize: 12
-                    text: picks.count ? "Fonts and font .zips in Downloads, Desktop and Documents. Or drop one on this window." : "No font files in Downloads, Desktop or Documents. Download one (a .ttf, .otf or .zip) or drop it on this window." }
-                Repeater { id: picks; model: !card.trying && win.sheet ? win.sheet.list : []
-                    Pressable { required property var modelData; required property int index; x: 16; y: 78 + index * 38; width: card.width - 32; height: 36; radius: 9
-                        onClicked: { win.why = Backend.tryFile(modelData.path); if (win.why === "") win.sheet = null; else toast.say(win.why, true) }
-                        Label { x: 12; text: "Aa"; font.pixelSize: 15; font.weight: Font.Bold; color: Theme.t.accent; anchors.verticalCenter: parent.verticalCenter }
-                        Label { x: 44; width: parent.width - 160; elide: Text.ElideMiddle; anchors.verticalCenter: parent.verticalCenter; text: modelData.name }
-                        Label { anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } text: modelData.where; secondary: true; font.pixelSize: 11 } } }
-                Column { visible: card.trying; x: 24; y: 54; width: parent.width - 48; spacing: 10
+                    text: "Try “" + win.tryIt.family + "”" }
+                Column { x: 24; y: 54; width: parent.width - 48; spacing: 10
                     Label { secondary: true; font.pixelSize: 12; text: win.tryIt.name + (win.tryIt.files > 1 ? " · " + win.tryIt.files + " files" : "") + (win.tryIt.families && win.tryIt.families.length > 1 ? " · " + win.tryIt.families.join(", ") : "") }
                     Rectangle { width: parent.width; height: 170; radius: 14; color: win.paper
                         Text { anchors { fill: parent; margins: 18 } wrapMode: Text.Wrap; elide: Text.ElideRight; color: win.ink; font.family: win.tryIt.family || ""; font.pixelSize: 40; text: win.words } }
                     Label { visible: !!win.tryIt.installed; font.pixelSize: 12; color: Theme.t.accent; text: "You've already installed this one." } }
                 Row { anchors { right: parent.right; rightMargin: 22; bottom: parent.bottom; bottomMargin: 20 } spacing: 8
-                    Btn { text: card.trying ? "Not Now" : "Done"; onClicked: { win.sheet = null; Backend.stopTrying() } }
-                    Btn { visible: card.trying; primary: true; text: "Install for Me"; onClicked: { win.why = Backend.install(win.tryIt.path); if (win.why !== "") toast.say(win.why, true) } } } } }
+                    Btn { text: "Not Now"; onClicked: Backend.stopTrying() }
+                    Btn { primary: true; text: "Install for Me"; onClicked: { win.why = Backend.install(win.tryIt.path); if (win.why !== "") toast.say(win.why, true) } } } } }
     ]
 
     // ---------------- your words, your size

@@ -6,13 +6,16 @@ shown but can't be removed from here."""
 import hashlib
 import json
 import os
+import re
 import shutil
+import stat
 import subprocess
+import tempfile
 import unicodedata
 import zipfile
 from pathlib import Path
 
-from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QFontDatabase, QGuiApplication
 
 HOME = Path.home()
@@ -20,7 +23,10 @@ MINE = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share") / "fonts"
 OLD_MINE = HOME / ".fonts"
 STATE = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share") / "huginn" / "fonts.json"
 FONT_EXT = (".ttf", ".otf", ".ttc", ".otc", ".woff", ".woff2", ".pfb")
-PICK_EXT = FONT_EXT + (".zip",)
+MAX_FONT_BYTES = 60 * 1024 * 1024          # single font file cap (guards against huge/non-font picks)
+MAX_ZIP_BYTES = 120 * 1024 * 1024          # compressed font archive cap
+MAX_ZIP_UNPACKED = 120 * 1024 * 1024       # total unpacked bytes cap (guards against zip bombs)
+MAX_ZIP_FILES = 64                         # max font entries unpacked from one archive
 FORMATS = {"TrueType": "TrueType", "CFF": "OpenType (PostScript)", "Type 1": "Type 1", "PCF": "Bitmap", "BDF": "Bitmap"}
 SAMPLES = ["The quick brown fox jumps over the lazy dog", "Sphinx of black quartz, judge my vow", "Sunna flies out over the world each morning",
            "0123456789 £$€¥ &?!@#%"]
@@ -125,20 +131,64 @@ def same_file(a: Path, b: Path) -> bool:
         return False
 
 
+def _checked_font_path(raw: str) -> tuple:
+    """Validate an untrusted path chosen via the Open dialog or drop: regular, non-empty, supported type and bounded."""
+    text = QUrl(raw).toLocalFile() if raw.startswith("file:") else raw
+    if not text:
+        return None, "That file isn't there any more."
+    p = Path(text).expanduser()
+    try:
+        st = p.stat()
+    except OSError:
+        return None, "That file isn't there any more."
+    if not stat.S_ISREG(st.st_mode):
+        return None, "That isn't a regular file."
+    ext = p.suffix.lower()
+    if ext not in FONT_EXT and ext != ".zip":
+        return None, "That doesn't look like a font or font .zip."
+    if st.st_size == 0:
+        return None, "That file is empty."
+    limit = MAX_ZIP_BYTES if ext == ".zip" else MAX_FONT_BYTES
+    if st.st_size > limit:
+        return None, "That file is too large to be a font."
+    return p, ""
+
+
+def _safe_folder_name(stem: str) -> str:
+    """Turn a .zip stem into a single safe subfolder name under MINE (never '..' or path separators)."""
+    clean = re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip(".")
+    return clean[:80] or "fonts"
+
+
 def unpack_zip(path: Path, into: Path) -> list:
-    """Font files inside a .zip go into `into` (flattened, no paths from the archive are trusted). Returns them."""
-    got = []
+    """Font files inside a .zip go into `into` (flattened, no paths from the archive are trusted). Returns them.
+    Raises ValueError if the archive expands past the size limit (zip bomb protection)."""
+    got, total = [], 0
     with zipfile.ZipFile(path) as z:
         for info in z.infolist():
             name = Path(info.filename).name
             if info.is_dir() or "__MACOSX" in info.filename or name.startswith(".") or not name.lower().endswith(FONT_EXT):
                 continue
-            if info.file_size > 60 * 1024 * 1024:
-                continue
+            if len(got) >= MAX_ZIP_FILES:
+                break
             into.mkdir(parents=True, exist_ok=True)
             target = into / name
-            with z.open(info) as src, open(target, "wb") as dst:
-                shutil.copyfileobj(src, dst)
+            # Copy in bounded chunks rather than trusting the archive's declared file_size header.
+            written = 0
+            try:
+                with z.open(info) as src, open(target, "wb") as dst:
+                    while True:
+                        chunk = src.read(65536)
+                        if not chunk:
+                            break
+                        written += len(chunk)
+                        total += len(chunk)
+                        if written > MAX_FONT_BYTES or total > MAX_ZIP_UNPACKED:
+                            raise ValueError("That .zip is too large to unpack safely.")
+                        dst.write(chunk)
+            except BaseException:
+                target.unlink(missing_ok=True)
+                raise
             got.append(target)
     return got
 
@@ -291,43 +341,27 @@ class Fonts(QObject):
             QGuiApplication.clipboard().setText(name)
             self.said.emit(f"Copied “{name}”", False)
 
-    @Slot(result="QVariantList")
-    def fileChoices(self) -> list:
-        """Font files and font .zips in Downloads, Desktop and Documents, newest first."""
-        found = []
-        for folder in ("Downloads", "Desktop", "Documents"):
-            base = HOME / folder
-            if not base.is_dir():
-                continue
-            for root, dirs, files in os.walk(base):
-                dirs[:] = [d for d in dirs if not d.startswith(".")]
-                if root.count(os.sep) - str(base).count(os.sep) > 2:
-                    dirs[:] = []
-                for name in files:
-                    if name.lower().endswith(PICK_EXT):
-                        p = Path(root) / name
-                        try:
-                            found.append((p.stat().st_mtime, p))
-                        except OSError:
-                            pass
-        found.sort(reverse=True)
-        return [{"path": str(p), "name": p.name, "where": p.parent.name} for _, p in found[:60]]
-
     @Slot(str, result=str)
     def tryFile(self, path: str) -> str:
         """Load a font file (or the fonts in a .zip) just for this window, to look at before installing."""
-        p = Path(path.replace("file://", "")).expanduser()
-        if not p.is_file():
-            return "That file isn't there any more."
+        p, why = _checked_font_path(path)
+        if why:
+            return why
         files = [p]
         if p.suffix.lower() == ".zip":
-            scratch = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "huginn-fonts-try" / hashlib.sha1(str(p).encode()).hexdigest()[:10]
+            base = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()) / "huginn-fonts-try"
+            scratch = base / hashlib.sha1(str(p).encode()).hexdigest()[:10]
             shutil.rmtree(scratch, ignore_errors=True)
             try:
                 files = unpack_zip(p, scratch)
+            except ValueError as err:
+                shutil.rmtree(scratch, ignore_errors=True)
+                return str(err)
             except (OSError, zipfile.BadZipFile):
+                shutil.rmtree(scratch, ignore_errors=True)
                 return "That .zip couldn't be opened."
             if not files:
+                shutil.rmtree(scratch, ignore_errors=True)
                 return "There are no fonts in that .zip."
         fams, loaded = [], []
         for f in files:
@@ -357,21 +391,30 @@ class Fonts(QObject):
             self._trying = None
             self.changed.emit()
             return ""
-        p = Path(path.replace("file://", "")).expanduser()
-        if not p.is_file():
-            return "That file isn't there any more."
+        p, why = _checked_font_path(path)
+        if why:
+            return why
         MINE.mkdir(parents=True, exist_ok=True)
         if p.suffix.lower() == ".zip":
+            dest = MINE / _safe_folder_name(p.stem)
+            existed = dest.exists()
             try:
-                got = unpack_zip(p, MINE / p.stem)
+                got = unpack_zip(p, dest)
+            except ValueError as err:
+                if not existed:
+                    shutil.rmtree(dest, ignore_errors=True)
+                return str(err)
             except (OSError, zipfile.BadZipFile):
+                if not existed:
+                    shutil.rmtree(dest, ignore_errors=True)
                 return "That .zip couldn't be opened."
             good = [g for g in got if family_of_file(str(g))]
             for g in got:
                 if g not in good:
                     g.unlink(missing_ok=True)
             if not good:
-                shutil.rmtree(MINE / p.stem, ignore_errors=True)
+                if not existed:
+                    shutil.rmtree(dest, ignore_errors=True)
                 return "There are no fonts in that .zip."
             names = sorted({n for g in good for n in family_of_file(str(g))})
         else:
