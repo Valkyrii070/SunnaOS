@@ -26,6 +26,20 @@ Window {
     // network scan, each percent copied. The dock's islands and the steps being done blinked: the flicker seen on the
     // first installation.)
     readonly property var dockAnswers: Backend.answers.filter(function (a) { return a.id !== "ready" })
+    // ---- the keyboard. A step changes under the button that changed it, and the same button that says Continue says
+    // Erase and Install on the last step: so the keyboard never stays on it. It goes to the new step's heading, where
+    // Return does nothing, and Tab goes on from there.
+    property bool byKeys: false                // what's changing the step was pressed from the keyboard
+    property string keptRow: ""                // (PressRow: the row the keyboard was last on)
+    function move(from, act) { byKeys = from.activeFocus; act(); byKeys = false }
+    // Clicking through the steps quickly must not install: what installs answers only once the last look has been up for
+    // longer than it takes to press twice without meaning to (a double click is 400 ms)
+    readonly property int lookFirstMs: 700
+    property real readySince: 0
+    function install() { if (Date.now() - readySince > lookFirstMs) Backend.install() }
+    function offInstall() { goBtn.focus = false; orb.focus = false }
+    onStepIdChanged: { readySince = Date.now(); offInstall(); if (byKeys) heading.forceActiveFocus(Qt.TabFocusReason) }
+    onSetupChanged: offInstall()
     property string langFilter: ""
     property string layoutFilter: ""
     property string openWifi: ""
@@ -60,20 +74,20 @@ Window {
             Label { width: parent.width; text: sw.title; font.weight: Font.DemiBold; wrapMode: Text.WordWrap }
             Label { visible: sw.line !== ""; width: parent.width; text: sw.line; color: win.ink2; font.pixelSize: 12; wrapMode: Text.WordWrap } } }
     // a choice of one of several (the media formats, encryption, Windows' copy or link)
-    component Choice: Rectangle {
+    component Choice: Pressable {
         id: ch
         property string title: ""
         property string line: ""
         property bool on: false
         signal picked()
+        Accessible.role: Accessible.RadioButton; Accessible.checkable: true; Accessible.checked: on; onClicked: picked(); cursorShape: Qt.PointingHandCursor
         width: parent ? parent.width : 300; height: chCol.height + 22; radius: 13
-        color: on ? Qt.rgba(67 / 255, 217 / 255, 184 / 255, 0.13) : (chHit.containsMouse ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(1, 1, 1, 0.04))
+        color: on ? Qt.rgba(67 / 255, 217 / 255, 184 / 255, 0.13) : (hovered ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(1, 1, 1, 0.04))
         border.width: on ? 1.5 : 1; border.color: on ? win.teal : win.edge
         Rectangle { id: chDot; x: 13; y: 13; width: 18; height: 18; radius: 9; color: "transparent"; border.width: ch.on ? 5.5 : 1.5; border.color: ch.on ? win.teal : win.ink2 }
         Column { id: chCol; x: 42; y: 11; width: parent.width - 56; spacing: 2
             Label { width: parent.width; text: ch.title; font.weight: Font.DemiBold; wrapMode: Text.WordWrap }
-            Label { visible: ch.line !== ""; width: parent.width; text: ch.line; color: win.ink2; font.pixelSize: 12; wrapMode: Text.WordWrap } }
-        MouseArea { id: chHit; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: ch.picked() } }
+            Label { visible: ch.line !== ""; width: parent.width; text: ch.line; color: win.ink2; font.pixelSize: 12; wrapMode: Text.WordWrap } } }
     // a heading inside a step
     component Small: Label { font.pixelSize: 11; font.weight: Font.DemiBold; font.letterSpacing: 1.1; font.capitalization: Font.AllUppercase; color: win.ink2 }
 
@@ -89,15 +103,15 @@ Window {
                 Row { id: netRow; spacing: 6; anchors.verticalCenter: parent.verticalCenter
                     Glyph { name: Backend.wifi.wired ? "ethernet" : (Backend.wifi.connected ? "wifi" : "wifioff"); size: 14; anchors.verticalCenter: parent.verticalCenter }
                     Label { text: Backend.wifi.wired ? "Cable" : (Backend.wifi.connected || "Offline"); font.pixelSize: 13; anchors.verticalCenter: parent.verticalCenter } }
-                MouseArea { anchors.fill: parent; anchors.margins: -6; cursorShape: Qt.PointingHandCursor; onClicked: { Backend.goTo(win.indexOf("network")); Backend.refreshWifi() } } }
+                Pressable { id: netBtn; anchors.fill: parent; anchors.margins: -6; color: "transparent"; cursorShape: Qt.PointingHandCursor; name: "Internet: " + (Backend.wifi.wired ? "cable" : (Backend.wifi.connected || "offline"))
+                    onClicked: win.move(netBtn, function () { Backend.goTo(win.indexOf("network")); Backend.refreshWifi() }) } }
             Row { spacing: 6; anchors.verticalCenter: parent.verticalCenter; visible: Backend.check.some(function (r) { return r.key === "power" })
                 Glyph { name: "battery"; size: 14; anchors.verticalCenter: parent.verticalCenter }
                 Label { font.pixelSize: 13; anchors.verticalCenter: parent.verticalCenter
                     text: { var r = Backend.check.filter(function (x) { return x.key === "power" })[0]; return r ? (r.state === "ok" ? "Plugged in" : "On battery") : "" } } }
-            Rectangle { objectName: "accessButton"; width: 26; height: 26; radius: 13; anchors.verticalCenter: parent.verticalCenter
+            Pressable { objectName: "accessButton"; name: "Help seeing, hearing and typing"; onClicked: win.showAccess = !win.showAccess; cursorShape: Qt.PointingHandCursor; width: 26; height: 26; radius: 13; anchors.verticalCenter: parent.verticalCenter
                 color: win.showAccess ? Qt.rgba(67 / 255, 217 / 255, 184 / 255, 0.25) : "transparent"
-                Glyph { anchors.centerIn: parent; name: "user"; size: 15 }
-                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: win.showAccess = !win.showAccess } } } }
+                Glyph { anchors.centerIn: parent; name: "user"; size: 15 } } } }
     // help seeing, hearing and typing, from the top bar at any step
     Rectangle { id: accessPanel; objectName: "accessPanel"; visible: win.showAccess; z: 30; anchors { right: parent.right; rightMargin: 12 } y: 54; width: 330
         height: accCol.height + 26; radius: 18; color: win.glassC; border.width: 1; border.color: win.edge
@@ -142,7 +156,9 @@ Window {
             Label { id: stepNo; visible: win.stepId !== "welcome"; text: win.stepId === "ready" ? "Last look" : "Step " + Backend.step + " of " + (Backend.steps.length - 2)
                 font.pixelSize: 12; font.weight: Font.DemiBold; font.letterSpacing: 1; font.capitalization: Font.AllUppercase; color: win.teal }
             Label { id: heading; objectName: "heading"; anchors { top: stepNo.visible ? stepNo.bottom : (brandLogo.visible ? brandLogo.bottom : parent.top); topMargin: brandLogo.visible ? 12 : 6 }
-                text: page.headings[win.stepId][0]; font.pixelSize: 30; font.weight: Font.Light }
+                text: page.headings[win.stepId][0]; font.pixelSize: 30; font.weight: Font.Light
+                Accessible.role: Accessible.Heading; Accessible.name: text + ". " + page.headings[win.stepId][1]; Accessible.focusable: true
+                Rectangle { visible: heading.activeFocus; anchors.fill: parent; anchors.margins: -4; radius: 8; color: "transparent"; border.width: 2; border.color: win.teal } }
             Label { id: subheading; anchors { top: heading.bottom; topMargin: 4 } width: parent.width; text: page.headings[win.stepId][1]; color: win.ink2; font.pixelSize: 14; wrapMode: Text.WordWrap }
             Item { id: body; anchors { top: subheading.bottom; topMargin: 20; left: parent.left; right: parent.right; bottom: parent.bottom }
 
@@ -153,22 +169,23 @@ Window {
                         TextBox { id: langSearch; width: parent.width; placeholder: "Search languages"; onEdited: win.langFilter = text.toLowerCase() }
                         Rectangle { anchors { top: langSearch.bottom; topMargin: 10; left: parent.left; right: parent.right; bottom: parent.bottom }
                             radius: 14; color: Qt.rgba(0, 0, 0, 0.22); border.width: 1; border.color: win.edge; clip: true
-                            ListView { id: langList; anchors.fill: parent; anchors.margins: 6; spacing: 2; clip: true
+                            PressList { id: langList; chosen: model.findIndex(function (l) { return l.id === Backend.language }); anchors.fill: parent; anchors.margins: 6; spacing: 2; clip: true
                                 Connections { target: Backend; function onLangChanged() { var i = langList.model.findIndex(function (l) { return l.id === Backend.language }); if (i >= 0) langList.positionViewAtIndex(i, ListView.Contain) } }
                                 model: Backend.languages.filter(function (l) { return !win.langFilter || l.label.toLowerCase().indexOf(win.langFilter) >= 0 || l.id.toLowerCase().indexOf(win.langFilter) >= 0 })
-                                delegate: Rectangle { required property var modelData; width: langList.width; height: 36; radius: 10
+                                delegate: PressRow { required property var modelData; width: langList.width; height: 36; radius: 10; rowKey: "lang:" + modelData.id; activeFocusOnTab: false
+                                    Accessible.role: Accessible.RadioButton; Accessible.checkable: true; Accessible.checked: modelData.id === Backend.language; onClicked: Backend.setLanguage(modelData.id)
                                     objectName: "lang-" + modelData.id
-                                    color: modelData.id === Backend.language ? Qt.rgba(67 / 255, 217 / 255, 184 / 255, 0.22) : (lh.containsMouse ? Qt.rgba(1, 1, 1, 0.07) : "transparent")
+                                    color: modelData.id === Backend.language ? Qt.rgba(67 / 255, 217 / 255, 184 / 255, 0.22) : (hovered ? Qt.rgba(1, 1, 1, 0.07) : "transparent")
                                     border.width: modelData.id === Backend.language ? 1 : 0; border.color: win.teal
-                                    Label { x: 14; anchors.verticalCenter: parent.verticalCenter; text: modelData.label; font.weight: modelData.id === Backend.language ? Font.DemiBold : Font.Normal }
-                                    MouseArea { id: lh; anchors.fill: parent; hoverEnabled: true; onClicked: Backend.setLanguage(modelData.id) } } } } }
+                                    Label { x: 14; anchors.verticalCenter: parent.verticalCenter; text: modelData.label; font.weight: modelData.id === Backend.language ? Font.DemiBold : Font.Normal } } } } }
                     Column { x: langBox.width + 22; width: parent.width - x; spacing: welcomePage.tight ? 8 : 12
                         Repeater { model: [{ id: "try", glyph: "eye", title: "Try it first", line: "Use Sunna from this drive. Nothing on the computer changes. Install whenever you like, from the dock." },
                                            { id: "install", glyph: "download", title: "Install Sunna OS", line: "About nine short questions, then it puts itself in place while you wait or keep trying it." }]
-                            Rectangle { required property var modelData
-                                objectName: "choose-" + modelData.id
+                            Pressable { id: choose; required property var modelData
+                                objectName: "choose-" + modelData.id; name: modelData.title + ". " + modelData.line; cursorShape: Qt.PointingHandCursor
+                                onClicked: modelData.id === "try" ? Qt.quit() : win.move(choose, function () { Backend.next() })
                                 width: parent.width; height: welcomePage.tight ? 74 : 92; radius: 18
-                                color: modelData.id === "install" ? Qt.rgba(67 / 255, 217 / 255, 184 / 255, wc.containsMouse ? 0.24 : 0.15) : (wc.containsMouse ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(1, 1, 1, 0.04))
+                                color: modelData.id === "install" ? Qt.rgba(67 / 255, 217 / 255, 184 / 255, hovered ? 0.24 : 0.15) : (hovered ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(1, 1, 1, 0.04))
                                 border.width: modelData.id === "install" ? 1.5 : 1; border.color: modelData.id === "install" ? win.teal : win.edge
                                 Row { x: 16; anchors.verticalCenter: parent.verticalCenter; spacing: 14
                                     Rectangle { width: 44; height: 44; radius: 14; anchors.verticalCenter: parent.verticalCenter
@@ -176,22 +193,20 @@ Window {
                                         Glyph { anchors.centerIn: parent; name: modelData.glyph; size: 22; ink: modelData.id === "install" ? "#06231D" : Theme.t.icon } }
                                     Column { width: parent.parent.width - 96; anchors.verticalCenter: parent.verticalCenter; spacing: 3
                                         Label { text: modelData.title; font.pixelSize: 16; font.weight: Font.DemiBold }
-                                        Label { width: parent.width; text: modelData.line; color: win.ink2; wrapMode: Text.WordWrap; font.pixelSize: 12 } } }
-                                MouseArea { id: wc; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                    onClicked: modelData.id === "try" ? Qt.quit() : Backend.next() } } }
+                                        Label { width: parent.width; text: modelData.line; color: win.ink2; wrapMode: Text.WordWrap; font.pixelSize: 12 } } } } }
                         Rectangle { width: parent.width; height: helpCol.height + 24; radius: 16; color: Qt.rgba(0, 0, 0, 0.2); border.width: 1; border.color: win.edge
                             Column { id: helpCol; x: 14; y: 12; width: parent.width - 28; spacing: 6
                                 Label { text: "Help seeing, hearing and typing, before anything else"; font.weight: Font.DemiBold }
                                 Label { visible: !welcomePage.tight; text: "Stays on in Sunna once it's installed"; color: win.ink2; font.pixelSize: 12 }
                                 Flow { objectName: "helpChips"; width: parent.width; spacing: 6; topPadding: 4
                                     Repeater { model: [["reader", "Read the screen aloud"], ["bigger", "Everything bigger"], ["contrast", "Stronger contrast"], ["motion", "Less motion"], ["osk", "On-screen keyboard"]]
-                                        Rectangle { required property var modelData
+                                        Pressable { required property var modelData; name: modelData[1]; cursorShape: Qt.PointingHandCursor
+                                            Accessible.role: Accessible.CheckBox; Accessible.checkable: true; Accessible.checked: on; onClicked: Backend.setAccess(modelData[0], !on); onDoubleClicked: clicked()
                                             visible: (modelData[0] !== "reader" || win.acc.hasReader) && (modelData[0] !== "osk" || win.acc.hasOsk)
                                             readonly property bool on: !!win.acc[modelData[0]]
                                             width: chipL.width + 24; height: 30; radius: 15
                                             color: on ? Qt.rgba(67 / 255, 217 / 255, 184 / 255, 0.2) : Qt.rgba(1, 1, 1, 0.07); border.width: 1; border.color: on ? win.teal : win.edge
-                                            Label { id: chipL; anchors.centerIn: parent; text: modelData[1] + (parent.on ? " · on" : ""); font.pixelSize: 12 }
-                                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Backend.setAccess(modelData[0], !parent.on) } } } }
+                                            Label { id: chipL; anchors.centerIn: parent; text: modelData[1] + (parent.on ? " · on" : ""); font.pixelSize: 12 } } } }
                                 Label { width: parent.width; wrapMode: Text.WordWrap; color: win.ink2; font.pixelSize: 11
                                     text: "Can't see this? Press Super + Alt + S at any point to hear it read out. Keyboard layout: " + Backend.layoutLabel } } } }
                 }
@@ -201,18 +216,18 @@ Window {
                     TextBox { id: laySearch; width: parent.width; placeholder: "Search layouts"; onEdited: win.layoutFilter = text.toLowerCase() }
                     Rectangle { anchors { top: laySearch.bottom; topMargin: 10; left: parent.left; right: parent.right; bottom: tryIt.top; bottomMargin: 16 }
                         radius: 14; color: Theme.t.group; border.width: 1; border.color: Theme.t.islandLine; clip: true
-                        ListView { id: layList; anchors.fill: parent; anchors.margins: 6; spacing: 2; clip: true
+                        PressList { id: layList; chosen: model.findIndex(function (l) { return l.id === Backend.layout }); anchors.fill: parent; anchors.margins: 6; spacing: 2; clip: true
                             model: Backend.layouts.filter(function (l) { return !win.layoutFilter || l.label.toLowerCase().indexOf(win.layoutFilter) >= 0 || l.id === win.layoutFilter })
                             function showChosen() { var i = model.findIndex(function (l) { return l.id === Backend.layout }); if (i >= 0) positionViewAtIndex(i, ListView.Center) }
                             onVisibleChanged: if (visible) Qt.callLater(showChosen)
                             onHeightChanged: if (visible) Qt.callLater(showChosen)
-                            delegate: Rectangle { required property var modelData; width: layList.width; height: 36; radius: 10
-                                color: modelData.id === Backend.layout ? Theme.t.accent : (kh.containsMouse ? Theme.t.hover : "transparent")
+                            delegate: PressRow { required property var modelData; width: layList.width; height: 36; radius: 10; rowKey: "layout:" + modelData.id; activeFocusOnTab: false
+                                Accessible.role: Accessible.RadioButton; Accessible.checkable: true; Accessible.checked: modelData.id === Backend.layout; onClicked: Backend.setLayout(modelData.id)
+                                color: modelData.id === Backend.layout ? Theme.t.accent : (hovered ? Theme.t.hover : "transparent")
                                 Label { x: 14; anchors.verticalCenter: parent.verticalCenter; text: modelData.label; color: modelData.id === Backend.layout ? Theme.t.onAccent : Theme.t.text
                                     font.weight: modelData.id === Backend.layout ? Font.DemiBold : Font.Normal }
                                 Label { anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter } text: modelData.id; font.family: Theme.t.fontMono; font.pixelSize: 11
-                                    color: modelData.id === Backend.layout ? Theme.t.onAccent : Theme.t.text_secondary }
-                                MouseArea { id: kh; anchors.fill: parent; hoverEnabled: true; onClicked: Backend.setLayout(modelData.id) } } } }
+                                    color: modelData.id === Backend.layout ? Theme.t.onAccent : Theme.t.text_secondary } } } }
                     Column { id: tryIt; anchors.bottom: parent.bottom; width: parent.width; spacing: 6
                         Label { text: "Try it"; secondary: true; font.pixelSize: 12 }
                         TextBox { objectName: "tryKeys"; width: parent.width; placeholder: "Type here: æøå, äöü, @, € and the rest" } }
@@ -244,14 +259,15 @@ Window {
                                             objectName: "wifi-" + modelData.ssid
                                             readonly property bool open: win.openWifi === modelData.ssid
                                             height: open ? 92 : 40
-                                            color: wh.containsMouse || open ? Theme.t.hover : "transparent"
+                                            color: wh.hovered || open ? Theme.t.hover : "transparent"
                                             Behavior on height { NumberAnimation { duration: 140 } }
                                             Row { x: 12; y: 8; spacing: 12
                                                 Glyph { name: "wifi"; size: 18; opacity: 0.35 + modelData.signal / 150; anchors.verticalCenter: parent.verticalCenter }
                                                 Label { text: modelData.ssid; anchors.verticalCenter: parent.verticalCenter; font.weight: modelData.ssid === Backend.wifi.connected ? Font.DemiBold : Font.Normal }
                                                 Glyph { visible: modelData.secure; name: "lock"; size: 13; opacity: 0.6; anchors.verticalCenter: parent.verticalCenter } }
                                             Label { visible: modelData.ssid === Backend.wifi.connected; anchors { right: parent.right; rightMargin: 14; top: parent.top; topMargin: 11 } text: "Connected"; color: Theme.t.accent; font.pixelSize: 12 }
-                                            MouseArea { id: wh; width: parent.width; height: 40; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                            PressRow { id: wh; width: parent.width; height: 40; radius: 10; color: "transparent"; scale: 1; cursorShape: Qt.PointingHandCursor; rowKey: "wifi:" + modelData.ssid
+                                                name: modelData.ssid + (modelData.ssid === Backend.wifi.connected ? ", connected" : modelData.secure ? ", asks for a password" : ", open")
                                                 onClicked: { if (modelData.ssid === Backend.wifi.connected) return
                                                     if (modelData.secure) { win.openWifi = parent.open ? "" : modelData.ssid; if (win.openWifi) Qt.callLater(function () { wifiPass.focusIn() }) }
                                                     else Backend.connectWifi(modelData.ssid, "") } }
@@ -339,22 +355,30 @@ Window {
                     // a choice that opens more below it (beside Windows' slider, the partitions) scrolls it into view
                     readonly property string seen: Backend.mode + "/" + Backend.shrink.state
                     onSeenChanged: if (visible && (Backend.mode === "shrink" || Backend.mode === "manual")) diskReveal.restart()
-                    Timer { id: diskReveal; interval: 60; onTriggered: { var end = Math.max(0, diskFlick.contentHeight - diskFlick.height); if (diskFlick.contentY < end) diskScroll.to = end, diskScroll.restart() } }
-                    NumberAnimation { id: diskScroll; target: diskFlick; property: "contentY"; duration: 260; easing.type: Easing.OutCubic }
+                    readonly property real furthest: Math.max(0, contentHeight - height)      // as far as it can scroll
+                    Timer { id: diskReveal; interval: 60
+                        onTriggered: if (diskFlick.contentY < diskFlick.furthest) { diskScroll.to = diskFlick.furthest; diskScroll.restart() } }
+                    NumberAnimation { id: diskScroll; target: diskFlick; property: "contentY"; duration: 260; easing.type: Easing.OutCubic
+                        onFinished: diskFlick.comeBack() }
+                    // another disk or way can make the page shorter while it scrolls: it stayed past its end, with the disks out of sight
+                    onFurthestChanged: comeBack()
+                    function comeBack() { if (contentY > furthest) { diskScroll.stop(); contentY = furthest } }
                     Column { id: diskCol; width: parent.width; spacing: 14
                         // the disks, when there's more than one
                         Flow { visible: Backend.disks.length > 1; width: parent.width; spacing: 8
                             Repeater { model: Backend.disks.length
-                                Rectangle { required property int index; readonly property var modelData: Backend.disks[index] || ({})
+                                Pressable { required property int index; readonly property var modelData: Backend.disks[index] || ({})
+                                    name: modelData.model + ", " + modelData.sizeText; Accessible.role: Accessible.RadioButton; Accessible.checkable: true; Accessible.checked: modelData.path === Backend.disk
+                                    cursorShape: Qt.PointingHandCursor; onClicked: Backend.setDisk(modelData.path)
                                     objectName: "disk-" + modelData.path
                                     width: dRow.width + 26; height: 40; radius: 12
-                                    color: modelData.path === Backend.disk ? Qt.alpha(Theme.t.accent, 0.2) : (dh.containsMouse ? Theme.t.hover : Theme.t.group)
+                                    color: modelData.path === Backend.disk ? Qt.alpha(Theme.t.accent, 0.2) : (hovered ? Theme.t.hover : Theme.t.group)
                                     border.width: 1; border.color: modelData.path === Backend.disk ? Theme.t.accent : Theme.t.islandLine
                                     Row { id: dRow; anchors.centerIn: parent; spacing: 8
                                         Glyph { name: modelData.removable ? "download" : "disc"; size: 16; anchors.verticalCenter: parent.verticalCenter }
                                         Label { text: modelData.model; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
                                         Label { text: modelData.sizeText; secondary: true; anchors.verticalCenter: parent.verticalCenter } }
-                                    MouseArea { id: dh; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: Backend.setDisk(modelData.path) } } } }
+                                } } }
                         Label { visible: Backend.disks.length === 0; text: "No disk was found to put Sunna OS on."; color: Theme.t.danger }
                         // the disk as it will be: a bar of what's on it, with Huginn OS where it would go
                         Column { visible: !!Backend.chosenDisk.path; width: parent.width; spacing: 6
@@ -393,14 +417,15 @@ Window {
                                           : Backend.chosenDisk.freeText + " of free space. What's already on the disk stays as it is.",
                                       ok: (Backend.chosenDisk.freeBytes || 0) >= 20e9 },
                                     { id: "manual", glyph: "sliders", title: "Choose partitions myself", line: "For people who've already made room: pick the partition for Sunna OS.", ok: true }]
-                            Rectangle { required property var modelData
-                                objectName: "mode-" + modelData.id
+                            Pressable { required property var modelData
+                                objectName: "mode-" + modelData.id; name: modelData.title + ". " + modelData.line; Accessible.role: Accessible.RadioButton; Accessible.checkable: true; Accessible.checked: on
+                                enabled: modelData.ok; cursorShape: Qt.PointingHandCursor; onClicked: Backend.setMode(modelData.id)
                                 readonly property bool on: Backend.mode === modelData.id
                                 // an empty disk: "use the free space" would be the same as erasing it
                                 visible: !(modelData.id === "free" && !(Backend.chosenDisk.parts && Backend.chosenDisk.parts.length)) && modelData.show !== false
                                         && !(modelData.id === "free" && !Backend.chosenDisk.freeBytes && !!Backend.chosenDisk.shrinkPart)
                                 width: diskCol.width; height: 64; radius: 16; opacity: modelData.ok ? 1 : 0.5
-                                color: on ? Qt.alpha(Theme.t.accent, 0.16) : (mh.containsMouse ? Theme.t.hover : Theme.t.group)
+                                color: on ? Qt.alpha(Theme.t.accent, 0.16) : (hovered ? Theme.t.hover : Theme.t.group)
                                 border.width: 1; border.color: on ? Theme.t.accent : Theme.t.islandLine
                                 Row { x: 16; anchors.verticalCenter: parent.verticalCenter; spacing: 14
                                     Rectangle { width: 20; height: 20; radius: 10; anchors.verticalCenter: parent.verticalCenter; color: "transparent"; border.width: parent.parent.on ? 6 : 1.5; border.color: parent.parent.on ? Theme.t.accent : Theme.t.separator }
@@ -408,7 +433,7 @@ Window {
                                     Column { anchors.verticalCenter: parent.verticalCenter; spacing: 2; width: diskCol.width - 110
                                         Label { text: modelData.title; font.weight: Font.DemiBold }
                                         Label { width: parent.width; text: modelData.line; secondary: true; font.pixelSize: 12; elide: Text.ElideRight } } }
-                                MouseArea { id: mh; anchors.fill: parent; hoverEnabled: true; enabled: modelData.ok; cursorShape: Qt.PointingHandCursor; onClicked: Backend.setMode(modelData.id) } } }
+                            } }
                         // beside Windows: how much room it gives
                         Rectangle { objectName: "shrinkBox"; visible: Backend.mode === "shrink"; width: parent.width; height: shrinkCol.height + 28; radius: 16; color: Theme.t.group; border.width: 1; border.color: Theme.t.islandLine
                             Column { id: shrinkCol; x: 16; y: 14; width: parent.width - 32; spacing: 12
@@ -417,7 +442,12 @@ Window {
                                 Row { visible: Backend.shrink.state === "ok"; width: parent.width
                                     Label { width: parent.width / 2; text: (Backend.chosenDisk.shrinkLabel || "Windows") + " keeps " + Backend.shrink.windowsText; font.weight: Font.DemiBold }
                                     Label { width: parent.width / 2; horizontalAlignment: Text.AlignRight; text: "Sunna OS gets " + Backend.shrink.huginnText; font.weight: Font.DemiBold; color: Theme.t.accent } }
-                                Item { objectName: "shrinkSlider"; visible: Backend.shrink.state === "ok"; width: parent.width; height: 28
+                                Item { id: shrinkSlider; objectName: "shrinkSlider"; visible: Backend.shrink.state === "ok"; width: parent.width; height: 28
+                                    activeFocusOnTab: true
+                                    Accessible.role: Accessible.Slider; Accessible.name: "Sunna OS gets " + Backend.shrink.huginnText + ", " + (Backend.chosenDisk.shrinkLabel || "Windows") + " keeps " + Backend.shrink.windowsText; Accessible.focusable: true
+                                    Keys.onLeftPressed: Backend.setShare(Math.min(1, Backend.shrink.share + 0.05))
+                                    Keys.onRightPressed: Backend.setShare(Math.max(0, Backend.shrink.share - 0.05))
+                                    Rectangle { visible: shrinkSlider.activeFocus; anchors.fill: parent; anchors.margins: -4; radius: 10; color: "transparent"; border.width: 2; border.color: win.teal }
                                     Rectangle { anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 8; radius: 4; color: "#2F6FDB" }
                                     Rectangle { anchors.verticalCenter: parent.verticalCenter; anchors.right: parent.right; width: parent.width * Backend.shrink.share; height: 8; radius: 4; color: Theme.t.accent }
                                     Rectangle { x: parent.width * (1 - Backend.shrink.share) - width / 2; anchors.verticalCenter: parent.verticalCenter; width: 24; height: 24; radius: 12; color: "white"; border.width: 1; border.color: Theme.t.islandLine }
@@ -470,11 +500,12 @@ Window {
                                         Label { anchors { right: parent.right; verticalCenter: parent.verticalCenter } text: (grp.g.apps || []).length > 1 ? grp.g.count : ""; color: grp.g.on ? win.teal : win.ink2; font.pixelSize: 12 } }
                                     Flow { visible: (grp.g.apps || []).length > 1; width: parent.width; spacing: 6
                                         Repeater { model: (grp.g.apps || []).length
-                                            Rectangle { required property int index; readonly property var a: (grp.g.apps || [])[index] || ({})
+                                            Pressable { required property int index; name: a.name || ""; Accessible.role: Accessible.CheckBox; Accessible.checkable: true; Accessible.checked: !!a.on; cursorShape: Qt.PointingHandCursor
+                                                onClicked: Backend.setApp("app", a.key); onDoubleClicked: clicked()
+                                                readonly property var a: (grp.g.apps || [])[index] || ({})
                                                 objectName: "keep-" + a.key; width: kpL.width + 24; height: 30; radius: 15
                                                 color: a.on ? Qt.rgba(67 / 255, 217 / 255, 184 / 255, 0.2) : Qt.rgba(1, 1, 1, 0.07); border.width: 1; border.color: a.on ? win.teal : win.edge
-                                                Label { id: kpL; anchors.centerIn: parent; text: (parent.a.on ? "✓ " : "+ ") + parent.a.name; font.pixelSize: 12; opacity: parent.a.on ? 1 : 0.75 }
-                                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Backend.setApp("app", parent.a.key) } } } } } } }
+                                                Label { id: kpL; anchors.centerIn: parent; text: (parent.a.on ? "✓ " : "+ ") + parent.a.name; font.pixelSize: 12; opacity: parent.a.on ? 1 : 0.75 } } } } } } }
                         Label { objectName: "leftOutNote"; visible: (Backend.apps.leftOut || []).length > 0; width: appCol.width; wrapMode: Text.WordWrap; color: win.ink2; font.pixelSize: 12
                             text: "Left out: " + (Backend.apps.leftOut || []).join(", ") + ". They won't be in the launcher, and what only they use isn't installed. The App Store (Your apps) adds any of them back." }
                         Rectangle { width: appCol.width; height: gdev.height + 20; radius: 13; color: Qt.rgba(1, 1, 1, 0.04); border.width: 1; border.color: Backend.apps.gamedev ? win.teal : win.edge
@@ -497,10 +528,10 @@ Window {
                                     Btn { text: "Add all " + (Backend.apps.windowsApps || []).length; onClicked: Backend.setApp("allWindowsApps", true) } }
                                 Flow { width: parent.width; spacing: 6
                                     Repeater { model: Backend.apps.windowsApps || []
-                                        Rectangle { required property var modelData; width: waL.width + 24; height: 30; radius: 15
+                                        Pressable { required property var modelData; width: waL.width + 24; height: 30; radius: 15; name: modelData.name; Accessible.role: Accessible.CheckBox; Accessible.checkable: true; Accessible.checked: !!modelData.on
+                                            cursorShape: Qt.PointingHandCursor; onClicked: Backend.setApp("windowsApp", modelData.key)
                                             color: modelData.on ? Qt.rgba(67 / 255, 217 / 255, 184 / 255, 0.2) : Qt.rgba(1, 1, 1, 0.07); border.width: 1; border.color: modelData.on ? win.teal : win.edge
-                                            Label { id: waL; anchors.centerIn: parent; text: (modelData.on ? "✓ " : "+ ") + modelData.name; font.pixelSize: 12 }
-                                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Backend.setApp("windowsApp", modelData.key) } } } } } } }
+                                            Label { id: waL; anchors.centerIn: parent; text: (modelData.on ? "✓ " : "+ ") + modelData.name; font.pixelSize: 12 } } } } } } }
                 }
 
                 // ---------------------------------------------------- your things from Windows
@@ -515,14 +546,14 @@ Window {
                             text: "Found " + Backend.windows.user + "'s account. " + (Backend.windows.sizeText ? Backend.windows.sizeText + " to bring" : "") + (Backend.windows.counted ? "" : " (still counting: there's more)") }
                         Grid { visible: Backend.windows.state === "ok" && !Backend.windows.skip; columns: 2; columnSpacing: 10; rowSpacing: 8; width: parent.width
                             Repeater { model: Backend.windows.folders || []
-                                Rectangle { required property var modelData; width: (wCol.width - 10) / 2; height: 54; radius: 13
+                                Pressable { required property var modelData; width: (wCol.width - 10) / 2; height: 54; radius: 13; name: modelData.name; Accessible.role: Accessible.CheckBox; Accessible.checkable: true; Accessible.checked: !!modelData.on
+                                    cursorShape: Qt.PointingHandCursor; onClicked: Backend.setBring("folder", modelData.key)
                                     color: modelData.on ? Qt.rgba(67 / 255, 217 / 255, 184 / 255, 0.12) : Qt.rgba(1, 1, 1, 0.04); border.width: modelData.on ? 1.5 : 1; border.color: modelData.on ? win.teal : win.edge
                                     Rectangle { x: 13; anchors.verticalCenter: parent.verticalCenter; width: 18; height: 18; radius: 5; color: parent.modelData.on ? win.teal : "transparent"; border.width: 1.5; border.color: parent.modelData.on ? win.teal : win.ink2
                                         Label { anchors.centerIn: parent; visible: parent.parent.modelData.on; text: "✓"; color: "#06231D"; font.pixelSize: 11; font.weight: Font.Bold } }
                                     Column { x: 42; anchors.verticalCenter: parent.verticalCenter; spacing: 1
                                         Label { text: modelData.name; font.weight: Font.DemiBold }
-                                        Label { text: modelData.files + (modelData.files === 1 ? " file" : " files") + (modelData.sizeText ? " · " + modelData.sizeText : ""); color: win.ink2; font.pixelSize: 12 } }
-                                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Backend.setBring("folder", modelData.key) } } } }
+                                        Label { text: modelData.files + (modelData.files === 1 ? " file" : " files") + (modelData.sizeText ? " · " + modelData.sizeText : ""); color: win.ink2; font.pixelSize: 12 } } } } }
                         Small { visible: Backend.windows.state === "ok" && !Backend.windows.skip; text: "How"; topPadding: 4 }
                         Row { visible: Backend.windows.state === "ok" && !Backend.windows.skip; width: parent.width; spacing: 10
                             Choice { width: (parent.width - 10) / 2; title: "Copy"; line: "After Sunna's first start, in the background, so installing isn't any slower. Nothing is overwritten."
@@ -592,14 +623,15 @@ Window {
                         onAccepted: if (zoneList.count > 0) { var it = zoneList.itemAtIndex(0); if (it) Backend.setZone(it.zid) } }
                     Rectangle { anchors { top: zoneSearch.bottom; topMargin: 10; left: parent.left; right: parent.right; bottom: parent.bottom }
                         radius: 14; color: Theme.t.group; border.width: 1; border.color: Theme.t.islandLine; clip: true
-                        ListView { id: zoneList; objectName: "zoneList"; anchors.fill: parent; anchors.margins: 6; spacing: 2; clip: true; reuseItems: true
+                        PressList { id: zoneList; objectName: "zoneList"; anchors.fill: parent; anchors.margins: 6; spacing: 2; clip: true; reuseItems: true
                             model: Backend.zoneModel
                             boundsBehavior: Flickable.StopAtBounds
                             section.property: "group"
                             section.delegate: Item { required property string section; width: zoneList.width; height: 28
                                 Label { x: 14; anchors { bottom: parent.bottom; bottomMargin: 5 } text: section; secondary: true; font.pixelSize: 11
                                     font.weight: Font.DemiBold; font.capitalization: Font.AllUppercase; font.letterSpacing: 0.6 } }
-                            delegate: Rectangle { id: zrow
+                            delegate: PressRow { id: zrow
+                                name: city + ", " + place + ", " + clock; Accessible.role: Accessible.RadioButton; Accessible.checkable: true; Accessible.checked: chosen; activeFocusOnTab: false; onClicked: Backend.setZone(zid)
                                 required property string zid
                                 required property string city
                                 required property string place
@@ -608,15 +640,14 @@ Window {
                                 readonly property bool chosen: zid === Backend.zone
                                 width: zoneList.width; height: 38; radius: 10
                                 objectName: "zone-" + zid
-                                color: chosen ? Theme.t.accent : (zh.containsMouse ? Theme.t.hover : "transparent")
+                                color: chosen ? Theme.t.accent : (hovered ? Theme.t.hover : "transparent")
                                 Label { id: zc; x: 14; anchors.verticalCenter: parent.verticalCenter; text: zrow.city
                                     color: zrow.chosen ? Theme.t.onAccent : Theme.t.text; font.weight: zrow.chosen ? Font.DemiBold : Font.Normal }
                                 Label { anchors { left: zc.right; leftMargin: 10; right: zt.left; rightMargin: 12; verticalCenter: parent.verticalCenter }
                                     text: zrow.place; elide: Text.ElideRight; font.pixelSize: 12; color: zrow.chosen ? Theme.t.onAccent : Theme.t.text_secondary }
                                 Label { id: zt; anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
                                     text: zrow.clock + (zrow.offset ? "   " + zrow.offset : ""); font.pixelSize: 12
-                                    color: zrow.chosen ? Theme.t.onAccent : Theme.t.text_secondary }
-                                MouseArea { id: zh; anchors.fill: parent; hoverEnabled: true; onClicked: Backend.setZone(zrow.zid) } }
+                                    color: zrow.chosen ? Theme.t.onAccent : Theme.t.text_secondary } }
                             Label { anchors.centerIn: parent; visible: zoneList.count === 0; text: "No time zone matches that. Try the city's country, or its offset (UTC+1)."
                                 secondary: true; width: parent.width - 40; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter } } }
                 }
@@ -684,21 +715,21 @@ Window {
         Label { objectName: "problem"; visible: win.stepId !== "welcome" && Backend.problem !== ""; anchors { left: parent.left; leftMargin: 34; bottom: parent.bottom; bottomMargin: 30 }
             width: parent.width - 34 - 300; elide: Text.ElideRight; text: Backend.problem; color: win.ink2; font.pixelSize: 12 }
         Row { visible: win.stepId !== "welcome"; anchors { right: parent.right; rightMargin: 24; bottom: parent.bottom; bottomMargin: 18 } spacing: 10
-            Rectangle { objectName: "back"; width: 92; height: 40; radius: 20; color: backHit.containsMouse ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(1, 1, 1, 0.06); border.width: 1; border.color: win.edge
-                Label { anchors.centerIn: parent; text: "Back" }
-                MouseArea { id: backHit; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: Backend.back() } }
-            Rectangle { objectName: "skip"; visible: win.stepId === "network" && !Backend.online; width: skL.width + 40; height: 40; radius: 20
-                color: skHit.containsMouse ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(1, 1, 1, 0.06); border.width: 1; border.color: win.edge
-                Label { id: skL; anchors.centerIn: parent; text: "Skip for now" }
-                MouseArea { id: skHit; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: Backend.skipNetwork() } }
-            Rectangle { id: goBtn; objectName: "continue"; width: goL.width + 48; height: 40; radius: 20
+            Pressable { id: backBtn; objectName: "back"; width: 92; height: 40; radius: 20; cursorShape: Qt.PointingHandCursor; onClicked: win.move(backBtn, function () { Backend.back() })
+                color: hovered ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(1, 1, 1, 0.06); border.width: 1; border.color: win.edge
+                Label { anchors.centerIn: parent; text: "Back" } }
+            Pressable { id: skipBtn; objectName: "skip"; cursorShape: Qt.PointingHandCursor; onClicked: win.move(skipBtn, function () { Backend.skipNetwork() }); visible: win.stepId === "network" && !Backend.online; width: skL.width + 40; height: 40; radius: 20
+                color: hovered ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(1, 1, 1, 0.06); border.width: 1; border.color: win.edge
+                Label { id: skL; anchors.centerIn: parent; text: "Skip for now" } }
+            Pressable { id: goBtn; objectName: "continue"; cursorShape: Qt.PointingHandCursor
+                onClicked: win.move(goBtn, function () { goBtn.last ? win.install() : Backend.next() })
+                width: goL.width + 48; height: 40; radius: 20
                 readonly property bool last: win.stepId === "ready"
                 readonly property bool wipe: last && Backend.mode === "erase"
                 gradient: Gradient { orientation: Gradient.Horizontal; GradientStop { position: 0; color: goBtn.wipe ? "#FF8A65" : "#3DD6B5" } GradientStop { position: 1; color: goBtn.wipe ? "#FFB07A" : "#7BD8F0" } }
                 opacity: Backend.problem === "" ? 1 : 0.6
                 Label { id: goL; anchors.centerIn: parent; color: "#06231D"; font.weight: Font.DemiBold
-                    text: parent.last ? (Backend.mode === "erase" ? "Erase and Install" : "Install") : "Continue" }
-                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: parent.last ? Backend.install() : Backend.next() } } }
+                    text: parent.last ? (Backend.mode === "erase" ? "Erase and Install" : "Install") : "Continue" } } }
     }
 
     // ================================================================ the dock: every step an island, the orb installs
@@ -716,7 +747,7 @@ Window {
                         Behavior on width { NumberAnimation { duration: 160 * win.still; easing.type: Easing.OutCubic } }
                         Rectangle { id: lit; width: parent.width; height: tile.here ? 66 : 46; y: tile.here ? -26 : 0; radius: tile.here ? 18 : 13
                             Behavior on y { NumberAnimation { duration: 180 * win.still; easing.type: Easing.OutCubic } }
-                            color: tile.here ? "transparent" : (tileHit.containsMouse && !modelData.off ? Qt.rgba(1, 1, 1, 0.08) : "transparent")
+                            color: tile.here ? "transparent" : (tileHit.hovered && !modelData.off ? Qt.rgba(1, 1, 1, 0.08) : "transparent")
                             gradient: tile.here ? hereGrad : null
                             border.width: tile.here ? 1.5 : 0; border.color: win.teal
                             Column { anchors.centerIn: parent; spacing: 1
@@ -725,10 +756,14 @@ Window {
                                 Label { id: ta; anchors.horizontalCenter: parent.horizontalCenter; width: Math.min(implicitWidth, tile.width - 8); elide: Text.ElideRight
                                     visible: modelData.done || tile.here || modelData.off; text: tile.here && !modelData.done ? "now" : modelData.answer; font.pixelSize: 11
                                     color: tile.here ? "#DCF7F0" : win.teal; opacity: modelData.off ? 0.6 : 1 } } }
-                        MouseArea { id: tileHit; anchors.fill: parent; hoverEnabled: true; enabled: !modelData.off; cursorShape: Qt.PointingHandCursor; onClicked: Backend.goTo(win.indexOf(modelData.id)) } } } } }
+                        Pressable { id: tileHit; anchors.fill: parent; color: "transparent"; scale: 1; enabled: !modelData.off; cursorShape: Qt.PointingHandCursor
+                            name: modelData.label + (tile.here ? ", this step" : modelData.done && modelData.answer ? ", " + modelData.answer : "")
+                            onClicked: win.move(tileHit, function () { Backend.goTo(win.indexOf(modelData.id)) }) } } } } }
         Gradient { id: hereGrad; orientation: Gradient.Horizontal; GradientStop { position: 0; color: Qt.rgba(61 / 255, 214 / 255, 181 / 255, 0.42) } GradientStop { position: 1; color: Qt.rgba(123 / 255, 97 / 255, 255 / 255, 0.42) } }
         // the orb: the last look, then Install
-        Rectangle { id: orb; objectName: "orb"; width: 62; height: 62; radius: 31; anchors.bottom: parent.bottom
+        Pressable { id: orb; objectName: "orb"; name: here ? (Backend.mode === "erase" ? "Erase and Install" : "Install") : "Last look"; cursorShape: Qt.PointingHandCursor
+            onClicked: win.move(orb, function () { orb.here ? win.install() : Backend.goTo(win.indexOf("ready")) })
+            width: 62; height: 62; radius: 31; anchors.bottom: parent.bottom
             readonly property bool here: win.stepId === "ready"
             color: win.glassC; border.width: here ? 1.5 : 1; border.color: here ? win.teal : win.edge
             Rectangle { anchors.centerIn: parent; width: 30; height: 30; radius: 15; opacity: orb.here ? 1 : 0.6
@@ -736,7 +771,7 @@ Window {
             Rectangle { anchors.centerIn: parent; width: 62; height: 62; radius: 31; color: "transparent"; border.width: 2; border.color: win.teal; opacity: 0.0
                 SequentialAnimation on opacity { running: orb.here && win.still > 0; loops: Animation.Infinite
                     NumberAnimation { to: 0.7; duration: 900 } NumberAnimation { to: 0.0; duration: 900 } } }
-            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: orb.here ? Backend.install() : Backend.goTo(win.indexOf("ready")) } }
+        }
     }
     Label { visible: win.setup && win.stepId === "welcome"; anchors { horizontalCenter: parent.horizontalCenter; bottom: dock.top; bottomMargin: 34 }
         text: "Each step is an island in the dock; done ones keep your answer, and the orb at the end installs."; color: "#B9C2CB"; font.pixelSize: 12 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Lists that could only be used with a mouse, used with one and then without: days, books, alarms, places, episodes, songs,
-programs, files in an archive, Godot projects, the window's own three buttons, the Open and Save window and the live island.
+"""Lists that could only be used with a mouse, used with one and then without: days, books, alarms, places, episodes,
+songs, programs, files in an archive, Godot projects, the window's own three buttons, the Open and Save window, and the Installer.
 
 Each runs on its own with sample content, offscreen. What a click, a double click, a right click and Ctrl or Shift did
 they still do, and Tab reaches each list once, the arrows go along it, and Return, Space and the Menu key do the rest.
@@ -14,7 +14,7 @@ from pathlib import Path
 if os.geteuid() == 0:
     sys.exit("not as root")
 SRC = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
-APPS = ["calendar", "books", "clock:alarms", "contacts", "maps", "podcasts", "godot", "music", "monitor", "archives", "easel", "chooser", "live"]
+APPS = ["calendar", "books", "clock:alarms", "contacts", "maps", "podcasts", "godot", "music", "monitor", "archives", "easel", "chooser", "live", "installer"]
 if sys.argv[2:3] != ["one"]:
     failed = total = 0
     for app in sys.argv[2:] or APPS:
@@ -517,6 +517,217 @@ def chooser(t):
     c.cancel()
 
 
+def installer(t):
+    b, installs = t.js("Backend"), []
+    b.install = lambda: installs.append(1)                  # nothing is ever installed here (and it's the demo besides)
+
+    def step():
+        return t.js("stepId")
+
+    def get(name):
+        return next((i for i in t.items(lambda i: i.objectName() == name)), None)
+
+    def by(name, how):
+        item = get(name)
+        if how == "click":
+            t.show(item)
+            t.click(item)
+        else:
+            item.forceActiveFocus()
+            t.key(K.Key_Space if how == "Space" else K.Key_Return)
+
+    def presses_nothing(where):
+        was = step()
+        for k in (K.Key_Return, K.Key_Space, K.Key_Enter, K.Key_Return):
+            t.key(k)
+        ok(f"{where}: the keyboard is on the heading, where Return and Space do nothing", step() == was and not installs and t.at() is not None and t.at().objectName() == "heading",
+           (was, step(), installs, t.at() and t.at().objectName()))
+
+    for k in (K.Key_Return, K.Key_Space):
+        t.key(k)
+    ok("as it opens, Return and Space press nothing", step() == "welcome" and not installs)
+    row = t.tab_to_rows()
+    ok("welcome: Tab comes to the chosen language", row and row.property("rowKey") == "lang:" + t.js("Backend.language"), row and row.property("rowKey"))
+    t.key(K.Key_Down)
+    want = t.at().property("rowKey")
+    t.key(K.Key_Return)
+    ok("welcome: Return chooses the next one, and the keyboard stays there", "lang:" + t.js("Backend.language") == want and t.at() and t.at().property("rowKey") == want, (want, t.js("Backend.language")))
+    other = next(i for i in t.rows() if i.property("rowKey").startswith("lang:") and i.property("rowKey") != want)
+    want = other.property("rowKey")
+    t.click(other, dx=40)
+    ok("welcome: a click chooses one too", "lang:" + t.js("Backend.language") == want)
+    for how in ("click", "Space"):
+        chip = next(i for i in t.items(lambda i: i.property("name") == "Less motion" and i.property("hovered") is not None))
+        was = t.js("acc.motion")
+        if how == "click":
+            t.click(chip)
+        else:
+            chip.forceActiveFocus()
+            t.key(K.Key_Space)
+        ok(f"welcome: {how} turns less motion on and off", t.js("acc.motion") != was)
+    for how in ("click", "Return"):
+        b.goTo(0)
+        settle()
+        by("choose-install", how)
+        ok(f"welcome: {how} on Install Sunna OS goes to the first question, and installs nothing", step() == "keyboard" and not installs, step())
+    presses_nothing("keyboard")
+    t.js("layoutFilter = ''")
+    row = t.tab_to_rows()
+    want = row and row.property("rowKey")
+    ok("keyboard: Tab comes to the chosen layout", want == "layout:" + t.js("Backend.layout"), want)
+    t.key(K.Key_Down)
+    want = t.at().property("rowKey")
+    t.key(K.Key_Space)
+    ok("keyboard: Space chooses the next one", "layout:" + t.js("Backend.layout") == want)
+    by("continue", "Return")
+    ok("Return on Continue goes on", step() == "network", step())
+    presses_nothing("network")
+    wifi = next((i for i in t.rows() if i.property("rowKey").startswith("wifi:") and "password" in i.property("name")), None)
+    ok("network: the networks are rows", wifi is not None)
+    if wifi is not None:
+        name = wifi.property("rowKey")[5:]
+        wifi.forceActiveFocus()
+        t.key(K.Key_Return)
+        settle(300)
+        ok("network: Return on one asks for its password, ready to type", t.js("openWifi") == name and t.at().property("cursorPosition") is not None, t.js("openWifi"))
+        t.click(next(i for i in t.rows() if i.property("rowKey") == "wifi:" + name), dx=60)
+        ok("network: a click closes that", t.js("openWifi") == "")
+    if get("skip") is not None:
+        by("skip", "Return")
+    else:
+        by("continue", "Return")
+    ok("network: it can be passed from the keyboard", step() == "check", step())
+    by("back", "Return")
+    ok("Return on Back goes back", step() == "network", step())
+    ids = [x["id"] for x in b.steps]
+    b.goTo(ids.index("disk"))
+    settle(400)
+    modes = [i.objectName() for i in t.items(lambda i: i.objectName().startswith("mode-") and i.isEnabled())]
+    ok("disk: the ways to install are there", len(modes) >= 2, modes)
+    for how in ("click", "Space", "Return"):
+        for m in (modes[-1], modes[0]):
+            by(m, how)
+            ok(f"disk: {how} chooses {m[5:]}, and only chooses", "mode-" + b.mode == m and not installs and step() == "disk", b.mode)
+    disks = [i.objectName() for i in t.items(lambda i: i.objectName().startswith("disk-/"))]
+    settle(1500)                                            # (the way just chosen looks at the disk, then slides the page down to its slider)
+    for how in ("click", "Space"):
+        for d in disks[::-1]:
+            by(d, how)
+            ok(f"disk: {how} chooses the disk {d[5:]}", b.disk == d[5:], b.disk)
+    page = get(disks[0]).parentItem()
+    while page.property("contentY") is None:
+        page = page.parentItem()
+    b.setDisk(disks[0][5:])
+    settle(400)
+    for wait in (70, 150, 250, 330):                        # (the page slides down to what Shrink opens, 60 to 320 ms on)
+        b.setMode("shrink")
+        settle(wait)
+        b.setDisk(disks[-1][5:])                            # one with nothing to shrink, so the page gets shorter
+        settle(700)
+        past = page.property("contentY") - max(0, page.property("contentHeight") - page.height())
+        ok(f"disk: another disk {wait} ms after Shrink: the page isn't left scrolled past its end", past <= 0, past)
+        b.setDisk(disks[0][5:])
+        settle(300)
+    b.setMode("shrink")
+    settle(1500)
+    slider = get("shrinkSlider")
+    if slider is not None:
+        slider.forceActiveFocus()
+        was = t.js("Backend.shrink.share")
+        t.key(K.Key_Left)
+        more = t.js("Backend.shrink.share")
+        t.key(K.Key_Right)
+        ok("disk: the arrows give Sunna more and less", more > was and t.js("Backend.shrink.share") < more, (was, more, t.js("Backend.shrink.share")))
+    b.setMode("erase")
+    b.goTo(ids.index("apps"))
+    settle(400)
+    for how in ("click", "Space"):
+        keep = next(i.objectName() for i in t.items(lambda i: i.objectName().startswith("keep-")))
+        was = t.js("a.on", get(keep))
+        by(keep, how)
+        ok(f"apps: {how} keeps an app or leaves it out", t.js("a.on", get(keep)) != was)
+    b.goTo(ids.index("windows"))
+    settle(1200)
+    boxes = t.items(lambda i: i.property("hovered") is not None and i.property("modelData") is not None and t.js("typeof modelData === 'object' && modelData !== null && modelData.files !== undefined", i))
+    for how in ("click", "Space"):
+        if boxes:
+            def ticked():
+                return [f["on"] for f in b.windows["folders"]]
+            was = ticked()
+            box = t.items(lambda i: i.property("hovered") is not None and i.property("modelData") is not None and t.js("typeof modelData === 'object' && modelData !== null && modelData.files !== undefined", i))[0]
+            if how == "click":
+                t.click(box)
+            else:
+                box.forceActiveFocus()
+                t.key(K.Key_Space)
+            ok(f"windows: {how} ticks a folder", ticked() != was)
+    for k, v in (("realName", "Ada Berg"), ("password", "tårn-Bølge-99"), ("again", "tårn-Bølge-99")):
+        b.setYou(k, v)
+    b.setEncrypt(False, "")
+    b.goTo(ids.index("time"))
+    settle(500)
+    row = t.tab_to_rows()
+    ok("time: Tab comes to the zones", row is not None)
+    t.key(K.Key_Down)
+    want = t.at().property("zid")
+    t.key(K.Key_Return)
+    ok("time: Return chooses the next one", b.zone == want, (b.zone, want))
+    zone = [i for i in t.rows() if i.property("zid")][3]
+    want = zone.property("zid")
+    t.click(zone, dx=40)
+    ok("time: a click chooses one", b.zone == want, (b.zone, want))
+
+    # ---- the last step: what could erase a disk
+    for how in ("click", "Return", "Space"):
+        for way in ("continue", "orb"):
+            installs.clear()
+            b.goTo(ids.index("safety"))
+            t.w.contentItem().forceActiveFocus()
+            settle(400)
+            by(way, how)
+            ok(f"last step, {how} on {way}: it's there, and nothing installs", step() == "ready" and not installs, (step(), installs, b.problem))
+            if how != "click":
+                presses_nothing(f"last step, {how} on {way}")
+            ok(f"last step, {how} on {way}: no button that installs has the keyboard", t.at() is None or t.at().objectName() not in ("continue", "orb"), t.at())
+    installs.clear()
+    b.goTo(ids.index("safety"))
+    settle(300)
+    t.double(get("continue"))
+    ok("clicking on quickly through Continue stops at the last look: it doesn't install", step() == "ready" and not installs, (step(), installs))
+    settle(800)
+    b.goTo(ids.index("safety"))
+    settle(300)
+    by("continue", "Return")
+    installs.clear()
+    settle(800)
+    seen = []
+    for _ in range(40):
+        t.key(K.Key_Tab)
+        seen.append(t.at().objectName() if t.at() is not None else "")
+        if seen[-1] in ("continue", "orb"):
+            break
+    ok("Tab comes to Back before Install", seen[-1] == "continue" and "back" in seen, seen)
+    ok("the button says what it does", t.js("wordsIn(this, 0)", get("continue")) in ("Erase and Install", "Install") and get("orb").property("name") in ("Erase and Install", "Install"))
+    t.key(K.Key_Return)
+    ok("and there, on purpose, Return installs, once", len(installs) == 1, installs)
+    get("continue").forceActiveFocus()
+    b._state = "error"
+    b.changed.emit()
+    settle(200)
+    b.retry()
+    settle(300)
+    ok("back from a stopped installation: the button that installs doesn't have the keyboard", step() == "ready" and (t.at() is None or t.at().objectName() not in ("continue", "orb")), t.at())
+    installs.clear()
+    t.key(K.Key_Return)
+    t.key(K.Key_Space)
+    ok("and Return and Space press nothing", not installs)
+    t.click(get("continue"))
+    ok("a click installs", len(installs) == 1, installs)
+    installs.clear()
+    t.click(get("orb"))
+    ok("and so does the orb", len(installs) == 1, installs)
+
+
 def live(t):
     """The shell's live island, opened: its buttons, and what else is going on."""
     did, back = t.did, t.bus
@@ -553,7 +764,7 @@ def live(t):
     ok("(nothing else was asked of it)", back.opened == [])
 
 
-CHECKS = {"live": live, "calendar": calendar, "books": books, "clock": clock, "contacts": contacts, "maps": maps, "podcasts": podcasts, "godot": godot, "music": music,
+CHECKS = {"live": live, "installer": installer, "calendar": calendar, "books": books, "clock": clock, "contacts": contacts, "maps": maps, "podcasts": podcasts, "godot": godot, "music": music,
           "monitor": monitor, "archives": archives, "easel": easel, "chooser": chooser}
 
 
