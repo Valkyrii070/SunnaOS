@@ -19,6 +19,7 @@ animate_test
 app_split_test
 archives_background_test
 backup_background_test
+backup_picker_test
 backup_inside_test
 books_background_test
 boot_pointer_test
@@ -97,6 +98,7 @@ files_settings_test
 files_unlock_background_test
 fuzz_round3_test
 gamemode_app_test
+games_picker_test
 games_steam_settings_test
 godot_manager_test
 greeter_test
@@ -154,6 +156,7 @@ sheets_mround_dates_test
 sheets_named_ranges_test
 sheets_pictures_test
 ship_test
+shortcuts_picker_test
 signin_handover_test
 slides_motion_test
 sound_test

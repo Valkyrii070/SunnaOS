@@ -6451,3 +6451,7 @@ portal can't see it. Folders opened before are commands now ("Open Recent: …")
 
 Tested offscreen in WSL. Not tested: a drag between two real windows, a colour taken off a real screen, and two apps adding a
 recent colour at the same moment. `easel_round6_test` hung once and not again in 300 runs: backlog 160.
+
+Backup, Shortcuts and Games ask in the desktop's windows too. Backup refuses a place inside "Huginn Backups": it would start
+from nothing and hide the backups made so far (a setting already saved that way still works). Games refuses a file that isn't a
+program, dropped ones too. In Shortcuts a chosen path is used as it is, while a typed one can still hold {date}, {drive} and ~.
