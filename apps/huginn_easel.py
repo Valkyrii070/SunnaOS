@@ -33,6 +33,8 @@ try:
 except Exception:                                                # noqa: BLE001  (Easel works without it, more slowly)
     cv2 = None
 
+from huginn_unpack import open_zip, png_limit, png_size, start_of, unpacked_part, without_words
+
 FMT = QImage.Format.Format_ARGB32_Premultiplied
 CM = QPainter.CompositionMode
 BLENDS = {"normal": CM.CompositionMode_SourceOver, "multiply": CM.CompositionMode_Multiply, "screen": CM.CompositionMode_Screen,
@@ -65,7 +67,10 @@ LOAD_LIMIT = 3 << 30          # bytes of pixels a file may ask for when it opens
 MANIFEST_LIMIT = 48 << 20     # over 200,000 curved points of drawn shapes. Reading it takes about 20 times as much memory
 PROFILE_LIMIT = 16 << 20
 PICTURES_LIMIT = 2 << 30      # every layer's PNG together: save_easel doesn't pack them again, and no file over 2 GB is opened
-BESIDES_PIXELS = 17 << 20     # in one layer's PNG: a colour profile, and words a camera or a program left in it
+BESIDES_PICTURES = 80 << 20   # of those 2 GB, kept for the rest of the file: the manifest, the profile, the small preview
+STACK_LIMIT = 4 << 20         # the list of layers in an OpenRaster file
+LAYERS_LIMIT, SHAPES_LIMIT = 2000, 20000        # in a file, and on one layer
+TOO_MUCH_TO_SAVE = "this picture has {} than Easel could open again. Nothing is lost: your work is still open and the file is as it was. {}, then save again."
 EASEL_VERSION = 1             # the newest manifest this Easel reads
 NEW_AREA = 64_000_000       # pixels a new picture may have (an 8000 × 8000 canvas; a stroke on it takes whole copies of it)
 KINDS = ("pixel", "vector", "adjust", "group", "smart")
@@ -155,48 +160,6 @@ def image_to_array(img: QImage) -> np.ndarray:
     ptr = img.constBits()
     arr = np.frombuffer(ptr, np.uint8, img.sizeInBytes()).reshape(img.height(), img.bytesPerLine())[:, :img.width() * 4]
     return arr.reshape(img.height(), img.width(), 4).copy()
-
-
-def png_size(head: bytes):
-    """(width, height) from the start of a PNG (its IHDR), or None when it isn't one."""
-    if len(head) >= 24 and head[:8] == b"\x89PNG\r\n\x1a\n" and head[12:16] == b"IHDR":
-        return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
-    return None
-
-
-def png_limit(w: int, h: int) -> int:
-    """How many bytes the PNG of a picture this big can need: pixels that can't be packed at all, at 16 bits a colour."""
-    pixels = h * (1 + w * 8)
-    return pixels + pixels // 100 + BESIDES_PIXELS
-
-
-def unpacked_part(z: zipfile.ZipFile, name: str, most: int) -> bytes:
-    """A part of a zip, if it unpacks to at most `most` bytes. No more than that is ever unpacked, whatever it claims."""
-    info = z.getinfo(name)
-    if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):        # (the other kinds can't be stopped half way)
-        raise ValueError("This file is packed in a way Easel doesn't read.")
-    with z.open(info) as part:
-        data = part.read(most + 1)
-    if len(data) > most:
-        raise ValueError(f"“{name}” in this file unpacks to more than Easel can open.")
-    return data
-
-
-def without_words(png: bytes) -> bytes:
-    """A PNG without the words in it. They can be packed, and then a small file takes a gigabyte while it's read; a layer has
-    no use for them. Empty when it's chopped into more pieces than any program makes, which would take minutes to go through."""
-    kept, start, at = [], 0, 8
-    for _piece in range(len(png) // 4096 + 10_000):
-        if at + 8 > len(png):
-            break
-        end = at + 12 + int.from_bytes(png[at:at + 4], "big")     # (its length and kind before it, a checksum after it)
-        if png[at + 4:at + 8] in (b"tEXt", b"zTXt", b"iTXt"):
-            kept.append(png[start:at])
-            start = end
-        at = end
-    else:
-        return b""
-    return b"".join([*kept, png[start:]]) if kept else png
 
 
 def array_to_image(arr: np.ndarray) -> QImage:
@@ -1550,7 +1513,7 @@ class Document:
                         shapes.append(sh)
                     except Exception:                          # noqa: BLE001  (whatever is wrong with it, it can't be kept)
                         continue
-                l["shapes"] = shapes[:20000]
+                l["shapes"] = shapes[:SHAPES_LIMIT]
             elif l["kind"] == "adjust":
                 l["adjust"] = l["adjust"] if isinstance(l.get("adjust"), str) and l["adjust"] in ADJUSTMENTS else "light"
                 params = {}
@@ -2370,12 +2333,29 @@ class Document:
             out["layers"].append(entry)
         return out
 
+    def check_opens_again(self, manifest: str) -> None:
+        """ValueError when load_easel would refuse this picture, or leave some of it out: a file that can't be opened must
+        never take the place of one that can. (More can be open than be opened: the layers of one being worked on share
+        what they have in common, and each was added by itself.)"""
+        pictures = [l["image"] for l in self.layers if l["kind"] == "pixel"]
+        pictures += [l["source"] for l in self.layers if l["kind"] == "smart"] + [l["mask"] for l in self.layers if l.get("mask") is not None]
+        canvases = sum(1 for l in self.layers if l["kind"] == "pixel") + 1
+        most = max(sum(i.width() * i.height() * 4 for i in pictures), canvases * self.w * self.h * 4)
+        if most > LOAD_LIMIT or len(self.layers) > LAYERS_LIMIT:
+            raise ValueError(TOO_MUCH_TO_SAVE.format("more in its layers", "Merge some layers"))
+        if len(manifest.encode()) > MANIFEST_LIMIT or any(len(l["shapes"]) > SHAPES_LIMIT for l in self.layers if l["kind"] == "vector"):
+            raise ValueError(TOO_MUCH_TO_SAVE.format("more shapes", "Rasterise a layer of shapes, or take some shapes out"))
+        if max((max(i.width(), i.height()) for i in pictures), default=0) > SIDE_LIMIT:
+            raise ValueError(TOO_MUCH_TO_SAVE.format("a longer side in one of its layers", f"Make that layer's picture no more than {SIDE_LIMIT:,} pixels a side"))
+
     def save_easel(self, path: str) -> None:
         import huginn_store
+        manifest = json.dumps(self.manifest(), indent=1)
+        self.check_opens_again(manifest)
         with huginn_store.staged_write(path, mode=None, preserve_mode=True, follow_symlink=False) as part:
             with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
                 z.writestr("mimetype", "application/x-huginn-easel", compress_type=zipfile.ZIP_STORED)
-                z.writestr("manifest.json", json.dumps(self.manifest(), indent=1))
+                z.writestr("manifest.json", manifest)
                 if self.icc:
                     z.writestr("profile.icc", self.icc)
                 todo = []
@@ -2386,7 +2366,13 @@ class Document:
                         todo.append((f"smart/{l['id']}.png", l["source"]))
                     if l.get("mask") is not None:
                         todo.append((f"masks/{l['id']}.png", l["mask"]))
-                for (name, _), data in zip(todo, packers().map(lambda t: png_packed(t[1], True), todo)):     # each layer packed on its own core
+                room = PICTURES_LIMIT - BESIDES_PICTURES
+                for (name, img), data in zip(todo, packers().map(lambda t: png_packed(t[1], True), todo)):     # each layer packed on its own core
+                    if len(data) > png_limit(img.width(), img.height()):        # (a photo that came with very many words)
+                        data = without_words(bytes(data))
+                    room -= len(data)
+                    if room < 0:
+                        raise ValueError(TOO_MUCH_TO_SAVE.format("more in its layers", "Merge some layers"))
                     z.writestr(name, data, compress_type=zipfile.ZIP_STORED)
                 k = 1                                                   # (the preview from the layers' small copies: a big picture
                 while max(self.w, self.h) // (k * 2) >= 1024 and k < 16:   # isn't put together whole just for 512 pixels of it)
@@ -2397,7 +2383,7 @@ class Document:
 
     @classmethod
     def load_easel(cls, path: str) -> "Document":
-        with zipfile.ZipFile(path) as z:
+        with open_zip(path) as z:
             m = json.loads(unpacked_part(z, "manifest.json", MANIFEST_LIMIT))
             if not isinstance(m, dict) or m.get("format") != "huginn-easel" or not isinstance(m.get("layers"), list):
                 raise ValueError("That isn't an Easel picture.")
@@ -2406,7 +2392,7 @@ class Document:
             w, h = checked_size(m.get("w"), m.get("h"), sum(1 for e in m["layers"] if isinstance(e, dict) and e.get("kind") == "pixel") + 1)
             if sum(i.file_size for i in z.infolist()) > 4 << 30:
                 raise ValueError("That file unpacks to more than Easel can open.")
-            m["layers"] = [e for e in m["layers"] if isinstance(e, dict) and e.get("kind") in KINDS and isinstance(e.get("id"), str)][:2000]
+            m["layers"] = [e for e in m["layers"] if isinstance(e, dict) and e.get("kind") in KINDS and isinstance(e.get("id"), str)][:LAYERS_LIMIT]
             doc = cls(w, h, None)
             doc.layers, doc.dpi = [], int(_number(m.get("dpi", 72), 1, 10000, 72))
             doc.damaged = []                                    # layers whose pictures couldn't be read (blank now)
@@ -2423,8 +2409,7 @@ class Document:
             # how big each picture says it is, before any is unpacked: a tiny file can unpack to gigabytes
             total, limits = 0, []
             for part in wanted:
-                with z.open(part) as fh:
-                    size = png_size(fh.read(33))
+                size = png_size(start_of(z, part, 33))
                 limits.append(png_limit(*size) if size else 0)      # (Easel only puts PNGs in: anything else is a damaged layer)
                 if size is not None:
                     pw, ph = size
@@ -2508,13 +2493,34 @@ class Document:
     @classmethod
     def load_ora(cls, path: str) -> "Document":
         ops = {v: k for k, v in ORA_OPS.items()}
-        with zipfile.ZipFile(path) as z:
+        with open_zip(path) as z:
             if sum(i.file_size for i in z.infolist()) > 4 << 30:
                 raise ValueError("That file unpacks to more than Easel can open.")
-            root = ET.fromstring(z.read("stack.xml"))
+            root = ET.fromstring(unpacked_part(z, "stack.xml", STACK_LIMIT))
+            if sum(1 for _ in root.iter()) > LAYERS_LIMIT:
+                raise ValueError("This file has more layers than Easel can open.")
             w, h = checked_size(root.get("w"), root.get("h"), sum(1 for _ in root.iter("layer")) + 1)
             doc = cls(w, h, None)
             doc.layers, doc.damaged, skipped = [], [], []
+            pixels = packed = 0                                     # of every layer's own picture, which can be bigger than the canvas
+
+            def picture_of(name: str) -> QImage:
+                """A layer's picture, or an empty one when it's damaged. Looked at before it's unpacked, as in load_easel."""
+                nonlocal pixels, packed
+                try:
+                    size = png_size(start_of(z, name, 33))
+                    if size is None:                                # (only PNGs: Qt would read any other kind that's called one)
+                        return QImage()
+                    if max(size) > SIDE_LIMIT:
+                        raise ValueError(f"A layer in this file is {size[0]:,} × {size[1]:,} pixels: more than Easel works with.")
+                    pixels += size[0] * size[1] * 4
+                    if pixels > LOAD_LIMIT:
+                        raise ValueError("The layers in this file unpack to more than Easel can open at once.")
+                    raw = unpacked_part(z, name, min(png_limit(*size), PICTURES_LIMIT - packed))
+                except KeyError:                                    # (the list names a picture that isn't in the file)
+                    return QImage()
+                packed += len(raw)
+                return image_from_bytes(without_words(raw))
 
             def walk(stack, hidden=False, group=None):
                 for el in stack:
@@ -2527,17 +2533,7 @@ class Document:
                     elif el.tag == "layer" and not el.get("src", "").lower().endswith(".png"):
                         skipped.append(el.get("name", "a layer"))       # (not a PNG layer: said, not silently gone)
                     elif el.tag == "layer":
-                        try:
-                            with z.open(el.get("src")) as fh:
-                                size = png_size(fh.read(33))
-                        except KeyError:
-                            size = None
-                        if size is not None and (size[0] > SIDE_LIMIT or size[1] > SIDE_LIMIT):
-                            raise ValueError(f"A layer in this file is {size[0]:,} × {size[1]:,} pixels: more than Easel works with.")
-                        try:
-                            img = image_from_bytes(z.read(el.get("src")))
-                        except KeyError:
-                            img = QImage()
+                        img = picture_of(el.get("src"))
                         layer = new_layer("pixel", el.get("name", "Layer"), w, h)
                         if img.isNull():
                             doc.damaged.append(layer["id"])
