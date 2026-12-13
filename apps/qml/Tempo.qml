@@ -90,6 +90,17 @@ GlassWindow {
     readonly property color lcd: "#FF9F5A"
     function trackColour(t) { return t ? t.colour : hot }
     Connections { target: Backend; function onSaid(msg, bad) { toast.say(msg, bad) } }
+    // ---- unsaved recording recovery after a crash
+    Rectangle { id: recBanner; objectName: "editorRecoveryBanner"; visible: Backend.editor.hasRecovery && !win.editing; z: 55
+        anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 70 }
+        width: Math.min(parent.width - 48, recRow.implicitWidth + 28); height: 46; radius: 14; clip: true
+        color: Theme.t.menu_bg; border.width: 1; border.color: Theme.t.menu_border
+        Row { id: recRow; anchors.centerIn: parent; spacing: 10
+            Label { anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 12; maximumLineCount: 1; elide: Text.ElideRight
+                width: Math.min(implicitWidth, Math.max(120, win.width - 260))
+                text: "Unsaved edits to “" + (Backend.editor.recovery.name || "Recording") + "” were found after Tempo closed." }
+            Btn { objectName: "recoverRecording"; primary: true; text: "Recover"; onClicked: { win.sheet = ""; Backend.editor.recoverUnsaved() } }
+            Btn { objectName: "discardRecovery"; text: "Discard"; onClicked: Backend.editor.discardRecovery() } } }
     // ---- a film to score: its picture where the playhead is, above everything
     Rectangle { id: picture; objectName: "pictureWindow"; visible: Backend.hasSong && !!Backend.video.name && win.showPicture && !win.editing; z: 50
         x: parent.width - width - 24; y: 84; width: 300; height: width * Math.max(0.3, Math.min(1.5, (Backend.video.height || 9) / Math.max(1, Backend.video.width || 16))) + 40

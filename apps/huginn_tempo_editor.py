@@ -12,7 +12,9 @@ from __future__ import annotations
 import json
 import math
 import os
+import shutil
 import tempfile
+import threading
 import time
 import uuid
 from collections import deque
@@ -147,7 +149,16 @@ class Editor(QObject):
     said = Signal(str, bool)
     finished = Signal(str, str)   # a song's region and the file it is now (back to the song)
     closeFinished = Signal(bool)
+    recoveryChanged = Signal()
     _jobDone = Signal(object)
+    _autosaveDone = Signal(int, int, str)
+
+    AUTOSAVE_MS = 30_000                       # background recovery copy 30 s after unsaved edits
+    AUTOSAVE_DEFER_MS = 5_000                  # retry in 5 s if deferred during playback, recording or another job
+    AUTOSAVE_MAX_BYTES = 512 * 1024 * 1024     # cap per recording: 512 MiB (~45 min stereo / ~90 min mono 32-bit float)
+    AUTOSAVE_MIN_FREE = 512 * 1024 * 1024      # always leave at least 512 MiB free on the cache filesystem
+    AUTOSAVE_MAX_TOTAL = 1024 * 1024 * 1024    # cap across all kept recovery copies in autosave/: 1 GiB
+    AUTOSAVE_MAX_COPIES = 3                    # keep at most the 3 newest crashed recovery copies
 
     def __init__(self, parent: QObject = None, demo: bool = False):
         super().__init__(parent)
@@ -162,6 +173,14 @@ class Editor(QObject):
         self._job = None
         self._busy = ""
         self._close_backup = None
+        self._autosave_slot = ""
+        self._autosave_lock_fd = -1
+        self._autosave_gen = 0
+        self._autosaved_ver = -1
+        self._autosave_busy = False
+        self._autosave_overdue = False
+        self._autosave_cap_warned = False
+        self._pending_recovery = None
         self._report = {}
         self._last = None             # the last effect run: (id, settings) for Repeat
         self._measure = {}
@@ -180,10 +199,16 @@ class Editor(QObject):
         self._tick = QTimer(self, interval=33)
         self._tick.timeout.connect(self._on_tick)
         self._jobDone.connect(self._job_finished)
+        self._autosaveDone.connect(self._on_autosave_done)
+        self._autosave_timer = QTimer(self, singleShot=True, interval=self.AUTOSAVE_MS)
+        self._autosave_timer.timeout.connect(self._run_autosave)
         self._check_soon = QTimer(self, singleShot=True, interval=600)
         self._check_soon.timeout.connect(self.check)
+        self.changed.connect(self._schedule_autosave)
         if demo:
             self._demo_doc()
+        else:
+            self._scan_recoveries()
 
     # ---------------------------------------------------------------- what QML reads
     def _get_open(self):
@@ -331,6 +356,22 @@ class Editor(QObject):
             b["frac"] = self._batch_job.frac
         return b
 
+    def _get_has_recovery(self):
+        return self._pending_recovery is not None
+
+    def _get_recovery(self):
+        rec = self._pending_recovery
+        if not rec:
+            return {}
+        return {
+            "name": rec["name"],
+            "source": rec["source"],
+            "region": rec["region"],
+            "length": clock(rec["frames"], False) if rec.get("frames") else "",
+            "when": time.strftime("%H:%M", time.localtime(rec["saved_at"])) if rec.get("saved_at") else "",
+            "path": str(rec["folder"]),
+        }
+
     open = Property(bool, _get_open, notify=changed)
     name = Property(str, _get_name, notify=changed)
     info = Property("QVariantMap", _get_info, notify=changed)
@@ -369,6 +410,8 @@ class Editor(QObject):
     region = Property(str, _get_region, notify=changed)
     measure = Property("QVariantMap", _get_measure, notify=measured)
     batch = Property("QVariantMap", _get_batch, notify=ticked)
+    hasRecovery = Property(bool, _get_has_recovery, notify=recoveryChanged)
+    recovery = Property("QVariantMap", _get_recovery, notify=recoveryChanged)
 
     def _fx_view(self, fid: str) -> dict:
         f = ed.FX[fid]
@@ -415,9 +458,14 @@ class Editor(QObject):
         self.check()
 
     def _set_doc(self, doc) -> None:
+        self._clear_autosave()
         if self._doc is not None and self._doc is not doc:
             self._doc.close()
         self._doc = doc
+        self._autosave_slot = f"session-{os.getpid()}-{uuid.uuid4().hex[:8]}" if doc is not None and not self._demo else ""
+        self._autosaved_ver = -1
+        self._autosave_overdue = False
+        self._autosave_cap_warned = False
         self._sel = (0, 0)
         self._spec = (0.0, 0.0)
         self._report = {}
@@ -470,6 +518,7 @@ class Editor(QObject):
     @Slot()
     def close(self) -> None:
         self._stop_all()
+        self._clear_autosave()
         if self._job is not None:
             self._job.stop = True
         if self._doc is not None:
@@ -483,6 +532,396 @@ class Editor(QObject):
         self.close()
         if self._batch_job is not None:
             self._batch_job.stop = True
+
+    def __del__(self):
+        if getattr(self, "_autosave_lock_fd", -1) >= 0:
+            try:
+                os.close(self._autosave_lock_fd)
+            except OSError:
+                pass
+            self._autosave_lock_fd = -1
+
+    # ---------------------------------------------------------------- background crash-recovery autosave
+    @staticmethod
+    def _autosave_root() -> Path:
+        cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+        return cache / "huginn" / "tempo" / "autosave"
+
+    @staticmethod
+    def _slot_locked_by_other(lock_path: Path, pid: int = 0) -> bool:
+        """True if another live window holds the lock for this autosave slot (never blocks)."""
+        try:
+            import fcntl
+            if lock_path.exists():
+                fd = os.open(str(lock_path), os.O_RDWR | getattr(os, "O_NOFOLLOW", 0))
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    return False
+                except BlockingIOError:
+                    return True
+                except OSError:
+                    pass
+                finally:
+                    os.close(fd)
+        except (ImportError, OSError):
+            pass
+        if pid and pid != os.getpid():
+            try:
+                os.kill(int(pid), 0)
+                return True
+            except OSError:
+                return False
+        return False
+
+    def _acquire_autosave_lock(self, root: Path, slot: str) -> None:
+        if self._autosave_lock_fd >= 0:
+            return
+        try:
+            import fcntl
+            root.mkdir(parents=True, exist_ok=True, mode=0o700)
+            fd = os.open(str(root / f"{slot}.lock"), os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self._autosave_lock_fd = fd
+            except OSError:
+                os.close(fd)
+        except (ImportError, OSError):
+            pass
+
+    def _release_autosave_lock(self, remove_lock_file: bool = False) -> None:
+        slot = self._autosave_slot
+        if self._autosave_lock_fd >= 0:
+            try:
+                os.close(self._autosave_lock_fd)
+            except OSError:
+                pass
+            self._autosave_lock_fd = -1
+        if remove_lock_file and slot:
+            try:
+                (self._autosave_root() / f"{slot}.lock").unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def _clear_autosave(self) -> None:
+        """Remove the live session's background recovery copy (called after normal save, clean undo, or close)."""
+        self._autosave_timer.stop()
+        self._autosave_gen += 1
+        self._autosave_overdue = False
+        self._autosaved_ver = -1
+        slot = self._autosave_slot
+        if slot:
+            folder = self._autosave_root() / slot
+            if folder.exists():
+                shutil.rmtree(folder, ignore_errors=True)
+            self._release_autosave_lock(remove_lock_file=True)
+
+    def _schedule_autosave(self) -> None:
+        d = self._doc
+        if self._demo or d is None:
+            self._autosave_timer.stop()
+            return
+        if not d.dirty:
+            self._autosave_timer.stop()
+            if self._autosaved_ver >= 0 or (self._autosave_slot and (self._autosave_root() / self._autosave_slot).exists()):
+                self._clear_autosave()
+            return
+        if d.version == self._autosaved_ver:
+            return
+        if not self._autosave_timer.isActive() and not self._autosave_busy:
+            self._autosave_timer.start(self.AUTOSAVE_MS)
+
+    def _maybe_flush_deferred_autosave(self) -> None:
+        if self._autosave_overdue and not self._autosave_busy and self._doc is not None and self._doc.dirty:
+            if not self._play.running and self._rec is None and self._draw is None and not self._busy:
+                self._autosave_overdue = False
+                self._run_autosave()
+
+    @classmethod
+    def _prune_autosaves(cls, root: Path, *, keep_slot: str = "", reserve_bytes: int = 0) -> None:
+        """Keep at most AUTOSAVE_MAX_COPIES unlocked recovery folders and stay under AUTOSAVE_MAX_TOTAL."""
+        if not root.is_dir():
+            return
+        # Rescue any complete .old.<slot>.<rand> left by a crash right between the two renames,
+        # and only remove stale .staging/.old folders whose owning slot is not locked by a live window.
+        for stale in list(root.glob(".old.*")):
+            if not stale.is_dir():
+                continue
+            parts = stale.name.split(".")
+            slot = parts[2] if len(parts) >= 4 else ""
+            if slot and (slot == keep_slot or cls._slot_locked_by_other(root / f"{slot}.lock")):
+                continue
+            if slot and not (root / slot).exists() and (stale / "Recording.wav").is_file() and (stale / "Recording.json").is_file():
+                try:
+                    os.rename(stale, root / slot)
+                    continue
+                except OSError:
+                    pass
+            shutil.rmtree(stale, ignore_errors=True)
+        for stale in list(root.glob(".staging.*")):
+            if not stale.is_dir():
+                continue
+            parts = stale.name.split(".")
+            slot = parts[2] if len(parts) >= 4 else ""
+            if slot and (slot == keep_slot or cls._slot_locked_by_other(root / f"{slot}.lock")):
+                continue
+            shutil.rmtree(stale, ignore_errors=True)
+        entries = []
+        for entry in root.iterdir():
+            if not entry.is_dir() or entry.name.startswith(".") or entry.name == keep_slot:
+                continue
+            wav, meta = entry / "Recording.wav", entry / "Recording.json"
+            pid = 0
+            saved_at = 0.0
+            try:
+                info = json.loads(meta.read_text(encoding="utf-8"))
+                pid = int(info.get("pid") or 0)
+                saved_at = float(info.get("saved_at") or 0.0)
+            except (OSError, ValueError, TypeError):
+                pass
+            if cls._slot_locked_by_other(root / f"{entry.name}.lock", pid):
+                continue
+            if not (wav.is_file() and meta.is_file()):
+                shutil.rmtree(entry, ignore_errors=True)
+                (root / f"{entry.name}.lock").unlink(missing_ok=True)
+                continue
+            try:
+                st = wav.stat()
+                sz = st.st_size + meta.stat().st_size
+                stamp = saved_at or st.st_mtime
+            except OSError:
+                continue
+            entries.append((stamp, sz, entry))
+        entries.sort(key=lambda x: -x[0])                               # newest first
+        total = reserve_bytes
+        for idx, (_stamp, sz, folder) in enumerate(entries):
+            if idx >= cls.AUTOSAVE_MAX_COPIES or total + sz > cls.AUTOSAVE_MAX_TOTAL:
+                shutil.rmtree(folder, ignore_errors=True)
+                (root / f"{folder.name}.lock").unlink(missing_ok=True)
+            else:
+                total += sz
+
+    def _scan_recoveries(self) -> None:
+        """Look for complete, unlocked recovery copies left behind by a previous crashed session."""
+        root = self._autosave_root()
+        self._prune_autosaves(root, keep_slot=self._autosave_slot)
+        found = []
+        if root.is_dir():
+            for entry in root.iterdir():
+                if not entry.is_dir() or entry.name.startswith(".") or entry.name == self._autosave_slot:
+                    continue
+                wav, meta = entry / "Recording.wav", entry / "Recording.json"
+                if not (wav.is_file() and meta.is_file()):
+                    continue
+                try:
+                    info = json.loads(meta.read_text(encoding="utf-8"))
+                    if not isinstance(info, dict):
+                        continue
+                    pid = int(info.get("pid") or 0)
+                except (OSError, ValueError, TypeError):
+                    continue
+                if self._slot_locked_by_other(root / f"{entry.name}.lock", pid):
+                    continue
+                try:
+                    saved_at = float(info.get("saved_at") or wav.stat().st_mtime)
+                except OSError:
+                    continue
+                found.append({
+                    "folder": entry,
+                    "wav": wav,
+                    "name": str(info.get("name") or "Recovered Recording"),
+                    "source": str(info.get("source") or ""),
+                    "region": str(info.get("region") or ""),
+                    "labels": [dict(lb) for lb in (info.get("labels") or []) if isinstance(lb, dict)],
+                    "frames": int(info.get("frames") or 0),
+                    "rate": int(info.get("rate") or SR),
+                    "bits": int(info.get("bits") or 24),
+                    "kind": str(info.get("kind") or "wav"),
+                    "saved_at": saved_at,
+                })
+        found.sort(key=lambda r: -r["saved_at"])
+        self._pending_recovery = found[0] if found else None
+        self.recoveryChanged.emit()
+
+    def _run_autosave(self) -> None:
+        d = self._doc
+        if self._demo or d is None or not d.dirty or d.version == self._autosaved_ver or self._autosave_busy:
+            return
+        # Never compete with audio playback, microphone recording, drawing or another background job.
+        if self._play.running or self._rec is not None or self._draw is not None or self._busy:
+            self._autosave_overdue = True
+            self._autosave_timer.start(self.AUTOSAVE_DEFER_MS)
+            return
+        est_bytes = int(d.length) * max(1, int(d.channels)) * 4 + 4096
+        if est_bytes > self.AUTOSAVE_MAX_BYTES:
+            if not self._autosave_cap_warned:
+                self._autosave_cap_warned = True
+                self.said.emit("This recording is over 512 MB, so automatic recovery copies are paused to save disk space. Save your work regularly.", False)
+            return
+        root = self._autosave_root()
+        if not self._autosave_slot:
+            self._autosave_slot = f"session-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+        slot = self._autosave_slot
+        self._acquire_autosave_lock(root, slot)
+        clip = d.clip
+        version = d.version
+        gen = self._autosave_gen
+        metadata = {
+            "name": d.name,
+            "source": d.path,
+            "region": self._region,
+            "labels": [dict(lb) for lb in d.labels],
+            "saved_at": time.time(),
+            "pid": os.getpid(),
+            "frames": int(d.length),
+            "channels": int(d.channels),
+            "rate": int(d.info.get("rate", SR)),
+            "bits": int(d.info.get("bits", 24)),
+            "kind": d.info.get("kind", "wav"),
+        }
+        self._autosave_busy = True
+        self._autosave_overdue = False
+
+        def work():
+            err_msg = ""
+            staging = None
+            old_dir = None
+            target = root / slot
+            try:
+                root.mkdir(parents=True, exist_ok=True, mode=0o700)
+                self._prune_autosaves(root, keep_slot=slot, reserve_bytes=est_bytes)
+                try:
+                    free = shutil.disk_usage(root).free
+                except OSError:
+                    free = est_bytes + self.AUTOSAVE_MIN_FREE
+                if free - est_bytes < self.AUTOSAVE_MIN_FREE:
+                    err_msg = "space"
+                    return
+                staging = Path(tempfile.mkdtemp(prefix=f".staging.{slot}.", dir=root))
+                wav_path = staging / "Recording.wav"
+                ed.write_clip(str(wav_path), clip, bits=32, preserve_samples=True)
+                import huginn_store
+                from huginn_app_core import fsync_dir, fsync_file
+                huginn_store.write_json(staging / "Recording.json", metadata, mode=0o600, indent=2)
+                fsync_file(wav_path)
+                fsync_dir(staging)
+                if gen != self._autosave_gen:
+                    shutil.rmtree(staging, ignore_errors=True)
+                    staging = None
+                    return
+                if target.exists():
+                    old_dir = root / f".old.{slot}.{uuid.uuid4().hex[:6]}"
+                    os.rename(target, old_dir)
+                try:
+                    os.rename(staging, target)
+                    staging = None
+                except OSError:
+                    if old_dir is not None and old_dir.exists() and not target.exists():
+                        try:
+                            os.rename(old_dir, target)
+                            old_dir = None
+                        except OSError:
+                            pass
+                    raise
+                fsync_dir(root)
+                if old_dir is not None:
+                    shutil.rmtree(old_dir, ignore_errors=True)
+                    old_dir = None
+                if gen != self._autosave_gen:
+                    shutil.rmtree(target, ignore_errors=True)
+            except Exception as err:                               # noqa: BLE001 — never crash the background thread
+                err_msg = getattr(err, "strerror", None) or str(err)
+            finally:
+                if staging is not None and staging.exists():
+                    shutil.rmtree(staging, ignore_errors=True)
+                try:
+                    self._autosaveDone.emit(gen, version, err_msg)
+                except RuntimeError:                               # Editor destroyed before worker finished
+                    pass
+
+        threading.Thread(target=work, daemon=True, name="tempo-editor-autosave").start()
+
+    @Slot(int, int, str)
+    def _on_autosave_done(self, gen: int, version: int, err_msg: str) -> None:
+        self._autosave_busy = False
+        if gen != self._autosave_gen or self._doc is None or not self._doc.dirty:
+            if self._doc is None or not self._doc.dirty:
+                self._clear_autosave()
+            return
+        if err_msg == "space":
+            if not self._autosave_cap_warned:
+                self._autosave_cap_warned = True
+                self.said.emit("Not enough free disk space for an automatic recovery copy. Save your work regularly.", False)
+            return
+        if err_msg:
+            return
+        self._autosaved_ver = version
+        if self._doc.version != version:
+            self._schedule_autosave()
+
+    @Slot()
+    def recoverUnsaved(self) -> None:
+        """Open the crashed session's recovery copy as an unsaved recording so the user can review and save it."""
+        rec = self._pending_recovery
+        if not rec or self._busy:
+            return
+        self._stop_all()
+        folder = rec["folder"]
+        wav = rec["wav"]
+
+        def work(job):
+            d = ed.Doc.open(str(wav), None, job.progress, job.cancelled)
+            d.name = rec["name"]
+            d.path = rec["source"]
+            d.labels = [dict(lb) for lb in rec["labels"]]
+            d.info["rate"] = rec.get("rate", SR)
+            d.info["bits"] = rec.get("bits", 24)
+            d.info["kind"] = rec.get("kind", "wav")
+            d.saved = -1                                            # stays dirty until the user saves
+            return d
+
+        def opened(doc, error):
+            if error:
+                self.said.emit(f"That recovery copy couldn't be opened: {error}.", True)
+                return
+            self._set_doc(doc)
+            parent = self.parent()
+            rid = rec["region"]
+            if rid and parent is not None and hasattr(parent, "_r") and parent._r(rid):
+                self._region = rid
+            else:
+                self._region = ""
+            # Adopt the crashed folder as this session's live recovery slot (instant, so a second crash never loses it)
+            root = self._autosave_root()
+            slot = self._autosave_slot
+            self._acquire_autosave_lock(root, slot)
+            adopted = False
+            if slot and folder.exists():
+                try:
+                    os.rename(folder, root / slot)
+                    adopted = True
+                    self._autosaved_ver = doc.version
+                    self._autosave_timer.stop()
+                except OSError:
+                    shutil.rmtree(folder, ignore_errors=True)
+            (root / f"{folder.name}.lock").unlink(missing_ok=True)
+            self._scan_recoveries()
+            self.changed.emit()
+            if not adopted:
+                self._schedule_autosave()
+            self.said.emit(f"Recovered unsaved edits for “{doc.name}”. Save when you're ready.", False)
+            self.check()
+        self._start("Recovering", work, opened)
+
+    @Slot()
+    def discardRecovery(self) -> None:
+        """Delete the offered crashed recovery copy."""
+        rec = self._pending_recovery
+        if not rec:
+            return
+        folder = rec["folder"]
+        shutil.rmtree(folder, ignore_errors=True)
+        (self._autosave_root() / f"{folder.name}.lock").unlink(missing_ok=True)
+        self._scan_recoveries()
 
     # ---------------------------------------------------------------- saving
     @Slot(result=bool)
@@ -516,7 +955,8 @@ class Editor(QObject):
             with tempfile.TemporaryDirectory(prefix=".recovery-", dir=target.parent) as staging:
                 folder = Path(staging)
                 ed.write_clip(str(folder / "Recording.wav"), clip, bits=32, progress=job.progress, preserve_samples=True)
-                (folder / "Recording.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+                import huginn_store
+                huginn_store.write_json(folder / "Recording.json", metadata, mode=0o600, indent=2)
                 folder.rename(target)
 
         def complete(ok):
@@ -557,9 +997,9 @@ class Editor(QObject):
                 self.said.emit(f"Tempo can't write {suffix or 'that kind of'} files, so the original is left as it was. "
                                "Tempo saves a WAV copy.", False)
             if after is None:
-                self.saveCopy("wav", d.name, "all", 24, 0, 0)
+                self._save_copy("wav", d.name, "all", 24, 0, 0, mark_saved=True)
             else:
-                self._save_copy("wav", d.name, "all", 24, 0, 0, after)
+                self._save_copy("wav", d.name, "all", 24, 0, 0, after, mark_saved=True)
             return
         target, kind = d.path, d.info.get("kind", "wav")
         if kind not in ed.KINDS:
@@ -578,6 +1018,7 @@ class Editor(QObject):
                     after(False)
                 return
             d.saved = version
+            self._clear_autosave()
             self.changed.emit()
             self.said.emit(f"Saved {Path(path).name}.", False)
             if after:
@@ -588,7 +1029,7 @@ class Editor(QObject):
     def saveCopy(self, kind: str, name: str, what: str, bits: int, rate: int, channels: int) -> str:
         return self._save_copy(kind, name, what, bits, rate, channels)
 
-    def _save_copy(self, kind: str, name: str, what: str, bits: int, rate: int, channels: int, after=None) -> str:
+    def _save_copy(self, kind: str, name: str, what: str, bits: int, rate: int, channels: int, after=None, *, mark_saved: bool = False) -> str:
         """A copy as a new file: everything, the selection, or each label as its own file (`what`), beside the
         original (or in Music/Tempo Exports). Returns the folder it goes in."""
         d = self._doc
@@ -599,7 +1040,7 @@ class Editor(QObject):
         rate = int(rate) or int(d.info.get("rate", SR))
         bits = int(bits) or int(d.info.get("bits", 24))
         ch = int(channels) or d.channels
-        clip = d.clip
+        clip, version = d.clip, d.version
         if what == "labels":
             spans = [(lb["a"], lb["b"], lb["text"] or f"{k + 1:02d}") for k, lb in enumerate(d.labels) if lb["b"] > lb["a"]]
             if not spans:
@@ -636,6 +1077,10 @@ class Editor(QObject):
                 if after:
                     after(False)
                 return
+            if mark_saved and d is self._doc:
+                d.saved = version
+                self._clear_autosave()
+                self.changed.emit()
             where = "Music/Tempo Exports" if folder == self._music() else folder.name
             self.said.emit(f"Saved {paths[0].name} in {where}." if len(paths) == 1 else f"Saved {len(paths)} files in {where}.", False)
             if after:
@@ -956,6 +1401,7 @@ class Editor(QObject):
             a, b, x = dr["span"]
             self._doc.replace("Draw", a, b, self._doc.store.pieces(x), None, (a, b))
         self.changed.emit()
+        self._maybe_flush_deferred_autosave()
 
     # ---------------------------------------------------------------- playing
     @Slot()
@@ -994,6 +1440,7 @@ class Editor(QObject):
             self._play.stop()
         self._preview = None
         self.ticked.emit()
+        self._maybe_flush_deferred_autosave()
 
     def _get_loop(self):
         return self._settings.value("editor/loop", False) in (True, "true")
@@ -1080,6 +1527,7 @@ class Editor(QObject):
         self.changed.emit()
         self.ticked.emit()
         self._check_later()
+        self._maybe_flush_deferred_autosave()
 
     # ---------------------------------------------------------------- effects
     def _start(self, name: str, work, then) -> None:
@@ -1115,6 +1563,7 @@ class Editor(QObject):
             job.then(job.result, err)
         self.ticked.emit()
         self.changed.emit()
+        self._maybe_flush_deferred_autosave()
 
     @Slot()
     def cancel(self) -> None:
