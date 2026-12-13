@@ -76,6 +76,27 @@ pub fn kept_inside(at: Point<i32, Logical>, size: Size<i32, Logical>, area: Rect
     Point::from((at.x.clamp(area.loc.x, last.x), at.y.clamp(area.loc.y, last.y)))
 }
 
+/// A screen, for working out where a window goes.
+struct Screen {
+    whole: Rectangle<i32, Logical>,
+    /// between the top bar and the dock
+    room: Rectangle<i32, Logical>,
+}
+
+/// Where a window goes that was remembered at `was` and is to be put at `at` (there, or a step aside from another of its
+/// app's), so that all of it shows: it was kept on a bigger screen, or the step took it over the edge. It stays on the
+/// screen it was on, also when the step reaches into the next one. A window remembered over two screens was put there by
+/// the person, and goes where it's told.
+fn brought_in(at: Point<i32, Logical>, was: Rectangle<i32, Logical>, screens: &[Screen]) -> Point<i32, Logical> {
+    let on: Vec<_> = screens.iter().filter(|s| s.whole.overlaps(was)).collect();
+    let home = match on[..] {
+        [one] => Some(one),
+        [] => screens.iter().find(|s| s.whole.contains(at)), // (its own screen is gone, and it was found another)
+        _ => None,
+    };
+    home.map_or(at, |s| kept_inside(at, was.size, s.room))
+}
+
 /// The first rule for this app and title, if any.
 fn rule(app: &str, title: &str) -> Option<Value> {
     let rules = rules();
@@ -150,19 +171,22 @@ impl<B: Backend + 'static> HuginnState<B> {
         };
         self.configure_size(window, size, false);
         let at = if taken { was.loc + Point::from((32, 32)) } else { was.loc };
-        Some(self.whole_on_its_screen(self.on_a_screen(at), size))
+        Some(self.whole_on_its_screen(self.on_a_screen(at), Rectangle::new(was.loc, size)))
     }
 
-    /// A remembered place, moved so that the whole window shows: it was kept on a bigger screen, or a second window's step
-    /// aside took it over the edge. One that reaches over two screens was put there by the person, and stays.
-    fn whole_on_its_screen(&self, at: Point<i32, Logical>, size: Size<i32, Logical>) -> Point<i32, Logical> {
-        let window = Rectangle::new(at, size);
-        let screens = self.space.outputs().filter(|o| crate::displays::mirror_of(o).is_none());
-        let on: Vec<_> = screens.filter(|o| self.space.output_geometry(o).is_some_and(|g| g.overlaps(window))).collect();
-        let [o] = on[..] else { return at };
-        let geo = self.space.output_geometry(o).unwrap_or_default();
-        let zone = smithay::desktop::layer_map_for_output(o).non_exclusive_zone();
-        kept_inside(at, size, Rectangle::new(geo.loc + zone.loc, zone.size))
+    /// `at`, moved so that the whole window shows, for a window remembered at `was` (see `brought_in`).
+    fn whole_on_its_screen(&self, at: Point<i32, Logical>, was: Rectangle<i32, Logical>) -> Point<i32, Logical> {
+        let screens: Vec<_> = self
+            .space
+            .outputs()
+            .filter(|o| crate::displays::mirror_of(o).is_none())
+            .filter_map(|o| {
+                let whole = self.space.output_geometry(o)?;
+                let zone = smithay::desktop::layer_map_for_output(o).non_exclusive_zone();
+                Some(Screen { whole, room: Rectangle::new(whole.loc + zone.loc, zone.size) })
+            })
+            .collect();
+        brought_in(at, was, &screens)
     }
 
     /// A rule's screen, if it's here: its make, model and serial (displays::key), its name, or "main". Its work area.
@@ -282,6 +306,23 @@ mod tests {
         // a screen to the right of another keeps it on itself
         let second = Rectangle::new((1280, 0).into(), (1366, 768).into());
         assert_eq!(kept_inside((2000, 300).into(), (1366, 768).into(), second), Point::from((1280, 0)));
+    }
+
+    #[test]
+    fn a_step_aside_doesnt_reach_into_the_next_screen() {
+        let screen = |x, w, h| Screen { whole: Rectangle::new((x, 0).into(), (w, h).into()), room: Rectangle::new((x, 44).into(), (w, h - 44).into()) };
+        let one = [screen(0, 1280, 800)];
+        let two = [screen(0, 1280, 800), screen(1280, 1920, 1080)];
+        let put = |at: (i32, i32), was: (i32, i32), size: (i32, i32), screens: &[Screen]| brought_in(at.into(), Rectangle::new(was.into(), size.into()), screens);
+        // a second window as big as the left screen: not 32 px over the right one
+        assert_eq!(put((32, 76), (0, 44), (1280, 756), &two), Point::from((0, 44)));
+        assert_eq!(put((32, 76), (0, 44), (1280, 756), &one), Point::from((0, 44)));
+        // a small one at the edge, whose step would begin on the right screen
+        assert_eq!(put((1282, 132), (1250, 100), (30, 30), &two), Point::from((1250, 132)));
+        // one the person put over both stays over both
+        assert_eq!(put((1000, 100), (1000, 100), (600, 400), &two), Point::from((1000, 100)));
+        // its screen is gone: whole on the one it was found
+        assert_eq!(put((60, 60), (4000, 100), (1280, 756), &one), Point::from((0, 44)));
     }
 
     #[test]
