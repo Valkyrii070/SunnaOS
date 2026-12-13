@@ -6515,3 +6515,19 @@ Four faults were found and fixed, each with a test that fails without the fix:
 - A place that changed after the Save window (the folder gone, the file now a folder or a link) is refused by Flipbook and Easel.
   The work stays open. Before, the folder was quietly made again, or "name 2" written beside it.
 - The thumbnails in Files had the same weakness as Easel: opening a folder was enough.
+  Files and Photos now have limits too (`huginn_thumb_files`, `huginn_unpack`): only ordinary files are opened, what is unpacked is
+  counted, and a web page, a drawing or a film shows nothing but itself. 106 ordinary files looked the same as before, to the pixel.
+
+## Integration wave: the last things found with a real mouse (2026-12-13)
+
+In the same virtual machine, 1280x800, with the compositor built from this code:
+
+- Search everything (Super+Space) finds a Clips project and an Easel picture by name, and Return opens each in its own app.
+- Found and fixed: giving a new film its name before anything was in it was refused, and the old name came back. It had no folder
+  to rename yet; its first save now makes one with that name.
+- Found and fixed: the first picture made or opened from Easel's start page had the "New picture" box over it. The start page counts
+  as that box and never ended. The test cleared it by hand first, so it never saw this.
+- Compositor, found and fixed: frames left half drawn (161), a second window partly off the screen (162), and a window opened smaller
+  than it says it can be (163). Where the driver can't wait for a frame to be finished, the compositor now does. That can cost a
+  little speed there; it wasn't measured. `prebuilt/` is rebuilt from these sources.
+- Not tried: a real graphics card and two screens.
