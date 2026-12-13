@@ -3391,8 +3391,9 @@ class Tempo(QObject):
                     tracks.append({"channel": 9 if kit else min(15, len(tracks) + (1 if len(tracks) >= 9 else 0)), "program": se.INSTRUMENTS.get((t.get("instrument") or {}).get("id"), {}).get("program", 0),
                                    "notes": notes, "cc": sorted(ccs)})
                     names.append(t["name"])
+            import huginn_store
             target = self._free(folder, name, ".mid")
-            target.write_bytes(se.write_midi(tracks, float(self._p["tempo"]), tuple(self._p["sig"]), names=names, project=self._p))
+            huginn_store.write_bytes(target, se.write_midi(tracks, float(self._p["tempo"]), tuple(self._p["sig"]), names=names, project=self._p), mode=None, preserve_mode=True)
             self.said.emit(f"Saved {target.name} in Music/Tempo Exports", False)
             return str(target)
         self.said.emit("Exporting…", False)
@@ -3402,6 +3403,7 @@ class Tempo(QObject):
         def work():
             try:
                 if kind == "video":                            # the song under the film's picture
+                    import huginn_store
                     v = snap.get("video") or {}
                     if not v.get("file") or not Path(v["file"]).is_file():
                         raise OSError("the film isn't where it was")
@@ -3409,34 +3411,38 @@ class Tempo(QObject):
                         raise OSError("it needs ffmpeg")
                     ext = Path(v["file"]).suffix.lower() if Path(v["file"]).suffix.lower() in (".mov", ".mkv") else ".mp4"
                     target = self._free(folder, name, ext)
-                    wav = target.with_name(f".{target.stem}.song.wav")
+                    wav = target.with_name(f".{target.stem}.{uuid.uuid4().hex[:8]}.song.wav")
                     se.write_wav(str(wav), se.render_song(snap, folder_in), 24)
                     try:
-                        done = subprocess.run(mux_command(v["file"], str(wav), str(target), float(v.get("offset", 0)), float(v.get("duration", 0))),
-                                              capture_output=True, text=True, timeout=3600)
+                        with huginn_store.staged_write(target, mode=None, preserve_mode=True, suffix=f".part{ext}") as tmp:
+                            done = subprocess.run(mux_command(v["file"], str(wav), str(tmp), float(v.get("offset", 0)), float(v.get("duration", 0))),
+                                                  capture_output=True, text=True, timeout=3600)
+                            if done.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
+                                raise OSError((done.stderr.strip().splitlines() or ["ffmpeg stopped"])[-1][:140])
                     finally:
                         wav.unlink(missing_ok=True)
-                    if done.returncode != 0 or not target.is_file():
-                        target.unlink(missing_ok=True)
-                        raise OSError((done.stderr.strip().splitlines() or ["ffmpeg stopped"])[-1][:140])
                     result = (str(target), f"Saved {target.name} in Music/Tempo Exports, the film with your music")
                 elif kind == "stems":
                     out_dir = self._free(folder, f"{name} stems", "")
                     out_dir.mkdir(parents=True)
                     used = set()
-                    for t in snap["tracks"]:
-                        if any(r["track"] == t["id"] for r in snap["regions"]):
-                            safe = re.sub(r"[\\/:*?<>|]+", " ", t["name"]).strip() or t["id"]
-                            stem, k = safe, 2
-                            while stem.lower() in used:            # two tracks named alike: each keeps its own stem
-                                stem, k = f"{safe} {k}", k + 1
-                            used.add(stem.lower())
-                            se.write_wav(str(out_dir / f"{stem}.wav"), se.render_song(snap, folder_in, tracks=[t["id"]]), 24)
+                    try:
+                        for t in snap["tracks"]:
+                            if any(r["track"] == t["id"] for r in snap["regions"]):
+                                safe = re.sub(r"[\\/:*?<>|]+", " ", t["name"]).strip() or t["id"]
+                                stem, k = safe, 2
+                                while stem.lower() in used:            # two tracks named alike: each keeps its own stem
+                                    stem, k = f"{safe} {k}", k + 1
+                                used.add(stem.lower())
+                                se.write_wav(str(out_dir / f"{stem}.wav"), se.render_song(snap, folder_in, tracks=[t["id"]]), 24)
+                    except BaseException:
+                        shutil.rmtree(out_dir, ignore_errors=True)
+                        raise
                     result = (str(out_dir), f"Saved the stems in Music/Tempo Exports/{out_dir.name}")
                 elif kind == "iamf":                           # Eclipsa Audio: Opus in IAMF, in an MP4 (.m4a), with its loudness
                     import huginn_iamf
                     target = self._free(folder, name, ".m4a")
-                    wav = target.with_name(f".{target.stem}.song.wav")
+                    wav = target.with_name(f".{target.stem}.{uuid.uuid4().hex[:8]}.song.wav")
                     se.write_wav(str(wav), se.render_song(snap, folder_in), 24)
                     try:
                         good, why = huginn_iamf.make(str(wav), str(target), title=name)
@@ -3727,7 +3733,8 @@ class Tempo(QObject):
                 ok = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", v["file"], "-vf", f"fps={rate:g},scale=-2:200", "-q:v", "5", str(out / "f%05d.jpg")],
                                     capture_output=True, timeout=7200).returncode == 0
                 if ok:
-                    (out / "done").write_text(json.dumps({"rate": rate, "count": len(list(out.glob("f*.jpg")))}))
+                    import huginn_store
+                    huginn_store.write_json(out / "done", {"rate": rate, "count": len(list(out.glob("f*.jpg")))}, mode=None)
             except (OSError, subprocess.SubprocessError):
                 ok = False
 
@@ -3910,37 +3917,41 @@ class Tempo(QObject):
         self.changed.emit()
 
         def work():
+            import contextlib
+            import huginn_store
             done, notes, gains = [], [], {}
             try:
-                for k, it in enumerate(items):
-                    a0, a1 = tm.seconds(it["start"]), tm.seconds(it["end"])
-                    body = int(round((a1 - a0) * se.SR))
-                    ring = max(tail, 4.0) if it["loop"] else (0.6 if it.get("one") and tail > 0.6 else tail)
+                with contextlib.ExitStack() as stack:
+                    for k, it in enumerate(items):
+                        a0, a1 = tm.seconds(it["start"]), tm.seconds(it["end"])
+                        body = int(round((a1 - a0) * se.SR))
+                        ring = max(tail, 4.0) if it["loop"] else (0.6 if it.get("one") and tail > 0.6 else tail)
 
-                    def draw(tracks):
-                        return se.render_song(snap, folder_in, tracks=tracks, tail=ring, start_beats=it["start"], end_beats=it["end"])
-                    def shape(a):                                   # (one channel is measured as one channel: what the file will hold)
-                        a = tg.seamless(a, body) if it["loop"] else a
-                        return tg.stereo(a.mean(axis=1)) if mono else a
-                    audio = shape(draw(it["tracks"]))
-                    if it.get("one"):                               # a voice line, an effect: its ringing kept, the silence after it not
-                        loud = np.nonzero(np.abs(audio).max(axis=1) > 10 ** (-66 / 20))[0]
-                        audio = audio[:max(body if len(loud) == 0 else min(len(audio), max(int(loud[-1]) + se.SR // 100, 1)), 1)]
-                    if "of" in it:                                  # layers of one piece share one gain: the mix's, so they still add up to it
-                        if it["of"] not in gains:
-                            mix = draw(None)
-                            gains[it["of"]] = tg.normalise(shape(mix), how, target, mono=mono)[1]
-                        info = gains[it["of"]]
-                        audio = (audio * (10 ** (info["gain"] / 20))).astype(np.float32)
-                    else:
-                        audio, info = tg.normalise(audio, how, target, mono=mono)
-                    if info.get("note") and (it.get("of", it["key"]), info["note"]) not in notes:
-                        notes.append((it.get("of", it["key"]), info["note"]))
-                    target_file = folder / (it["stem"] + ext)
-                    if not tg.write(str(target_file), audio, fmt, rate, mono, (0.0, len(audio) / se.SR) if it["loop"] else None):
-                        raise OSError(f"{target_file.name} couldn't be written")
-                    done.append(str(target_file))
-                    self._back.emit(lambda n=k + 1: self._game_step(f"Exporting {n} of {len(items)}…"))
+                        def draw(tracks):
+                            return se.render_song(snap, folder_in, tracks=tracks, tail=ring, start_beats=it["start"], end_beats=it["end"])
+                        def shape(a):                                   # (one channel is measured as one channel: what the file will hold)
+                            a = tg.seamless(a, body) if it["loop"] else a
+                            return tg.stereo(a.mean(axis=1)) if mono else a
+                        audio = shape(draw(it["tracks"]))
+                        if it.get("one"):                               # a voice line, an effect: its ringing kept, the silence after it not
+                            loud = np.nonzero(np.abs(audio).max(axis=1) > 10 ** (-66 / 20))[0]
+                            audio = audio[:max(body if len(loud) == 0 else min(len(audio), max(int(loud[-1]) + se.SR // 100, 1)), 1)]
+                        if "of" in it:                                  # layers of one piece share one gain: the mix's, so they still add up to it
+                            if it["of"] not in gains:
+                                mix = draw(None)
+                                gains[it["of"]] = tg.normalise(shape(mix), how, target, mono=mono)[1]
+                            info = gains[it["of"]]
+                            audio = (audio * (10 ** (info["gain"] / 20))).astype(np.float32)
+                        else:
+                            audio, info = tg.normalise(audio, how, target, mono=mono)
+                        if info.get("note") and (it.get("of", it["key"]), info["note"]) not in notes:
+                            notes.append((it.get("of", it["key"]), info["note"]))
+                        target_file = folder / (it["stem"] + ext)
+                        tmp = stack.enter_context(huginn_store.staged_write(target_file, mode=None, preserve_mode=True, suffix=f".part{ext}"))
+                        if not tg.write(str(tmp), audio, fmt, rate, mono, (0.0, len(audio) / se.SR) if it["loop"] else None) or not tmp.is_file() or tmp.stat().st_size == 0:
+                            raise OSError(f"{target_file.name} couldn't be written")
+                        done.append(str(target_file))
+                        self._back.emit(lambda n=k + 1: self._game_step(f"Exporting {n} of {len(items)}…"))
                 kind = tg.project_kind(folder)
                 text = f"Wrote {len(done)} file{'' if len(done) == 1 else 's'} to {folder}." + (f" {len(notes)} couldn't reach the loudness asked for without clipping." if notes else "")
                 if over:
@@ -3949,6 +3960,7 @@ class Tempo(QObject):
                     text += " " + kind["note"]
                 result = (str(folder), text, False)
             except Exception as err:                                # noqa: BLE001 (whatever went wrong is said, and the window is let go)
+                done.clear()
                 result = ("", f"Couldn't export: {err}", True)
             self._back.emit(lambda: self._game_done(result, done))
         threading.Thread(target=work, daemon=True).start()

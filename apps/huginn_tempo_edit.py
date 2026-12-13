@@ -399,7 +399,16 @@ def write_clip(target: str, clip: Clip, kind: str = "wav", rate: int = SR, bits:
             _write_wav(tmp, clip, a, b, channels, shaped, floating=preserve_samples)
         else:
             raise OSError("saving that kind of file needs ffmpeg")
+        if not tmp.is_file() or tmp.stat().st_size == 0:
+            raise OSError("export wrote an empty file")
+        import huginn_store
+        sfd = os.open(str(tmp), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        try:
+            os.fsync(sfd)
+        finally:
+            os.close(sfd)
         os.replace(tmp, target)
+        huginn_store._fsync_dir(target.parent)
     finally:
         if tmp.exists():
             tmp.unlink()
@@ -424,6 +433,8 @@ def _write_wav(path: Path, clip: Clip, a: int, b: int, channels: int, shaped, *,
             out = np.empty((v.size, 3), np.uint8)
             out[:, 0], out[:, 1], out[:, 2] = v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF
             fh.write(out.tobytes())
+        fh.flush()
+        os.fsync(fh.fileno())
 
 
 # ------------------------------------------------------------------------------------------------ measuring

@@ -10,11 +10,13 @@
     svg         an animated SVG (each frame stays vector; browsers play it)
 
 Options: {"bg": False for a see-through background, "scale": 0.25–4, "range": [first, last] frames}."""
+import contextlib
 import json
 import math
 import os
 import shutil
 import subprocess
+import tempfile
 import threading
 from pathlib import Path
 
@@ -22,6 +24,7 @@ from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QRectF, QSize
 from PySide6.QtGui import QImage, QPainter
 
 import huginn_animate_doc as ad
+import huginn_store
 
 KINDS = ("mp4", "webm", "gif", "webp", "apng", "png", "sheet", "svg")
 VIDEO = ("mp4", "webm")
@@ -92,12 +95,28 @@ def export(doc: dict, kind: str, out: Path, opts: dict = None, step=lambda f: No
     frames = frames_of(doc, opts)
     out = Path(out)
     if kind == "png":
-        out.mkdir(parents=True, exist_ok=True)
-        for n, f in enumerate(frames):
-            name = out / f"frame-{n + 1:05d}.png"
-            if not image(doc, f, opts).save(str(name)):          # (a full disk is said, not reported as done)
-                raise OSError(f"{name.name} couldn't be written")
-            step((n + 1) / len(frames))
+        existed = out.exists()
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with huginn_store.locked(out.parent / f".{out.name}", wait=10.0):
+            out.mkdir(parents=True, exist_ok=True)
+            names = set()
+            try:
+                with contextlib.ExitStack() as stack:
+                    for n, f in enumerate(frames):
+                        name = out / f"frame-{n + 1:05d}.png"
+                        names.add(name.name)
+                        tmp = stack.enter_context(huginn_store.staged_write(name, mode=None, preserve_mode=True, suffix=".saving.png"))
+                        if not image(doc, f, opts).save(str(tmp), "PNG") or not tmp.is_file() or tmp.stat().st_size == 0:
+                            raise OSError(f"{name.name} couldn't be written")
+                        step((n + 1) / len(frames))
+            except BaseException:
+                if not existed:
+                    with contextlib.suppress(OSError):
+                        out.rmdir()
+                raise
+            for old in out.glob("frame-*.png"):
+                if old.name not in names:
+                    old.unlink(missing_ok=True)
         return str(out)
     if kind in ("webp", "apng") or (kind == "gif" and not shutil.which("ffmpeg")):
         w, h, _ = size_of(doc, opts)
@@ -109,12 +128,15 @@ def export(doc: dict, kind: str, out: Path, opts: dict = None, step=lambda f: No
             pics.append(_pil(image(doc, f, opts)))
             step((n + 1) / len(frames) * 0.9)
         ms = max(10, round(1000 / doc["fps"]))
-        if kind == "webp":
-            pics[0].save(str(out), "WEBP", save_all=True, append_images=pics[1:], duration=ms, loop=0, quality=92, method=4)
-        elif kind == "apng":
-            pics[0].save(str(out), "PNG", save_all=True, append_images=pics[1:], duration=ms, loop=0, disposal=1, blend=0)
-        else:
-            pics[0].save(str(out), "GIF", save_all=True, append_images=pics[1:], duration=ms, loop=0, disposal=2)
+        with huginn_store.staged_write(out, mode=None, preserve_mode=True, suffix=f".saving{out.suffix or '.' + kind}") as tmp:
+            if kind == "webp":
+                pics[0].save(str(tmp), "WEBP", save_all=True, append_images=pics[1:], duration=ms, loop=0, quality=92, method=4)
+            elif kind == "apng":
+                pics[0].save(str(tmp), "PNG", save_all=True, append_images=pics[1:], duration=ms, loop=0, disposal=1, blend=0)
+            else:
+                pics[0].save(str(tmp), "GIF", save_all=True, append_images=pics[1:], duration=ms, loop=0, disposal=2)
+            if not tmp.is_file() or tmp.stat().st_size == 0:
+                raise OSError(f"{out.name} couldn't be written")
         step(1.0)
         return str(out)
     if kind == "sheet":
@@ -150,7 +172,11 @@ def video(doc: dict, kind: str, out: Path, opts: dict, frames: list, step, base:
         codec = codec + ["-filter_complex", chain, "-map", "0:v", "-map", "[aout]", "-c:a", "aac" if kind == "mp4" else "libopus", "-b:a", "192k"]
         codec += ["-t", f"{len(frames) / fps:.3f}"]
     codec += ["-frames:v", str(len(frames))]
-    part = out.with_name(f".{out.stem}.part{out.suffix}")         # written beside it, named as asked only when whole
+    out.parent.mkdir(parents=True, exist_ok=True)
+    target_mode = huginn_store._target_mode(out, None, True, False)
+    fd, part_str = tempfile.mkstemp(dir=str(out.parent), prefix=f".{out.stem}.", suffix=f".part{out.suffix or '.' + kind}")
+    os.close(fd)
+    part = Path(part_str)                                         # unique part beside target, keeping ending for ffmpeg
     proc = subprocess.Popen(cmd + codec + [str(part)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     said = []                                                     # (ffmpeg's complaints read as they come: it never waits on them)
     reader = threading.Thread(target=lambda: said.append(proc.stderr.read()), daemon=True)
@@ -166,9 +192,16 @@ def video(doc: dict, kind: str, out: Path, opts: dict, frames: list, step, base:
         code = proc.wait()
         reader.join(5)
         err = b"".join(said).decode(errors="replace").strip()
-        if code != 0:
+        if code != 0 or not part.is_file() or part.stat().st_size == 0:
             raise OSError(err.splitlines()[-1] if err else f"ffmpeg stopped ({code})")
+        sfd = os.open(str(part), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        try:
+            huginn_store._set_mode(sfd, target_mode)
+            os.fsync(sfd)
+        finally:
+            os.close(sfd)
         os.replace(part, out)
+        huginn_store._fsync_dir(out.parent)
     except BaseException:                                         # a frame that couldn't be drawn, a stop: no ffmpeg left behind
         if proc.poll() is None:
             proc.kill()
@@ -219,8 +252,6 @@ def sprite_sheet(doc: dict, out: Path, opts: dict, frames: list, step) -> str:
         step((i + 1) / n * 0.9)
     p.end()
     out = out.with_suffix(".png")
-    if not sheet.save(str(out)):
-        raise OSError(f"couldn't write {out}")
     stem = out.stem
     ms = round(1000 / doc["fps"])
     meta = {"frames": {f"{stem}_{i:04d}": {"frame": {"x": x, "y": y, "w": w, "h": h}, "rotated": False, "trimmed": False,
@@ -228,7 +259,6 @@ def sprite_sheet(doc: dict, out: Path, opts: dict, frames: list, step) -> str:
                        for i, (x, y) in enumerate(rects)},
             "meta": {"app": "Sunna OS Flipbook", "image": out.name, "format": "RGBA8888", "size": {"w": cols * w, "h": rows * h}, "scale": "1",
                      "frameTags": [{"name": stem, "from": 0, "to": n - 1, "direction": "forward"}], "fps": doc["fps"]}}
-    out.with_suffix(".json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
     res = _godot_res(out).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")   # (a quote in a folder's name can't end the string)
     lines = [f'[gd_resource type="SpriteFrames" load_steps={n + 2} format=3]', "", f'[ext_resource type="Texture2D" path="{res}" id="1_sheet"]', ""]
     for i, (x, y) in enumerate(rects):
@@ -236,7 +266,19 @@ def sprite_sheet(doc: dict, out: Path, opts: dict, frames: list, step) -> str:
     frames_tres = ", ".join('{\n"duration": 1.0,\n"texture": SubResource("AtlasTexture_%d")\n}' % i for i in range(n))
     name = "".join(ch if ch.isalnum() or ch == "_" else "_" for ch in stem.lower()) or "default"
     lines += ["[resource]", 'animations = [{\n"frames": [' + frames_tres + '],\n"loop": true,\n"name": &"' + name + '",\n"speed": ' + f"{float(doc['fps'])}" + "\n}]", ""]
-    out.with_suffix(".tres").write_text("\n".join(lines), encoding="utf-8")
+    json_text = json.dumps(meta, indent=1)
+    tres_text = "\n".join(lines)
+    # Stage the PNG, JSON and .tres together before replacing any of them so a failure never mixes files from two runs.
+    with huginn_store.locked(out, wait=10.0), contextlib.ExitStack() as stack:
+        tmp_png = stack.enter_context(huginn_store.staged_write(out, mode=None, preserve_mode=True, suffix=".saving.png"))
+        tmp_json = stack.enter_context(huginn_store.staged_write(out.with_suffix(".json"), mode=None, preserve_mode=True, suffix=".saving.json"))
+        tmp_tres = stack.enter_context(huginn_store.staged_write(out.with_suffix(".tres"), mode=None, preserve_mode=True, suffix=".saving.tres"))
+        if not sheet.save(str(tmp_png), "PNG") or not tmp_png.is_file() or tmp_png.stat().st_size == 0:
+            raise OSError(f"couldn't write {out}")
+        tmp_json.write_text(json_text, encoding="utf-8")
+        tmp_tres.write_text(tres_text, encoding="utf-8")
+        if tmp_json.stat().st_size == 0 or tmp_tres.stat().st_size == 0:
+            raise OSError(f"couldn't write {out}")
     step(1.0)
     return str(out)
 
@@ -247,19 +289,34 @@ def svg(doc: dict, out: Path, opts: dict, frames: list, step) -> str:
     w, h, k = size_of(doc, opts)
     n = len(frames)
     dur = n / doc["fps"]
-    # written to the file a frame at a time (every frame's drawing was held, then joined, then written), through a part
-    # file that takes the name only once it's whole
-    part = out.with_name(f".{out.stem}.part{out.suffix}")
-    fh = open(part, "w", encoding="utf-8")
+    # written to the file a frame at a time (every frame's drawing was held, then joined, then written), through a
+    # unique part file beside the target, flushed to disk before taking the name
+    out.parent.mkdir(parents=True, exist_ok=True)
+    target_mode = huginn_store._target_mode(out, None, True, False)
+    fd, part_str = tempfile.mkstemp(dir=str(out.parent), prefix=f".{out.stem}.", suffix=f".part{out.suffix or '.svg'}")
+    part = Path(part_str)
+    fh = None
     try:
+        huginn_store._set_mode(fd, target_mode)
+        fh = os.fdopen(fd, "w", encoding="utf-8")
+        fd = -1
         fh.write(f'<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
                  f'width="{w}" height="{h}" viewBox="0 0 {w} {h}">\n<title>{_esc(out.stem)}</title>\n')
         _svg_frames(doc, fh, frames, opts, w, h, k, dur, step, QSvgGenerator)
         fh.write("</svg>\n")
+        fh.flush()
+        os.fsync(fh.fileno())
         fh.close()
+        fh = None
+        if not part.is_file() or part.stat().st_size == 0:
+            raise OSError(f"couldn't write {out}")
         os.replace(part, out)
+        huginn_store._fsync_dir(out.parent)
     except BaseException:
-        fh.close()
+        if fh is not None:
+            fh.close()
+        elif fd >= 0:
+            os.close(fd)
         part.unlink(missing_ok=True)
         raise
     step(1.0)

@@ -2219,8 +2219,10 @@ def render_track(project: dict, tid: str, audio_dir: Path = None, tail: float = 
 
 
 def write_wav(path: str, audio: np.ndarray, bits: int = 24) -> None:
-    """A stereo WAV, written beside the file and moved into place: a full disk leaves the old file (or none), never
-    half of one."""
+    """A stereo WAV, written beside the file, flushed and moved into place: a full disk leaves the old file (or none),
+    never half of one."""
+    import tempfile
+    import huginn_store
     a = np.asarray(audio, np.float32)
     if a.ndim == 1:
         a = a[:, None]
@@ -2229,44 +2231,61 @@ def write_wav(path: str, audio: np.ndarray, bits: int = 24) -> None:
     if a.shape[1] == 1:
         a = np.repeat(a, 2, axis=1)
     a = np.clip(np.nan_to_num(a, nan=0.0, posinf=1.0, neginf=-1.0), -1, 1)
-    part = f"{path}.{os.getpid()}.part"
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target_mode = huginn_store._target_mode(target, None, True, False)
+    fd, part = tempfile.mkstemp(dir=str(target.parent), prefix=f".{target.name}.", suffix=".part.wav")
     try:
-        _write_wav_to(part, a, bits)
-        os.replace(part, path)
-    except BaseException:
         try:
-            os.unlink(part)
-        except OSError:
-            pass
+            huginn_store._set_mode(fd, target_mode)
+            with os.fdopen(fd, "wb") as fh:
+                fd = -1
+                _write_wav_stream(fh, a, bits)
+                fh.flush()
+                os.fsync(fh.fileno())
+        finally:
+            if fd >= 0:
+                os.close(fd)
+        if not os.path.isfile(part) or os.path.getsize(part) == 0:
+            raise OSError("WAV couldn't be written")
+        os.replace(part, target)
+        huginn_store._fsync_dir(target.parent)
+    except BaseException:
+        Path(part).unlink(missing_ok=True)
         raise
 
 
-def _write_wav_to(path: str, a: np.ndarray, bits: int) -> None:
-    with open(path, "wb") as fh:
-        frames = len(a)
-        if bits == 16:
-            data = (a * 32767).astype("<i2").tobytes()
-        else:
-            v = (a * 8388607).astype(np.int32).reshape(-1)
-            b = np.empty((v.size, 3), np.uint8)
-            b[:, 0], b[:, 1], b[:, 2] = v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF
-            data = b.tobytes()
-        align = 2 * bits // 8
-        fh.write(b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVE")
-        fh.write(b"fmt " + struct.pack("<IHHIIHH", 16, 1, 2, SR, SR * align, align, bits))
-        fh.write(b"data" + struct.pack("<I", len(data)) + data)
-        del frames
+def _write_wav_stream(fh, a: np.ndarray, bits: int) -> None:
+    if bits == 16:
+        data = (a * 32767).astype("<i2").tobytes()
+    else:
+        v = (a * 8388607).astype(np.int32).reshape(-1)
+        b = np.empty((v.size, 3), np.uint8)
+        b[:, 0], b[:, 1], b[:, 2] = v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF
+        data = b.tobytes()
+    align = 2 * bits // 8
+    fh.write(b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVE")
+    fh.write(b"fmt " + struct.pack("<IHHIIHH", 16, 1, 2, SR, SR * align, align, bits))
+    fh.write(b"data" + struct.pack("<I", len(data)) + data)
 
 
 def encode(audio: np.ndarray, target: str, kind: str) -> bool:
     """FLAC, MP3, Ogg or AAC through ffmpeg (raw float in, so nothing is lost on the way)."""
+    import huginn_store
     codec = {"flac": ["-c:a", "flac"], "mp3": ["-c:a", "libmp3lame", "-b:a", "256k"], "ogg": ["-c:a", "libvorbis", "-q:a", "7"],
              "m4a": ["-c:a", "aac", "-b:a", "256k"]}.get(kind)
     if not codec or not shutil.which("ffmpeg"):
         return False
-    r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(SR), "-ac", "2", "-i", "-"] + codec + [target],
-                       input=np.ascontiguousarray(audio, np.float32).tobytes(), capture_output=True, timeout=900)
-    return r.returncode == 0
+    raw = np.ascontiguousarray(audio, np.float32).tobytes()
+    try:
+        with huginn_store.staged_write(target, mode=None, preserve_mode=True, suffix=f".part.{kind}") as tmp:
+            r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(SR), "-ac", "2", "-i", "-"] + codec + [str(tmp)],
+                               input=raw, capture_output=True, timeout=900)
+            if r.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
+                raise OSError("ffmpeg encode failed")
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return True
 
 
 # ------------------------------------------------------------------------------------------------ MIDI files

@@ -18,6 +18,7 @@ and a Godot SpriteFrames), animated SVG (huginn_animate_export).
 
 The document and what any frame of it shows: huginn_animate_doc (its docstring has the file format). Saved as you
 go, a moment after each change; undo goes back step by step."""
+import contextlib
 import copy
 import hashlib
 import itertools
@@ -2078,19 +2079,30 @@ class Animate(QObject):
         return True
 
     def _keep_safe(self) -> bool:
-        """Saved, or (when saving fails) kept as a recovery copy, or False: then nothing must replace it."""
+        """Saved, or (when saving fails) kept as a private recovery copy, or False: then nothing must replace it."""
         if self.save():
             return True
+        import huginn_store
         name = (self._path.stem if self._path else "Untitled Animation") + time.strftime(" (unsaved %Y-%m-%d %H.%M)")
-        for folder in (RECOVERY, Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.TempLocation) or "/tmp")):
+        folders = [RECOVERY]
+        rt = os.environ.get("XDG_RUNTIME_DIR")
+        if rt:
+            folders.append(Path(rt) / "huginn-flipbook-recovery")
+        for folder in folders:
+            claimed = None
             try:
-                folder.mkdir(parents=True, exist_ok=True)
-                target = folder / f"{name}.hanim"
-                target.write_text(json.dumps(self._doc), encoding="utf-8")
-                self._dirty = False
-                self.said.emit(f"It couldn't be saved where it was, so a copy is kept: {target}", True)
+                folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+                with contextlib.suppress(OSError):
+                    if folder.stat().st_mode & 0o077:
+                        os.chmod(folder, 0o700)
+                claimed = _claim_file(folder, name, ".hanim")
+                huginn_store.write_json(claimed, self._doc, mode=0o600)
+                # Keep _dirty True until the real document file is saved.
+                self.said.emit(f"It couldn't be saved where it was, so a copy is kept: {claimed}", True)
                 return True
             except OSError:
+                if claimed is not None:
+                    claimed.unlink(missing_ok=True)
                 continue
         self.said.emit("The animation couldn't be saved anywhere, so it stays open: free some space and save it.", True)
         return False

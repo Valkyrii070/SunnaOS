@@ -136,8 +136,8 @@ def write_wav(path: str, audio: np.ndarray, bits: int = 24, rate: int = SR, loop
     if loop and 0 <= loop[0] < loop[1] <= len(a):
         smpl = struct.pack("<9I", 0, 0, int(1e9 / rate), 60, 0, 0, 0, 1, 0) + struct.pack("<6I", 0, 0, int(loop[0]), int(loop[1]) - 1, 0, 0)
         chunks += b"smpl" + struct.pack("<I", len(smpl)) + smpl
-    with open(path, "wb") as fh:
-        fh.write(b"RIFF" + struct.pack("<I", 4 + len(chunks)) + b"WAVE" + chunks)
+    import huginn_store
+    huginn_store.write_bytes(path, b"RIFF" + struct.pack("<I", 4 + len(chunks)) + b"WAVE" + chunks, mode=None, preserve_mode=True)
 
 
 def read_wav_info(path: str) -> dict:
@@ -165,6 +165,7 @@ def read_wav_info(path: str) -> dict:
 def encode(audio: np.ndarray, target: str, kind: str, rate: int = SR, loop: tuple = None, quality: int = 6) -> bool:
     """Ogg Vorbis or FLAC through ffmpeg; loop points go in as the tags LOOPSTART and LOOPLENGTH (in samples), the
     convention RPG Maker began and many engines and players follow."""
+    import huginn_store
     codec = {"ogg": ["-c:a", "libvorbis", "-q:a", str(quality)], "flac": ["-c:a", "flac"]}.get(kind)
     if not codec or not shutil.which("ffmpeg"):
         return False
@@ -172,11 +173,14 @@ def encode(audio: np.ndarray, target: str, kind: str, rate: int = SR, loop: tupl
     ch = 1 if a.ndim == 1 else a.shape[1]
     tags = ["-metadata", f"LOOPSTART={int(loop[0])}", "-metadata", f"LOOPLENGTH={int(loop[1] - loop[0])}"] if loop else []
     try:
-        r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(rate), "-ac", str(ch), "-i", "-"] + codec + tags + [target],
-                           input=a.tobytes(), capture_output=True, timeout=900)
+        with huginn_store.staged_write(target, mode=None, preserve_mode=True, suffix=f".part.{kind}") as tmp:
+            r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(rate), "-ac", str(ch), "-i", "-"] + codec + tags + [str(tmp)],
+                               input=a.tobytes(), capture_output=True, timeout=900)
+            if r.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
+                raise OSError("ffmpeg encode failed")
     except (OSError, subprocess.SubprocessError):
         return False
-    return r.returncode == 0
+    return True
 
 
 def write(path: str, audio: np.ndarray, fmt: str = "wav24", rate: int = SR, mono: bool = False, loop_seconds: tuple = None) -> bool:

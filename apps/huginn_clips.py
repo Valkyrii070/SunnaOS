@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import threading
 import time
+import uuid
 import weakref
 from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
@@ -25,6 +26,15 @@ from PySide6.QtCore import Property, QFile, QObject, QProcess, QStandardPaths, Q
 from PySide6.QtGui import QImage
 
 from huginn_lazy import Lazy
+import huginn_store
+
+
+def _fsync_file(path: Path) -> None:
+    fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 cv2 = Lazy("cv2")          # brought in when first used (it takes half a second to import); false when it isn't installed
 cv2.warm(2.5)
@@ -4782,8 +4792,9 @@ class Clips(QObject):
             self.said.emit("Careful steadying needs ffmpeg; the quick version is used meanwhile.", True)
             return
         STAB.mkdir(parents=True, exist_ok=True)
-        trf = out.with_suffix(".trf")
-        part = out.with_name(out.stem + ".part.mp4")
+        tag = uuid.uuid4().hex[:8]
+        trf = out.with_name(f".{out.stem}.{tag}.trf")
+        part = out.with_name(f".{out.stem}.{tag}.part.mp4")
         # (the motion file named bare, run from its folder: the whole path went into the filter, where a ":" or ","
         # in it split the filter's options)
         detect, apply = stab_commands(os.path.abspath(m["path"]), trf.name, str(part), strength)
@@ -4820,7 +4831,12 @@ class Clips(QObject):
         def after_apply(code):
             if code != 0 or not part.is_file() or part.stat().st_size == 0:
                 return failed()
-            os.replace(part, out)                            # (filed by the footage: kept, whichever project is open)
+            try:
+                _fsync_file(part)
+                os.replace(part, out)                            # (filed by the footage: kept, whichever project is open)
+                huginn_store._fsync_dir(out.parent)
+            except OSError:
+                return failed()
             trf.unlink(missing_ok=True)
             if gen != self._project_gen:
                 return
@@ -4833,6 +4849,7 @@ class Clips(QObject):
 
         def failed():
             part.unlink(missing_ok=True)
+            trf.unlink(missing_ok=True)
             if gen != self._project_gen:
                 return
             self._steadying.pop(cid, None)
@@ -4933,7 +4950,7 @@ class Clips(QObject):
             return ""
         target = self._target(".vtt" if kind == "vtt" else ".srt")
         try:
-            target.write_text(to_vtt(items) if kind == "vtt" else to_srt(items), encoding="utf-8")
+            huginn_store.write_text(target, to_vtt(items) if kind == "vtt" else to_srt(items), mode=None, preserve_mode=True)
         except OSError as e:
             self.said.emit(f"Couldn't save them: {e.strerror or e}", True)
             return ""
@@ -5104,18 +5121,28 @@ class Clips(QObject):
 
         def make():
             folder.mkdir(parents=True, exist_ok=True)
-            if mlt is not None:
-                e = Engine(lambda *a: None, lambda *a: None)
-                e.load(xml, (w, h), int(self._p.get("fps", 30)))
-                img = e.image(n)
-                if img is not None and img.save(str(out)):
-                    return str(out)
-            work = CACHE / "still"
-            work.mkdir(parents=True, exist_ok=True)
-            (work / "full.mlt").write_text(xml, encoding="utf-8")
-            subprocess.run(["melt", str(work / "full.mlt"), f"in={n}", f"out={n}", "-consumer", f"avformat:{out}", "vcodec=png", "f=image2", "update=1", "an=1",
-                            f"width={w}", f"height={h}", "sample_aspect_num=1", "sample_aspect_den=1"], capture_output=True, timeout=120)
-            return str(out) if out.exists() and out.stat().st_size > 0 and not QImage(str(out)).isNull() else ""
+            try:
+                with huginn_store.staged_write(out, mode=None, preserve_mode=True, suffix=".saving.png") as tmp:
+                    if mlt is not None:
+                        e = Engine(lambda *a: None, lambda *a: None)
+                        e.load(xml, (w, h), int(self._p.get("fps", 30)))
+                        img = e.image(n)
+                        if img is not None and img.save(str(tmp), "PNG") and tmp.is_file() and tmp.stat().st_size > 0:
+                            return str(out)
+                    work = CACHE / "still"
+                    work.mkdir(parents=True, exist_ok=True)
+                    mlt_file = work / f"full-{os.getpid()}-{uuid.uuid4().hex[:8]}.mlt"
+                    try:
+                        mlt_file.write_text(xml, encoding="utf-8")
+                        done_r = subprocess.run(["melt", str(mlt_file), f"in={n}", f"out={n}", "-consumer", f"avformat:{tmp}", "vcodec=png", "f=image2", "update=1", "an=1",
+                                                 f"width={w}", f"height={h}", "sample_aspect_num=1", "sample_aspect_den=1"], capture_output=True, timeout=120)
+                    finally:
+                        mlt_file.unlink(missing_ok=True)
+                    if done_r.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0 or QImage(str(tmp)).isNull():
+                        raise OSError("frame render failed")
+                return str(out)
+            except (OSError, subprocess.SubprocessError):
+                return ""
 
         def done(path):
             if isinstance(path, str) and path:
@@ -5267,20 +5294,23 @@ class Clips(QObject):
                            "another format.", True)
             return
         target = self._target(PRESETS[preset]["ext"], film.get("name"))
-        part_file = target.with_name(f".{target.stem}.part{target.suffix}")
+        tag = uuid.uuid4().hex[:8]
+        part_file = target.with_name(f".{target.stem}.{tag}.part{target.suffix}")
         work = CACHE / "export"
         work.mkdir(parents=True, exist_ok=True)
-        (work / "project.mlt").write_text(self._xml(W, H, export=True), encoding="utf-8")
+        mlt_file = work / f"project-{os.getpid()}-{tag}.mlt"
+        mlt_file.write_text(self._xml(W, H, export=True), encoding="utf-8")
         fps = int(film.get("fps", 30))
         rng = film.get("range") if part else None
         if rng:                                              # (marked before the film got shorter: to its end, said as such)
             rng = [min(float(rng[0]), total(film)), min(float(rng[1]), total(film))]
             if rng[1] - rng[0] < 1 / fps:
+                mlt_file.unlink(missing_ok=True)
                 self.said.emit("The part marked is past the end of the film now: mark it again (I and O).", True)
                 return
         # the film's own frames: the whole film was made a frame longer than it is
         span = (round(rng[0] * fps), max(round(rng[0] * fps), round(rng[1] * fps) - 1)) if rng else (0, max(0, round(total(film) * fps) - 1))
-        args = export_command(str(work / "project.mlt"), str(part_file), preset, quality, W, H, fps, frames=span,
+        args = export_command(str(mlt_file), str(part_file), preset, quality, W, H, fps, frames=span,
                               depth=int(film.get("depth", self._p.get("depth", 8))))
         proc = QProcess(self)
         proc.setProcessChannelMode(QProcess.MergedChannels)
@@ -5296,7 +5326,8 @@ class Clips(QObject):
 
         def finished(code, _status):
             self._export.update(busy=False, proc=None)
-            if code == 0 and Path(part_file).exists() and Path(part_file).stat().st_size > 0 and PRESETS[preset].get("then") == "iamf":
+            mlt_file.unlink(missing_ok=True)
+            if not self._export.get("stopped") and code == 0 and Path(part_file).exists() and Path(part_file).stat().st_size > 0 and PRESETS[preset].get("then") == "iamf":
                 self._export.update(busy=True, share=0.99)        # the sound into Eclipsa Audio, the picture as it is
                 self.changed.emit()
 
@@ -5312,7 +5343,9 @@ class Clips(QObject):
                     elif Path(part_file).exists():              # the render was good: it's kept, without the IAMF sound
                         fallback = target.with_name(f"{target.stem} (stereo){target.suffix}")
                         try:
+                            _fsync_file(Path(part_file))
                             os.replace(part_file, fallback)
+                            huginn_store._fsync_dir(fallback.parent)
                         except OSError:
                             Path(part_file).unlink(missing_ok=True)
                             fallback = None
@@ -5330,9 +5363,16 @@ class Clips(QObject):
                     self._post(back)
                 threading.Thread(target=mix, daemon=True).start()
                 return
-            if code == 0 and Path(part_file).exists() and Path(part_file).stat().st_size > 0:
-                os.replace(part_file, target)
-                saved()
+            if not self._export.get("stopped") and code == 0 and Path(part_file).exists() and Path(part_file).stat().st_size > 0:
+                try:
+                    _fsync_file(Path(part_file))
+                    os.replace(part_file, target)
+                    huginn_store._fsync_dir(target.parent)
+                except OSError as err:
+                    Path(part_file).unlink(missing_ok=True)
+                    self.said.emit(f"The video couldn't be made: {err.strerror or err}", True)
+                else:
+                    saved()
             else:
                 Path(part_file).unlink(missing_ok=True)
                 if not self._export.get("stopped"):
@@ -5349,7 +5389,7 @@ class Clips(QObject):
                          for a, b, text in items if b > rng[0] and a < rng[1]]
             if items:                                   # the captions go alongside, for players and video sites
                 try:
-                    target.with_suffix(".srt").write_text(to_srt(items), encoding="utf-8")
+                    huginn_store.write_text(target.with_suffix(".srt"), to_srt(items), mode=None, preserve_mode=True)
                 except OSError:
                     pass
             said = f"Saved {target.name} in Videos/Clips" + (" with its captions (.srt)" if items else "")
@@ -5361,7 +5401,7 @@ class Clips(QObject):
                     chapters[0] = (0.0, chapters[0][1], chapters[0][2])
             if len(chapters) >= 2 and PRESETS[preset].get("then") == "iamf":       # (a copy wouldn't keep IAMF's groups: the list goes alongside)
                 try:
-                    target.with_name(f"{target.stem} chapters.txt").write_text(chapters_text(chapters) + "\n", encoding="utf-8")
+                    huginn_store.write_text(target.with_name(f"{target.stem} chapters.txt"), chapters_text(chapters) + "\n", mode=None, preserve_mode=True)
                     said += ", with its chapters alongside"
                 except OSError:
                     pass
@@ -5379,12 +5419,14 @@ class Clips(QObject):
     def _put_chapters(self, target: Path, chapters: list, said: str) -> None:
         """Write the chapters into the saved video (players show them in their timeline), and alongside as the list
         video sites read from a description."""
-        meta = target.with_name(f".{target.stem}.chapters.txt")
-        tmp = target.with_name(f".{target.stem}.chaptered{target.suffix}")
+        tag = uuid.uuid4().hex[:8]
+        meta = target.with_name(f".{target.stem}.{tag}.chapters.txt")
+        tmp = target.with_name(f".{target.stem}.{tag}.chaptered{target.suffix}")
         try:
             meta.write_text(chapters_meta(chapters), encoding="utf-8")
-            target.with_name(f"{target.stem} chapters.txt").write_text(chapters_text(chapters) + "\n", encoding="utf-8")
+            huginn_store.write_text(target.with_name(f"{target.stem} chapters.txt"), chapters_text(chapters) + "\n", mode=None, preserve_mode=True)
         except OSError:
+            meta.unlink(missing_ok=True)
             self.said.emit(said, False)
             return
         args = ["ffmpeg", "-v", "error", "-y", "-i", str(target), "-i", str(meta), "-map", "0", "-map_metadata", "0", "-map_chapters", "1", "-c", "copy"]
@@ -5396,8 +5438,15 @@ class Clips(QObject):
         def done(code, _s):
             meta.unlink(missing_ok=True)
             if code == 0 and tmp.is_file() and tmp.stat().st_size > 0:
-                os.replace(tmp, target)
-                self.said.emit(said + f", {len(chapters)} chapters (listed alongside too)", False)
+                try:
+                    _fsync_file(tmp)
+                    os.replace(tmp, target)
+                    huginn_store._fsync_dir(target.parent)
+                except OSError:
+                    tmp.unlink(missing_ok=True)
+                    self.said.emit(said + " (the chapters couldn't be put in; their list is alongside)", False)
+                else:
+                    self.said.emit(said + f", {len(chapters)} chapters (listed alongside too)", False)
             else:
                 tmp.unlink(missing_ok=True)
                 self.said.emit(said + " (the chapters couldn't be put in; their list is alongside)", False)
@@ -5431,7 +5480,7 @@ class Clips(QObject):
         """Save the project as an .mlt file beside the videos, which Shotcut opens too."""
         target = self._target(".mlt")
         try:
-            target.write_text(self.mltProject(), encoding="utf-8")
+            huginn_store.write_text(target, self.mltProject(), mode=None, preserve_mode=True)
         except OSError as e:
             return f"Couldn't save it: {e.strerror or e}"
         self.said.emit(f"Saved {target.name} in Videos/Clips (Shotcut opens it too)", False)
