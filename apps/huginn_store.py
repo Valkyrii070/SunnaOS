@@ -614,3 +614,38 @@ def lost_since(path, when: float) -> bool:
             if kept.stat().st_ctime >= when:                       # (renaming a file sets that)
                 return True
     return False
+
+
+# ----------------------------------------------------------------------------------------------------- databases
+DB_WAIT = 5.0                                                      # seconds for someone else's change to a database to finish
+
+
+def open_db(path, *, create: bool = True, **how):
+    """An SQLite database as every app opens it: changes go to a log beside it (WAL), so someone reading never stops
+    someone writing; what does clash waits up to DB_WAIT seconds rather than failing at once; and the file, with its -wal
+    and -shm, is readable only by you (SQLite makes those two like the file itself). An older version opens it as it is.
+
+    create=False: for a second look at one that's already open (sqlite3.OperationalError when it isn't there)."""
+    import sqlite3
+    path = Path(path)
+    if create:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with contextlib.suppress(FileExistsError):
+            os.close(os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600))
+    # (by name, never through a descriptor of our own: closing one drops every lock this program has on the file)
+    for name in (path, path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm")):
+        with contextlib.suppress(OSError):
+            if os.stat(name).st_mode & 0o077:
+                os.chmod(name, 0o600)
+    db = sqlite3.connect(f"{path.resolve().as_uri()}?mode={'rwc' if create else 'rw'}", uri=True, timeout=DB_WAIT, **how)
+    try:
+        try:
+            db.execute("PRAGMA journal_mode = WAL").fetchall()     # (kept in the file; where it can't be had, the old way stays)
+        except sqlite3.OperationalError as err:                    # (someone has it open the old way: the next opening does it)
+            if "locked" not in str(err):
+                raise
+        db.execute("PRAGMA synchronous = NORMAL").fetchall()
+    except BaseException:
+        db.close()
+        raise
+    return db

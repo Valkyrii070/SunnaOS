@@ -667,10 +667,10 @@ class Store:
     """What is kept on this computer for one account. Safe to use from the window's thread and the worker's."""
 
     def __init__(self, path: Path):
-        path.parent.mkdir(parents=True, exist_ok=True)
+        import huginn_store
         self.path = path
         self._lock = threading.RLock()
-        self._db = sqlite3.connect(str(path), check_same_thread=False)
+        self._db = huginn_store.open_db(path, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
         with self._lock:
             self._db.executescript("""
@@ -683,10 +683,6 @@ class Store:
                 self._db.execute("BEGIN IMMEDIATE")
                 if "search_only" not in {r["name"] for r in self._db.execute("PRAGMA table_info(messages)")}:
                     self._db.execute("ALTER TABLE messages ADD COLUMN search_only INTEGER NOT NULL DEFAULT 0")
-        try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
 
     def run(self, sql: str, args: tuple = ()) -> list:
         with self._lock:
@@ -705,7 +701,9 @@ class Store:
 
     def find(self, query: str, active) -> list:
         """Read a snapshot on another connection so scanning bodies doesn't hold the UI's cache lock."""
-        with closing(sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True)) as reader:
+        import huginn_store
+        with closing(huginn_store.open_db(self.path, create=False)) as reader:
+            reader.execute("PRAGMA query_only = ON")
             reader.create_function("fold", 1, lambda value: (value or "").casefold())
             reader.set_progress_handler(lambda: int(not active()), 1000)
             return reader.execute(
@@ -1237,6 +1235,7 @@ class Mail(QObject):
         self._lines, self._accounts = {}, []
         self._acct, self._folder, self._open, self._query = "", "", "", ""
         self._search_generation, self._search_keys, self._search_status = 0, [], ""
+        self._search_trouble = ""                                  # why the mail on this computer couldn't be searched
         self._search_timer = QTimer(self)
         self._search_timer.setSingleShot(True)
         self._search_timer.setInterval(300)
@@ -1619,7 +1618,7 @@ class Mail(QObject):
     syncing = Property(bool, lambda self: self._busy > 0, notify=changed)
     offline = Property(str, lambda self: self._offline, notify=changed)
     query = Property(str, lambda self: self._query, notify=changed)
-    searchStatus = Property(str, lambda self: self._search_status, notify=changed)
+    searchStatus = Property(str, lambda self: " ".join(x for x in (self._search_trouble, self._search_status) if x), notify=changed)
 
     @staticmethod
     def _label(name: str, role: str) -> str:
@@ -1870,7 +1869,7 @@ class Mail(QObject):
         self._search_generation += 1
         generation = self._search_generation
         self._query = query = text.replace("\r", " ").replace("\n", " ").replace("\0", " ").strip()
-        self._search_keys, self._search_status = [], ""
+        self._search_keys, self._search_status, self._search_trouble = [], "", ""
         self.changed.emit()
         line = self._line()
         if not query or self._demo or line is None:
@@ -1879,19 +1878,22 @@ class Mail(QObject):
         def active():
             return generation == self._search_generation
 
-        def ready(keys):
+        def ready(keys, trouble):
             if active():
-                self._search_keys = keys
+                self._search_keys, self._search_trouble = keys, trouble
                 self.changed.emit()
                 self._search_timer.start()
 
         def find():
             if active():
+                keys, trouble = [], ""
                 try:
                     keys = line.store.find(query, active)
-                except sqlite3.Error:
-                    keys = []
-                self._call.emit(lambda: ready(keys))
+                except sqlite3.Error as err:                       # (one given up for a newer search lands here too: ready() drops it)
+                    busy = "locked" in str(err) or "busy" in str(err)
+                    trouble = "Mail couldn't search the messages kept on this computer" + (
+                        ": they're being changed just now. Search again in a moment." if busy else f" ({err}).")
+                self._call.emit(lambda: ready(keys, trouble))
 
         QThreadPool.globalInstance().start(find)
 

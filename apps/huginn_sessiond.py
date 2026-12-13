@@ -19,6 +19,7 @@ they're layer-shell surfaces; under Huginn's compositor they're ordinary windows
     python3 huginn_sessiond.py --demo     its windows with made-up content, for a look
 """
 import argparse
+import contextlib
 import datetime as dt
 import html
 import json
@@ -28,6 +29,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from contextlib import closing
 from pathlib import Path
@@ -701,6 +703,7 @@ class CalendarAlerts:
     def __init__(self, calendar, state, notify, clock=time.time):
         self.calendar, self.state, self.notify, self.clock = calendar, state, notify, clock
         self._stamp, self._events = None, []
+        self._waiting = {}                                         # due, but not yet noted as said: (event, occurrence) → (event, day)
 
     def _read(self):
         try:
@@ -755,30 +758,50 @@ class CalendarAlerts:
             except (AttributeError, KeyError, ValueError, TypeError, OverflowError):
                 continue
 
+    def _claim(self, keys) -> set:
+        """Note these as said, all or none. Gives back those that hadn't been: committed before anything is shown, so
+        neither a crash nor another session says one again."""
+        import huginn_store
+        with closing(huginn_store.open_db(self.state, isolation_level=None)) as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("CREATE TABLE IF NOT EXISTS alerted (event TEXT, day TEXT, PRIMARY KEY (event, day))")
+            new = {key for key in keys if db.execute("INSERT OR IGNORE INTO alerted VALUES (?, ?)", key).rowcount}
+            db.execute("COMMIT")
+        return new
+
     def tick(self):
+        """Say what's due. One that can't be noted now (the database is busy, the disk is full) waits for the next round;
+        when its event has begun by then it's said all the same, noted or not."""
+        due = {}
+        for event, day in self._due(self.clock()):
+            # An exception to a repeating event keeps its original occurrence identity if it moves.
+            due[event.get("series") or event["id"], event.get("instead_of") or (day if event.get("repeat") else "")] = event, day
+        late = {key: w for key, w in self._waiting.items() if key not in due and w[0] in self._events}
+        self._waiting = {**late, **due}
+        if not self._waiting:
+            return
         try:
-            due = list(self._due(self.clock()))
-            if not due:
-                return
-            self.state.parent.mkdir(parents=True, exist_ok=True)
-            os.close(os.open(self.state, os.O_CREAT | os.O_WRONLY, 0o600))
-            with closing(sqlite3.connect(self.state, isolation_level=None)) as db:
-                db.execute("CREATE TABLE IF NOT EXISTS alerted (event TEXT, day TEXT, PRIMARY KEY (event, day))")
-                for event, day in due:
-                    # An exception to a repeating event keeps its original occurrence identity if it moves.
-                    series = event.get("series") or event["id"]
-                    occurrence = event.get("instead_of") or (day if event.get("repeat") else "")
-                    # Commit before calling the notifier so a crash or another session can't replay it.
-                    if db.execute("INSERT OR IGNORE INTO alerted VALUES (?, ?)", (series, occurrence)).rowcount:
-                        self.notify(event, day)
+            new = self._claim(self._waiting)
+            say, self._waiting = {key: w for key, w in self._waiting.items() if key in new}, {}
         except (OSError, sqlite3.Error) as err:
             print(f"calendar alerts: {err}", file=sys.stderr)
+            if isinstance(err, sqlite3.DatabaseError) and not isinstance(err, sqlite3.OperationalError):
+                import huginn_store
+                huginn_store.set_aside(self.state)                 # (damaged: kept aside, and a new one next time)
+                for log in ("-wal", "-shm"):
+                    with contextlib.suppress(OSError):
+                        self.state.with_name(self.state.name + log).unlink()
+            say, self._waiting = late, due
+        for event, day in say.values():                            # (with the database closed: showing one may take a while)
+            self.notify(event, day)
 
 
 class Session(QObject):
     """Keys, power, the agents and the windows' state, in one object the QML reads."""
     osdChanged = Signal()
     promptChanged = Signal()
+    _calendarDue = Signal(object, object)  # (from the thread that looks for them)
+    _calendar_round = None
 
     def __init__(self, session_bus: Bus, system_bus: Bus, notes: Notifications, demo: bool = False):
         super().__init__()
@@ -829,10 +852,11 @@ class Session(QObject):
             QTimer.singleShot(800, self.take_inhibitors)
         self._idle = QTimer(self, interval=2000, timeout=self.tick)
         self._idle.start()
-        calendar = CalendarAlerts(DATA / "huginn" / "calendar.json", STATE / "calendar-alerts.sqlite3", self.calendar_note)
-        self._calendar_timer = QTimer(self, interval=30000, timeout=calendar.tick)
+        calendar = CalendarAlerts(DATA / "huginn" / "calendar.json", STATE / "calendar-alerts.sqlite3", self._calendarDue.emit)
+        self._calendarDue.connect(self.calendar_note)
+        self._calendar_timer = QTimer(self, interval=30000, timeout=lambda: self.calendar_tick(calendar))
         self._calendar_timer.start()
-        QTimer.singleShot(0, calendar.tick)
+        QTimer.singleShot(0, lambda: self.calendar_tick(calendar))
         QTimer.singleShot(2000, self.keep_private)
         self._battery = QTimer(self, interval=60000, timeout=self.check_battery)
         self._battery.start()
@@ -865,6 +889,12 @@ class Session(QObject):
             keep_private()
         except Exception as err:                                  # noqa: BLE001  (never in the way of the session)
             print(f"private files: {err}", file=sys.stderr)
+
+    def calendar_tick(self, calendar) -> None:
+        """Off the session's own thread: the database may have to be waited for. What's due comes back as calendarDue."""
+        if self._calendar_round is None or not self._calendar_round.is_alive():
+            self._calendar_round = threading.Thread(target=calendar.tick, name="calendar alerts", daemon=True)
+            self._calendar_round.start()
 
     def calendar_note(self, event, day):
         from PySide6.QtCore import QProcess
