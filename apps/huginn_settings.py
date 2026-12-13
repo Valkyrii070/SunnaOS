@@ -3615,6 +3615,39 @@ class SystemSettings(QObject):
         self._act("privacy", clear_history, demo_change=lambda s: s.update(recent=0))
 
 
+def _kde_activity_available() -> bool | None:
+    """Whether the session bus can reach KDE's activity service, or None if it couldn't tell us."""
+    bus = "org.freedesktop.DBus"
+    service = "org.kde.ActivityManager"
+
+    def ask(method, signature, *args):
+        code, out, _err = RUN(["busctl", "--user", "--json=short", "--timeout=10s",
+                               "call", bus, "/org/freedesktop/DBus", bus, method, *args], None, 12)
+        if code:
+            return None
+        try:
+            reply = json.loads(out)
+            data = reply["data"]
+            if reply["type"] == signature and isinstance(data, list) and len(data) == 1:
+                return data[0]
+        except (ValueError, KeyError, TypeError):
+            pass
+        return None
+
+    owned = ask("NameHasOwner", "b", "s", service)
+    if owned is not False:
+        return True if owned is True else None
+    names = ask("ListActivatableNames", "as")
+    if isinstance(names, list) and all(isinstance(name, str) for name in names):
+        if service in names:
+            return True
+        # Check again in case KDE started while the bus was listing activatable services.
+        owned = ask("NameHasOwner", "b", "s", service)
+        if isinstance(owned, bool):
+            return owned
+    return None
+
+
 def clear_history() -> str:
     """Forget which files were opened lately (the list apps show under Recent), and nothing else."""
     from huginn_store import write_text
@@ -3626,13 +3659,24 @@ def clear_history() -> str:
     except OSError as err:
         failures.append(f"The recent-files list couldn't be cleared: {err.strerror or err}.")
 
-    # Plasma's ResourcesScoring uses an empty activity for all activities and ignores the count for "everything".
-    code, _out, _err = RUN(["busctl", "--user", "--timeout=10s", "call", "org.kde.ActivityManager",
-                           "/ActivityManager/Resources/Scoring", "org.kde.ActivityManager.ResourcesScoring",
-                           "DeleteRecentStats", "sis", "", "0", "everything"], None, 12)
     db = DATA / "kactivitymanagerd" / "resources"
-    if code and any((db / name).exists() for name in ("database", "database-wal", "database-shm")):
-        failures.append("KDE's activity service couldn't clear its history. Its history was left in place.")
+    pieces = [db / name for name in ("database", "database-wal", "database-shm")]
+    available = _kde_activity_available()
+    if available is False:
+        for path in pieces:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as err:
+                failures.append(f"Couldn't remove KDE's {path.name}: {err.strerror or err}.")
+    elif available:
+        # Plasma uses an empty activity for all activities and ignores the count for "everything".
+        code, _out, _err = RUN(["busctl", "--user", "--timeout=10s", "call", "org.kde.ActivityManager",
+                               "/ActivityManager/Resources/Scoring", "org.kde.ActivityManager.ResourcesScoring",
+                               "DeleteRecentStats", "sis", "", "0", "everything"], None, 12)
+        if code and any(os.path.lexists(path) for path in pieces):
+            failures.append("KDE's activity service couldn't clear its history. Its history was left in place.")
+    elif any(os.path.lexists(path) for path in pieces):
+        failures.append("Couldn't check whether KDE's activity service is available. Its history was left in place.")
     if failures:
         raise Failed(" ".join(failures))
     return "Recent files are forgotten."
