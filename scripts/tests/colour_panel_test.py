@@ -114,6 +114,8 @@ def in_easel(engine):
     run('colourPanel.choose("#ff8800")')
     check("a colour clicked is the paint", b.fgColour == "#ff8800", b.fgColour)
     check("…and is remembered", b.colours.recent[:1] == ["#ff8800"])
+    shown = [round(run("colourPanel." + part), 2) for part in ("hue", "sat", "val")]
+    check("…and the marker and the bar are on it", shown == [0.09, 1, 1], shown)
 
     check("from the keyboard: an arrow on the field changes it", keyed("Left") != "#ff8800", b.fgColour)
     until(lambda: b.colours.recent[0] == b.fgColour, 2)
@@ -122,6 +124,7 @@ def in_easel(engine):
     ticket = run("colourPanel.ticket")
     b.colours.picked.emit(ticket, "#00ff00")
     check("a colour from the screen is taken", b.fgColour == "#00ff00", b.fgColour)
+    check("…and the bar is on it", round(run("colourPanel.hue"), 2) == 0.33, run("colourPanel.hue"))
     b.colours.picked.emit(ticket, "#0000ff")
     check("…once", b.fgColour == "#00ff00", b.fgColour)
     run("colourPanel.ticket = ++colourPanel.asked")

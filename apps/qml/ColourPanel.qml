@@ -43,8 +43,11 @@ Column {
         typed.text = current
         if (same(current, sent)) return
         sent = ""
-        if (current === "") return
-        var c = Qt.color(current)
+        pointAt(current)
+    }
+    function pointAt(colour) {                            // the marker and the bar go to a colour that wasn't mixed with them
+        if (colour === "") return
+        var c = Qt.color(colour)
         if (c.hsvHue >= 0) hue = c.hsvHue
         sat = c.hsvSaturation; val = c.hsvValue
     }
@@ -53,7 +56,7 @@ Column {
     function settle() {
         var keys = soon.running; soon.stop()
         if (sent !== "" && (!keys || subject === keyedFor)) { colours.used(sent); settled(sent) } }
-    function choose(c) { began(); sent = c; chosen(c); if (c !== "") colours.used(c); settled(c) }
+    function choose(c) { began(); pointAt(c); sent = c; chosen(c); if (c !== "") colours.used(c); settled(c) }
     function to(value) { return Math.max(0, Math.min(1, value)) }
     // a key held down goes on changing it: it's settled when it has been still for a moment
     Timer { id: soon; interval: 600; onTriggered: if (panel.subject === panel.keyedFor) panel.settle() }
