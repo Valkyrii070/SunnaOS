@@ -139,6 +139,7 @@ try:
         return subprocess.CompletedProcess(cmd, 0, empty, empty)
 
     with patch.object(hc.subprocess, "run", side_effect=fake_thumb_ff):
+        c1._pictured["m_th"] = str(clip_img)                  # (the file this item has now: pictures of an older one are dropped)
         c1._make_thumbs({"id": "m_th", "kind": "image", "path": str(clip_img), "duration": 5.0})
         end_t = time.monotonic() + 5.0
         while time.monotonic() < end_t and not c1._thumbs.get("m_th"):

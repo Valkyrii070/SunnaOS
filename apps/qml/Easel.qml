@@ -956,7 +956,7 @@ GlassWindow {
                         text: card.kind === "batch" ? "Every picture in the folder you choose, one after another; the results go in “Edited by Easel” beside them, in their own format. The pictures themselves aren't changed."
                             : ({ panorama: "Overlapping shots joined into one wide picture. About a third in common between neighbours works best.",
                                  exposures: "The same scene shot darker and lighter (on a tripod or held steady), blended so the shadows and the sky both keep their detail.",
-                                 focus: "The same scene focused near, middle and far; each part comes from the photo where it's sharpest." })[win.sheetData.how || "panorama"] }
+                                 focus: "The same scene focused near, middle and far; each part comes from the photo where it's sharpest." })[win.sheetData.how || "panorama"] || "" }
                     Btn { objectName: "choosePhotos"; visible: card.kind === "merge"; text: "Choose Photos…"
                         onClicked: places.choosePictures("Photos to merge", function (paths) { if (win.sheet === "merge") win.sheetData = Object.assign({}, win.sheetData, { picked: paths }) }) }
                     Label { readonly property var photos: win.sheetData.picked || []; visible: card.kind === "merge" && photos.length > 0; width: parent.width; elide: Text.ElideRight; font.pixelSize: 12
