@@ -8,10 +8,10 @@ osupdate_test always
 osupdate_finish_test always
 osupdate_testswitch_test always
 osupdate_origin_test always
-ubuntu_move_test always
 a11y_test
 accounts_redirect_test
 ai_address_test
+ai_openrouter_signin_test
 animate_lipsync_test
 animate_pro_test
 animate_round2_test
@@ -49,6 +49,9 @@ code_language_install_test
 code_lsp_safety_test
 code_lsp_trust_test
 code_npm_lock_test
+code_perforce_actions_test
+code_perforce_stream_test
+code_perforce_text_test
 code_reading_test
 code_round12_test
 code_round13_test
@@ -66,6 +69,7 @@ compositor_hw_colour_test
 compositor_round3_test
 corsair_test
 daily_driver_test
+damaged_state_safe_test
 desk_test
 devices_test
 disks_background_test
@@ -106,6 +110,7 @@ music_albums_test
 named_apps_test
 notes_search_test
 office_easel_safe_save_test
+office_export_safe_test
 office_inplace_test
 office_round1_test
 office_safety_copy_test
@@ -121,6 +126,7 @@ portal_more_test
 promote_workflow_test
 save_helper_test
 scenes_test
+session_bus_test
 session_clean_restart_test
 settings_lock_test
 sheets_cut_formats_test
@@ -143,7 +149,10 @@ tempo_graphic_eq_test
 tempo_live_note_test
 tempo_plugin_host_test
 tempo_round7_test
+theme_colours_test
+theme_names_test
 two_windows_project_test
+ubuntu_move_test always
 writer_docx_borders_test
 writer_md_txt_keep_test
 writer_note_undo_test

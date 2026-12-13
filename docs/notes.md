@@ -6353,3 +6353,20 @@ what came from the builder's own account (1000 and up) is given to root, and the
 has the wrong group. Checked in a live virtual machine with the build's own lines on its real files, and by
 `image_owners_test` (it needs squashfs-tools). Not checked: a whole image built this way, or an installed computer.
 Computers installed from an older image keep the fault: Software Update doesn't repair it.
+
+## The desktop reaches the password store, and the image's compression (2026-12-13)
+
+- **The desktop is on the account's own message bus** (`huginn-desktop-session`, backlog 88), where signing in opens
+  gnome-keyring. It used to run on a private one, so saving a password waited two minutes and failed. If the account's bus or
+  systemd behind it doesn't answer within a few seconds, the desktop starts on a private bus as before, without the password
+  store. The account's bus outlives the desktop, so the desktop ends what it started at sign-out, and at the next sign-in if
+  it was cut short. Variables from a person's own `.profile` no longer reach apps that a portal opens. Game Mode keeps its
+  private bus.
+- **Compression** (153): `scripts/build.sh` gave mksquashfs its compression after `-e`, which takes everything after it as
+  names to leave out, so images were gzip. They are now what `config/build.conf` says (zstd, level 19), or the build stops.
+  The kernel files stay in the image, as they always have.
+
+Checked: in live virtual machines from the 6 December image with the new session files put in: password sign-in, saving and
+reading a password, signing out and in, a bus that never answers, the lock screen's password check. The packing on a tiny
+image, and its options with Ubuntu 26.04's squashfs-tools. Not checked: a whole image built from `dev`, an installed
+computer, a real restart, real Steam, real hardware.
