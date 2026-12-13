@@ -363,7 +363,6 @@ def write_clip(target: str, clip: Clip, kind: str = "wav", rate: int = SR, bits:
     channels = channels or clip.channels
     rate = SR if kind == "opus" else int(rate or SR)
     target = Path(target)
-    tmp = target.with_name(f".{target.stem}.saving-{uuid.uuid4().hex[:6]}{target.suffix or EXT.get(kind, '.wav')}")
 
     def shaped(x):
         if channels == 1 and x.shape[1] == 2:
@@ -371,7 +370,9 @@ def write_clip(target: str, clip: Clip, kind: str = "wav", rate: int = SR, bits:
         if channels == 2 and x.shape[1] == 1:
             return np.repeat(x, 2, axis=1)
         return x
-    try:
+    import huginn_store
+    suffix = f".saving{target.suffix or EXT.get(kind, '.wav')}"  # keep the ending so ffmpeg chooses the right container
+    with huginn_store.staged_write(target, mode=None, preserve_mode=True, suffix=suffix) as tmp:
         if shutil.which("ffmpeg"):
             cmd = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "f32le", "-ar", str(SR), "-ac", str(channels), "-i", "-"]
             if rate != SR:
@@ -401,17 +402,6 @@ def write_clip(target: str, clip: Clip, kind: str = "wav", rate: int = SR, bits:
             raise OSError("saving that kind of file needs ffmpeg")
         if not tmp.is_file() or tmp.stat().st_size == 0:
             raise OSError("export wrote an empty file")
-        import huginn_store
-        sfd = os.open(str(tmp), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-        try:
-            os.fsync(sfd)
-        finally:
-            os.close(sfd)
-        os.replace(tmp, target)
-        huginn_store._fsync_dir(target.parent)
-    finally:
-        if tmp.exists():
-            tmp.unlink()
 
 
 def _write_wav(path: Path, clip: Clip, a: int, b: int, channels: int, shaped, *, floating: bool = False) -> None:

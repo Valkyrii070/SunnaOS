@@ -16,7 +16,6 @@ import math
 import os
 import shutil
 import subprocess
-import tempfile
 import threading
 from pathlib import Path
 
@@ -172,46 +171,34 @@ def video(doc: dict, kind: str, out: Path, opts: dict, frames: list, step, base:
         codec = codec + ["-filter_complex", chain, "-map", "0:v", "-map", "[aout]", "-c:a", "aac" if kind == "mp4" else "libopus", "-b:a", "192k"]
         codec += ["-t", f"{len(frames) / fps:.3f}"]
     codec += ["-frames:v", str(len(frames))]
-    out.parent.mkdir(parents=True, exist_ok=True)
-    target_mode = huginn_store._target_mode(out, None, True, False)
-    fd, part_str = tempfile.mkstemp(dir=str(out.parent), prefix=f".{out.stem}.", suffix=f".part{out.suffix or '.' + kind}")
-    os.close(fd)
-    part = Path(part_str)                                         # unique part beside target, keeping ending for ffmpeg
-    proc = subprocess.Popen(cmd + codec + [str(part)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    said = []                                                     # (ffmpeg's complaints read as they come: it never waits on them)
-    reader = threading.Thread(target=lambda: said.append(proc.stderr.read()), daemon=True)
-    reader.start()
-    try:
+    # Keep the target's file ending on the temporary file so ffmpeg picks the matching container format.
+    with huginn_store.staged_write(out, mode=None, preserve_mode=True, suffix=f".part{out.suffix or '.' + kind}") as part:
+        proc = subprocess.Popen(cmd + codec + [str(part)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        said = []                                                 # (ffmpeg's complaints read as they come: it never waits on them)
+        reader = threading.Thread(target=lambda: said.append(proc.stderr.read()), daemon=True)
+        reader.start()
         try:
-            for n, f in enumerate(frames):
-                proc.stdin.write(_rgba_bytes(image(doc, f, opts, even=kind in VIDEO)))
-                step((n + 1) / len(frames) * 0.95)
-            proc.stdin.close()
-        except BrokenPipeError:
-            pass
-        code = proc.wait()
-        reader.join(5)
-        err = b"".join(said).decode(errors="replace").strip()
-        if code != 0 or not part.is_file() or part.stat().st_size == 0:
-            raise OSError(err.splitlines()[-1] if err else f"ffmpeg stopped ({code})")
-        sfd = os.open(str(part), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-        try:
-            huginn_store._set_mode(sfd, target_mode)
-            os.fsync(sfd)
-        finally:
-            os.close(sfd)
-        os.replace(part, out)
-        huginn_store._fsync_dir(out.parent)
-    except BaseException:                                         # a frame that couldn't be drawn, a stop: no ffmpeg left behind
-        if proc.poll() is None:
-            proc.kill()
-            proc.wait()
-        try:                                                      # (its pipe let go of now, not when it's collected)
-            proc.stdin.close()
-        except OSError:
-            pass
-        part.unlink(missing_ok=True)
-        raise
+            try:
+                for n, f in enumerate(frames):
+                    proc.stdin.write(_rgba_bytes(image(doc, f, opts, even=kind in VIDEO)))
+                    step((n + 1) / len(frames) * 0.95)
+                proc.stdin.close()
+            except BrokenPipeError:
+                pass
+            code = proc.wait()
+            reader.join(5)
+            err = b"".join(said).decode(errors="replace").strip()
+            if code != 0 or not part.is_file() or part.stat().st_size == 0:
+                raise OSError(err.splitlines()[-1] if err else f"ffmpeg stopped ({code})")
+        except BaseException:                                     # a frame that couldn't be drawn, a stop: no ffmpeg left behind
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            try:                                                  # (its pipe let go of now, not when it's collected)
+                proc.stdin.close()
+            except OSError:
+                pass
+            raise
     step(1.0)
     return str(out)
 
@@ -289,36 +276,15 @@ def svg(doc: dict, out: Path, opts: dict, frames: list, step) -> str:
     w, h, k = size_of(doc, opts)
     n = len(frames)
     dur = n / doc["fps"]
-    # written to the file a frame at a time (every frame's drawing was held, then joined, then written), through a
-    # unique part file beside the target, flushed to disk before taking the name
-    out.parent.mkdir(parents=True, exist_ok=True)
-    target_mode = huginn_store._target_mode(out, None, True, False)
-    fd, part_str = tempfile.mkstemp(dir=str(out.parent), prefix=f".{out.stem}.", suffix=f".part{out.suffix or '.svg'}")
-    part = Path(part_str)
-    fh = None
-    try:
-        huginn_store._set_mode(fd, target_mode)
-        fh = os.fdopen(fd, "w", encoding="utf-8")
-        fd = -1
-        fh.write(f'<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
-                 f'width="{w}" height="{h}" viewBox="0 0 {w} {h}">\n<title>{_esc(out.stem)}</title>\n')
-        _svg_frames(doc, fh, frames, opts, w, h, k, dur, step, QSvgGenerator)
-        fh.write("</svg>\n")
-        fh.flush()
-        os.fsync(fh.fileno())
-        fh.close()
-        fh = None
+    # Stream one frame at a time into a staged file beside the target so memory stays bounded and failure leaves the old SVG intact.
+    with huginn_store.staged_write(out, mode=None, preserve_mode=True, suffix=f".part{out.suffix or '.svg'}") as part:
+        with open(part, "w", encoding="utf-8") as fh:
+            fh.write(f'<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
+                     f'width="{w}" height="{h}" viewBox="0 0 {w} {h}">\n<title>{_esc(out.stem)}</title>\n')
+            _svg_frames(doc, fh, frames, opts, w, h, k, dur, step, QSvgGenerator)
+            fh.write("</svg>\n")
         if not part.is_file() or part.stat().st_size == 0:
             raise OSError(f"couldn't write {out}")
-        os.replace(part, out)
-        huginn_store._fsync_dir(out.parent)
-    except BaseException:
-        if fh is not None:
-            fh.close()
-        elif fd >= 0:
-            os.close(fd)
-        part.unlink(missing_ok=True)
-        raise
     step(1.0)
     return str(out)
 

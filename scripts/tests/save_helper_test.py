@@ -251,6 +251,31 @@ try:
           staged == b"staged" and nochmod.read_bytes() == b"whole" and (tmp_root / "share-copy.docx").read_bytes() == b"whole"
           and stat.S_IMODE(os.stat(nochmod).st_mode) == 0o600)
 
+    # ======================================================================================== commit_file
+    cm_dst = tmp_root / "committed.bin"
+    cm_dst.write_bytes(b"old-version")
+    os.chmod(cm_dst, 0o640)
+    cm_part = tmp_root / ".committed.bin.part"
+    cm_part.write_bytes(b"new-version")
+    cm_syncs = []
+    real_fsync = os.fsync
+    with patch("os.fsync", side_effect=lambda fd: (cm_syncs.append(fd), real_fsync(fd))[1]):
+        store.commit_file(cm_part, cm_dst, mode=None, preserve_mode=True)
+    check("commit_file preserves mode, fsyncs file and parent dir, and swaps into place",
+          cm_dst.read_bytes() == b"new-version" and not cm_part.exists()
+          and stat.S_IMODE(os.stat(cm_dst).st_mode) == 0o640 and len(cm_syncs) >= 2,
+          (cm_dst.read_bytes(), stat.S_IMODE(os.stat(cm_dst).st_mode), len(cm_syncs)))
+
+    cm_bad = tmp_root / ".committed.bin.fail"
+    cm_bad.write_bytes(b"do-not-replace")
+    try:
+        with patch("os.replace", side_effect=OSError(errno.ENOSPC, "No space left on device")):
+            store.commit_file(cm_bad, cm_dst, mode=None, preserve_mode=True)
+        check("commit_file propagates OSError on replace failure", False)
+    except OSError:
+        check("commit_file removes temp part and leaves target intact on failure",
+              cm_dst.read_bytes() == b"new-version" and not cm_bad.exists())
+
     # ======================================================================================== copy_file
     cp_src = tmp_root / "src.bin"
     cp_payload = os.urandom(150_000)
@@ -355,7 +380,7 @@ try:
     ALLOWED_REPLACE = {
         # Canonical helper + its damaged-file quarantine
         ("apps/huginn_store.py", "write_bytes"): "canonical safe-save helper",
-        ("apps/huginn_store.py", "staged_write"): "canonical streaming safe-save context manager",
+        ("apps/huginn_store.py", "commit_file"): "canonical fsync+replace+dir-fsync helper (also backs staged_write)",
         ("apps/huginn_store.py", "copy_file"): "canonical verified safe file copy",
         ("apps/huginn_store.py", "read_json"): "quarantines unreadable JSON aside (move, not write)",
         ("apps/huginn_store.py", "set_aside"): "a damaged file that isn't JSON moved aside, as read_json does",
@@ -369,17 +394,10 @@ try:
         ("apps/huginn_ship.py", "get_steamcmd"): "streaming steamcmd download and unpack",
         ("apps/huginn_updates.py", "install_huginn"): "streaming browser tarball download",
         # Streaming / external-tool / binary-format / copyfile writers
-        ("apps/huginn_animate_export.py", "video"): "ffmpeg video export",
-        ("apps/huginn_animate_export.py", "svg"): "frame-by-frame streaming SVG export",
         ("apps/huginn_app_files.py", "Files.compress"): "streaming zipfile/tarfile archive creation",
         ("apps/huginn_app_files.py", "Files._transfer"): "chunked file copy with progress + file move",
         ("apps/huginn_bugcapture.py", "zip_folder"): "streaming zipfile creation",
         ("apps/huginn_clipboard.py", "_change"): "puts a damaged index back when the rebuilt one could not be written",
-        ("apps/huginn_clips.py", "Clips.makeProxies"): "ffmpeg proxy transcode",
-        ("apps/huginn_clips.py", "Clips.stabilise"): "ffmpeg vidstab render",
-        ("apps/huginn_clips.py", "Clips._make_video"): "MLT/ffmpeg video export",
-        ("apps/huginn_clips.py", "Clips._put_chapters"): "ffmpeg chapter mux",
-        ("apps/huginn_clips.py", "Clips._make_smooth"): "ffmpeg optical-flow render",
         ("apps/huginn_debug.py", "get_netcoredbg"): "unpacked tarball binary placement",
         ("apps/huginn_frametimes.py", "RunWriter.finish"): "streaming CSV frame-time recorder",
         ("apps/huginn_iamf.py", "render"): "ffmpeg/iamf audio renderer",
@@ -391,9 +409,7 @@ try:
         ("apps/huginn_osupdate.py", "_put"): "shutil.copyfile branch for installing system files from kit",
         ("apps/huginn_recent.py", "note"): "GLib.BookmarkFile.to_file writer",
         ("apps/huginn_signind.py", "copy_as"): "forked privilege-dropped streaming file copy with chown",
-        ("apps/huginn_tempo_edit.py", "write_clip"): "soundfile/ffmpeg audio export",
         ("apps/huginn_tempo_engine.py", "_gm_samples"): "numpy savez_compressed cache writer",
-        ("apps/huginn_tempo_engine.py", "write_wav"): "streaming wave.open audio writer",
         ("shell/huginn_greeter.py", "keep_last_pictures"): "QImage.save screen handover PNG",
         # Non-write file moves / swaps / rotations / quarantine
         ("apps/huginn_clips.py", "Clips._migrate"): "moves legacy project.json to .moved",

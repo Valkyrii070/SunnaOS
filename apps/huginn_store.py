@@ -169,6 +169,31 @@ def _target_mode(path: Path, mode, preserve_mode: bool, follow_symlink: bool) ->
     return target_mode
 
 
+def commit_file(part, target, *, mode=None, preserve_mode: bool = False, follow_symlink: bool = False) -> None:
+    """Put an already-written temporary file `part` into place as `target`: apply permissions, fsync the file,
+    swap it over `target` with os.replace, and fsync the parent folder.
+
+    Used when an external tool or asynchronous job (such as a QProcess export) must choose and write its own
+    temporary file before handing it over, so `staged_write()` cannot wrap the whole write. On any failure,
+    `part` is removed and `target` stays untouched.
+    """
+    part = Path(part)
+    dst = Path(os.path.realpath(target)) if follow_symlink else Path(target)
+    target_mode = _target_mode(dst, mode, preserve_mode, follow_symlink)
+    try:
+        sfd = os.open(str(part), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        try:
+            _set_mode(sfd, target_mode)
+            os.fsync(sfd)
+        finally:
+            os.close(sfd)
+        os.replace(part, dst)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
+    _fsync_dir(dst.parent)
+
+
 @contextlib.contextmanager
 def staged_write(path, mode=0o600, *, preserve_mode: bool = False, follow_symlink: bool = False, suffix: str = ".saving"):
     """Context manager for streaming safe saves (zip files, large pictures, Qt/PIL writers) without holding the whole
@@ -180,23 +205,15 @@ def staged_write(path, mode=0o600, *, preserve_mode: bool = False, follow_symlin
     """
     target = Path(os.path.realpath(path)) if follow_symlink else Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target_mode = _target_mode(target, mode, preserve_mode, follow_symlink)
     fd, tmp_str = tempfile.mkstemp(dir=str(target.parent), prefix=f".{target.name}.", suffix=suffix)
     os.close(fd)
     tmp = Path(tmp_str)
     try:
         yield tmp
-        sfd = os.open(tmp_str, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-        try:
-            _set_mode(sfd, target_mode)
-            os.fsync(sfd)
-        finally:
-            os.close(sfd)
-        os.replace(tmp_str, target)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
-    _fsync_dir(target.parent)
+    commit_file(tmp, target, mode=mode, preserve_mode=preserve_mode)
 
 
 def _verify_copy(path: str, expected_size: int, expected_sha256: str, chunk_size: int = 1024 * 1024) -> None:

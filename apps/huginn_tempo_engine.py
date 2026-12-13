@@ -2221,7 +2221,6 @@ def render_track(project: dict, tid: str, audio_dir: Path = None, tail: float = 
 def write_wav(path: str, audio: np.ndarray, bits: int = 24) -> None:
     """A stereo WAV, written beside the file, flushed and moved into place: a full disk leaves the old file (or none),
     never half of one."""
-    import tempfile
     import huginn_store
     a = np.asarray(audio, np.float32)
     if a.ndim == 1:
@@ -2232,27 +2231,11 @@ def write_wav(path: str, audio: np.ndarray, bits: int = 24) -> None:
         a = np.repeat(a, 2, axis=1)
     a = np.clip(np.nan_to_num(a, nan=0.0, posinf=1.0, neginf=-1.0), -1, 1)
     target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target_mode = huginn_store._target_mode(target, None, True, False)
-    fd, part = tempfile.mkstemp(dir=str(target.parent), prefix=f".{target.name}.", suffix=".part.wav")
-    try:
-        try:
-            huginn_store._set_mode(fd, target_mode)
-            with os.fdopen(fd, "wb") as fh:
-                fd = -1
-                _write_wav_stream(fh, a, bits)
-                fh.flush()
-                os.fsync(fh.fileno())
-        finally:
-            if fd >= 0:
-                os.close(fd)
-        if not os.path.isfile(part) or os.path.getsize(part) == 0:
+    with huginn_store.staged_write(target, mode=None, preserve_mode=True, suffix=".part.wav") as part:
+        with open(part, "wb") as fh:
+            _write_wav_stream(fh, a, bits)
+        if not part.is_file() or part.stat().st_size == 0:
             raise OSError("WAV couldn't be written")
-        os.replace(part, target)
-        huginn_store._fsync_dir(target.parent)
-    except BaseException:
-        Path(part).unlink(missing_ok=True)
-        raise
 
 
 def _write_wav_stream(fh, a: np.ndarray, bits: int) -> None:

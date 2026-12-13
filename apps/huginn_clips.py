@@ -29,14 +29,6 @@ from huginn_lazy import Lazy
 import huginn_store
 
 
-def _fsync_file(path: Path) -> None:
-    fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-
-
 def _pid_alive(pid: int) -> bool:
     if pid <= 0:
         return False
@@ -3225,19 +3217,14 @@ class Clips(QObject):
             done_ids = []
             for m in todo:
                 target = proxy_path(m["path"])
-                target.parent.mkdir(parents=True, exist_ok=True)
-                part = target.with_name(f".{target.stem}.{os.getpid()}-{uuid.uuid4().hex[:8]}.part.mp4")
                 try:
-                    r = subprocess.run(proxy_command(m["path"], part), capture_output=True, timeout=7200)
-                    if r.returncode == 0 and part.is_file() and part.stat().st_size > 0:
-                        _fsync_file(part)
-                        os.replace(part, target)
-                        huginn_store._fsync_dir(target.parent)
-                        done_ids.append((m["id"], str(target)))
-                    else:
-                        part.unlink(missing_ok=True)
+                    with huginn_store.staged_write(target, mode=None, preserve_mode=True, suffix=".part.mp4") as part:
+                        r = subprocess.run(proxy_command(m["path"], part), capture_output=True, timeout=7200)
+                        if r.returncode != 0 or not part.is_file() or part.stat().st_size == 0:
+                            raise OSError("proxy encode failed")
+                    done_ids.append((m["id"], str(target)))
                 except (OSError, subprocess.SubprocessError):
-                    part.unlink(missing_ok=True)
+                    pass
             return done_ids
 
         def done(result):
@@ -4917,9 +4904,7 @@ class Clips(QObject):
             if code != 0 or not part.is_file() or part.stat().st_size == 0:
                 return failed()
             try:
-                _fsync_file(part)
-                os.replace(part, out)                            # (filed by the footage: kept, whichever project is open)
-                huginn_store._fsync_dir(out.parent)
+                huginn_store.commit_file(part, out, mode=None, preserve_mode=True)  # (filed by the footage: kept, whichever project is open)
             except OSError:
                 return failed()
             trf.unlink(missing_ok=True)
@@ -5430,11 +5415,8 @@ class Clips(QObject):
                     elif Path(part_file).exists():              # the render was good: it's kept, without the IAMF sound
                         fallback = target.with_name(f"{target.stem} (stereo){target.suffix}")
                         try:
-                            _fsync_file(Path(part_file))
-                            os.replace(part_file, fallback)
-                            huginn_store._fsync_dir(fallback.parent)
+                            huginn_store.commit_file(part_file, fallback, mode=None, preserve_mode=True)
                         except OSError:
-                            Path(part_file).unlink(missing_ok=True)
                             fallback = None
 
                     def back():
@@ -5452,11 +5434,8 @@ class Clips(QObject):
                 return
             if not self._export.get("stopped") and code == 0 and Path(part_file).exists() and Path(part_file).stat().st_size > 0:
                 try:
-                    _fsync_file(Path(part_file))
-                    os.replace(part_file, target)
-                    huginn_store._fsync_dir(target.parent)
+                    huginn_store.commit_file(part_file, target, mode=None, preserve_mode=True)
                 except OSError as err:
-                    Path(part_file).unlink(missing_ok=True)
                     self.said.emit(f"The video couldn't be made: {err.strerror or err}", True)
                 else:
                     saved()
@@ -5526,11 +5505,8 @@ class Clips(QObject):
             meta.unlink(missing_ok=True)
             if code == 0 and tmp.is_file() and tmp.stat().st_size > 0:
                 try:
-                    _fsync_file(tmp)
-                    os.replace(tmp, target)
-                    huginn_store._fsync_dir(target.parent)
+                    huginn_store.commit_file(tmp, target, mode=None, preserve_mode=True)
                 except OSError:
-                    tmp.unlink(missing_ok=True)
                     self.said.emit(said + " (the chapters couldn't be put in; their list is alongside)", False)
                 else:
                     self.said.emit(said + f", {len(chapters)} chapters (listed alongside too)", False)
@@ -6430,22 +6406,17 @@ class Clips(QObject):
             if gen != self._project_gen:                     # (another project opened: the pictures are kept, by footage)
                 if code == 0 and part.is_file() and part.stat().st_size > 0:
                     try:
-                        _fsync_file(part)
-                        os.replace(part, out)
-                        huginn_store._fsync_dir(out.parent)
+                        huginn_store.commit_file(part, out, mode=None, preserve_mode=True)
                     except OSError:
-                        part.unlink(missing_ok=True)
+                        pass
                 else:
                     part.unlink(missing_ok=True)
                 return
             self._smoothing.pop(cid, None)
             if code == 0 and part.is_file() and part.stat().st_size > 0:
                 try:
-                    _fsync_file(part)
-                    os.replace(part, out)
-                    huginn_store._fsync_dir(out.parent)
+                    huginn_store.commit_file(part, out, mode=None, preserve_mode=True)
                 except OSError:
-                    part.unlink(missing_ok=True)
                     self.said.emit("Couldn't work out the pictures in between; it plays as it was.", True)
                 else:
                     self._dirty_xml = True
