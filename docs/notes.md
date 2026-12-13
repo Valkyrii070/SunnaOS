@@ -6392,3 +6392,15 @@ The desktop and the dock's stacks moved whatever was dropped on them, also when 
 photo dragged out of Photos would have left Pictures. Such a file is now copied, on a thread, and gets a number when its name
 is taken. Files from apps that allow a move still move. Checked offscreen with made-up drops on the desktop's page (the dock's
 tile has the same rule, not tried on its own); not checked: a real drag between two windows.
+
+## Lists and the Installer from the keyboard (2026-12-13)
+
+Lists, the windows' own buttons and the Installer work from the keyboard (backlog 143, 144, 151). `PressRow` is a `Pressable`
+in a list (arrows, Home, End, Return, the Menu key) and `PressList` a long list with one Tab stop: new lists use them. In the
+Installer, each new step puts the keyboard on its heading, never on the button that installs.
+
+Quick clicking through Continue could press Erase and Install the moment the last page appeared. Install now ignores presses
+for the first 0.7 s of that page. The wait is a timer and not the time of day, because the live session corrects its clock when
+Wi-Fi comes up: a clock put back two hours would have left Install doing nothing for two hours.
+
+Tested offscreen in WSL (`press_rows_test`). Not tested: a visible window, a real screen reader, a real installation.
