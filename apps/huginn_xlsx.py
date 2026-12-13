@@ -3,7 +3,7 @@
 Out: every sheet with its formulas (and their results, so other apps show them before working anything out), text,
 numbers, dates and true/false; bold, italic, underline, strike, colours, fills, alignment, wrapping, font and size;
 number formats; column widths and row heights; frozen panes; the filter; and charts (column, bar, line, area and pie,
-drawn by Excel from the cells, with their numbers kept in the file too).
+drawn by Excel from the cells, with their numbers kept in the file too) and pictures.
 
 Lists to pick from and other limits on what cells take (dataValidations), and notes on cells (comments, with the
 VML drawing Excel needs to show them), both ways.
@@ -17,6 +17,7 @@ from xml.sax.saxutils import escape
 
 import huginn_ooxml as ooxml
 import huginn_sheet_engine as se
+import huginn_sheet_pictures as pictures_
 
 S = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -26,6 +27,8 @@ C = "http://schemas.openxmlformats.org/drawingml/2006/chart"
 A = "http://schemas.openxmlformats.org/drawingml/2006/main"
 XDR = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"
 MAX_PART = 96 * 1024 * 1024
+LAST_ROW = 1_048_576             # of an Excel sheet
+EMU = 9525                     # of these to a pixel: Office measures drawings in them
 NEWER = {"XLOOKUP", "XMATCH", "IFS", "SWITCH", "TEXTJOIN", "CONCAT", "MAXIFS", "MINIFS", "IFNA", "UNIQUE", "SORT", "FILTER", "STDEV.S", "STDEV.P",
          "VAR.S", "VAR.P", "MODE.SNGL", "PERCENTILE.INC", "QUARTILE.INC", "RANK.EQ", "CEILING.MATH", "FLOOR.MATH", "DAYS", "ISOWEEKNUM",
          "UNICHAR", "UNICODE", "NUMBERVALUE", "XOR"}
@@ -429,6 +432,14 @@ def _anchor(sheet: dict, x: float, y: float):
     return col, int((x - acc) * 9525), row, int((y - accy) * 9525)
 
 
+def _anchored(sheet: dict, x, y, w, h) -> str:
+    """The start of a drawing's entry for what lies at (x, y) and is w by h pixels; what it is and the end come after it."""
+    c0, cx0, r0, cy0 = _anchor(sheet, float(x), float(y))
+    c1, cx1, r1, cy1 = _anchor(sheet, float(x) + float(w), float(y) + float(h))
+    return (f'<xdr:twoCellAnchor><xdr:from><xdr:col>{c0}</xdr:col><xdr:colOff>{cx0}</xdr:colOff><xdr:row>{r0}</xdr:row><xdr:rowOff>{cy0}</xdr:rowOff></xdr:from>'
+            f'<xdr:to><xdr:col>{c1}</xdr:col><xdr:colOff>{cx1}</xdr:colOff><xdr:row>{r1}</xdr:row><xdr:rowOff>{cy1}</xdr:rowOff></xdr:to>')
+
+
 def _chart_xml(book, s: int, ch: dict, sheet_name: str) -> str:
     from huginn_sheets import chart_series, parse_span
     data = chart_series(book, s, ch)
@@ -480,7 +491,7 @@ def write(book, path, shown=None) -> None:
     styles = _Styles()
     strings, string_index = [], {}
     parts, sheets_xml = {}, []
-    chart_n = 0
+    chart_n = media_n = 0
     content_overrides = []
     for s, sh in enumerate(book.sheets):
         name = sh["name"]
@@ -557,7 +568,7 @@ def write(book, path, shown=None) -> None:
         if sh.get("checks"):
             extra += _dv_xml(sh["checks"], book.day_first)
         rels = []
-        if sh.get("charts"):
+        if sh.get("charts") or sh.get("pictures"):
             anchors = []
             drels = []
             for k, ch in enumerate(sh["charts"]):
@@ -565,13 +576,21 @@ def write(book, path, shown=None) -> None:
                 parts[f"xl/charts/chart{chart_n}.xml"] = _chart_xml(book, s, ch, name)
                 content_overrides.append(f'<Override PartName="/xl/charts/chart{chart_n}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>')
                 drels.append(f'<Relationship Id="rId{k + 1}" Type="{REL}/chart" Target="../charts/chart{chart_n}.xml"/>')
-                c0_, cx0, r0_, cy0 = _anchor(sh, float(ch.get("x", 0)), float(ch.get("y", 0)))
-                c1_, cx1, r1_, cy1 = _anchor(sh, float(ch.get("x", 0)) + float(ch.get("w", 480)), float(ch.get("y", 0)) + float(ch.get("h", 300)))
-                anchors.append(f'<xdr:twoCellAnchor><xdr:from><xdr:col>{c0_}</xdr:col><xdr:colOff>{cx0}</xdr:colOff><xdr:row>{r0_}</xdr:row><xdr:rowOff>{cy0}</xdr:rowOff></xdr:from>'
-                               f'<xdr:to><xdr:col>{c1_}</xdr:col><xdr:colOff>{cx1}</xdr:colOff><xdr:row>{r1_}</xdr:row><xdr:rowOff>{cy1}</xdr:rowOff></xdr:to>'
+                anchors.append(_anchored(sh, ch.get("x", 0), ch.get("y", 0), ch.get("w", 480), ch.get("h", 300))
+                               +
                                f'<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="{k + 2}" name="Chart {k + 1}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>'
                                f'<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="{C}"><c:chart xmlns:c="{C}" r:id="rId{k + 1}"/></a:graphicData></a:graphic>'
                                f'</xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>')
+            for k, picture in enumerate(sh.get("pictures") or [], len(sh["charts"])):
+                kind, data = pictures_.in_bytes(picture)
+                media_n += 1
+                parts[f"xl/media/image{media_n}.{kind}"] = data
+                drels.append(f'<Relationship Id="rId{k + 1}" Type="{REL}/image" Target="../media/image{media_n}.{kind}"/>')
+                anchors.append(_anchored(sh, picture["x"], picture["y"], picture["w"], picture["h"])
+                               + f'<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="{k + 2}" name="Picture {k + 1}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>'
+                               f'<xdr:blipFill><a:blip r:embed="rId{k + 1}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>'
+                               f'<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{int(picture["w"] * EMU)}" cy="{int(picture["h"] * EMU)}"/></a:xfrm>'
+                               f'<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:twoCellAnchor>')
             parts[f"xl/drawings/drawing{s + 1}.xml"] = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="{XDR}" xmlns:a="{A}" xmlns:r="{R}">'
                                                          + "".join(anchors) + "</xdr:wsDr>")
             parts[f"xl/drawings/_rels/drawing{s + 1}.xml.rels"] = f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="{PKG}">{"".join(drels)}</Relationships>'
@@ -623,6 +642,7 @@ def write(book, path, shown=None) -> None:
     parts["[Content_Types].xml"] = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
                                     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'
                                     '<Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/>'
+                                    '<Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/>'
                                     + "".join(overrides + content_overrides) + "</Types>")
     parts["_rels/.rels"] = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="{PKG}">'
                             f'<Relationship Id="rId1" Type="{REL}/officeDocument" Target="xl/workbook.xml"/></Relationships>')
@@ -759,6 +779,7 @@ def _read(path, names_out=None) -> tuple:
         sheets = []
         names = z.names
         unknown = set()
+        taken = pictures_.FromExcel()
         lost = {"cf": 0, "dv": 0, "comments": 0, "pictures": 0, "pivots": 0, "merges": 0, "arrays": 0, "links": 0, "shapes3d": 0,
                 "hyperlinks": 0, "outside": 0, "missing": 0}
         defined = [d.get("name") or "" for d in wb.iter(_q("definedName"))]
@@ -785,7 +806,7 @@ def _read(path, names_out=None) -> tuple:
                 continue
             sh = blank_sheet((el.get("name") or f"Sheet {len(sheets) + 1}")[:31])
             sh["_names"] = named
-            _read_sheet(z, target, root, sh, sst, fmts, unknown, lost, names, dxfs, _day_first())
+            _read_sheet(z, target, root, sh, sst, fmts, unknown, lost, names, dxfs, _day_first(), taken)
             sh.pop("_names", None)
             sheets.append(sh)
         if len(sheets) > 64:
@@ -880,7 +901,7 @@ def _formula_in(text: str) -> str:
     return "=" + re.sub(r"_xlfn\.|_xlws\.", "", text, flags=re.I)
 
 
-def _read_sheet(z, target, root, sh, sst, fmts, unknown, lost, names, dxfs=(), day_first=False):
+def _read_sheet(z, target, root, sh, sst, fmts, unknown, lost, names, dxfs, day_first, taken):
     shared = {}                       # si -> (row, col, formula text)
     for c in root.iter(_q("c")):
         ref = c.get("r")
@@ -993,20 +1014,25 @@ def _read_sheet(z, target, root, sh, sst, fmts, unknown, lost, names, dxfs=(), d
         elif kind.endswith("/pivotTable"):
             lost["pivots"] += 1
         elif kind.endswith("/drawing"):
-            _read_drawing(z, part, sh, lost)
+            _read_drawing(z, part, sh, lost, taken)
 
 
-def _read_drawing(z, part, sh, lost):
+def _read_drawing(z, part, sh, lost, taken):
+    """What lies over the cells: charts Sheets can draw, and pictures. `taken`: the workbook's pictures so far."""
     root = _part(z, part)
     if root is None:
         return
     rels = _rels(z, part)
     for anchor in list(root):
-        frame = anchor.find(_q("graphicFrame", XDR))
-        if frame is None:
-            lost["pictures"] += 1
+        frame, pic = anchor.find(_q("graphicFrame", XDR)), anchor.find(_q("pic", XDR))
+        if pic is not None:
+            blip = next((e for e in pic.iter(_q("blip", A))), None)
+            target = rels.get(blip.get(_q("embed", R)) if blip is not None else None, ("", ""))[0]
+            data = z.bytes(target, keep=False) if 0 < z.size(target) <= taken.room() else None
+            if data is None or not taken.add(sh, target, data, *_place_of(anchor, sh, 480, 300)):
+                lost["pictures"] += 1
             continue
-        chart_el = next((e for e in frame.iter(_q("chart", C))), None)
+        chart_el = next((e for e in frame.iter(_q("chart", C))), None) if frame is not None else None
         if chart_el is None:
             lost["pictures"] += 1
             continue
@@ -1018,21 +1044,31 @@ def _read_drawing(z, part, sh, lost):
         if not got:
             lost["pictures"] += 1
             continue
-        frm, to = anchor.find(_q("from", XDR)), anchor.find(_q("to", XDR))
-
-        def point(el):
-            if el is None:
-                return 0.0, 0.0
-            col = int(el.find(_q("col", XDR)).text or 0)
-            row = int(el.find(_q("row", XDR)).text or 0)
-            x = sum(float(sh["widths"].get(k, 100)) for k in range(col)) + int(el.find(_q("colOff", XDR)).text or 0) / 9525
-            y = sum(float(sh["heights"].get(k, 26)) for k in range(row)) + int(el.find(_q("rowOff", XDR)).text or 0) / 9525
-            return x, y
-        x0, y0 = point(frm)
-        x1, y1 = point(to) if to is not None else (x0 + 480, y0 + 300)
+        x, y, w, h = _place_of(anchor, sh, 480, 300)
         kind, span, title = got
         sh["charts"].append({"id": f"chart{len(sh['charts']) + 1}", "kind": kind, "range": span, "title": title,
-                             "x": round(x0), "y": round(y0), "w": max(160, round(x1 - x0)), "h": max(120, round(y1 - y0)), "legend": True})
+                             "x": round(x), "y": round(y), "w": max(160, round(w)), "h": max(120, round(h)), "legend": True})
+
+
+def _place_of(anchor, sh: dict, usual_width: float, usual_height: float) -> tuple:
+    """(x, y, width, height) in pixels of a drawing on the sheet: between two cells, or from one with a size of its own."""
+    def point(el) -> tuple:
+        if el is None:
+            return 0.0, 0.0
+
+        def said(tag: str) -> int:
+            return _num(el.findtext(_q(tag, XDR)))
+        x = sum(float(sh["widths"].get(k, 100)) for k in range(min(said("col"), se.MAX_COLS))) + said("colOff") / EMU
+        y = sum(float(sh["heights"].get(k, 26)) for k in range(min(said("row"), LAST_ROW))) + said("rowOff") / EMU
+        return x, y
+    x, y = point(anchor.find(_q("from", XDR)))
+    to, size = anchor.find(_q("to", XDR)), anchor.find(_q("ext", XDR))
+    if to is not None:
+        right, bottom = point(to)
+        return x, y, right - x, bottom - y
+    if size is not None:
+        return x, y, _num(size.get("cx")) / EMU, _num(size.get("cy")) / EMU
+    return x, y, usual_width, usual_height
 
 
 def _chart_from(root):

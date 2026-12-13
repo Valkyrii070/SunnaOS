@@ -4,7 +4,15 @@ import QtQuick
 // Up to four panes (rows and columns frozen at the top and left, and the rest), each a TableView of the same cells.
 GlassWindow {
     id: win
-    dropOpens: true                                     // a file dragged onto the window opens here
+    dropOpens: true                                     // a file dragged onto the window opens here, and pictures go on the sheet
+    readonly property var pictureKinds: /\.(png|jpe?g|webp|gif|bmp|tiff?|svg)$/i
+    function allPictures(paths) { return paths.length > 0 && paths.every(function (p) { return pictureKinds.test(p) }) }
+    dropLabel: !allPictures(dropPaths) ? "" : Backend.current === "" ? "Open a sheet first, to put a picture on it" : "Drop to put on the sheet, at the chosen cell"
+    openDropped: function (paths) {
+        if (!allPictures(paths)) Backend.open(paths.find(function (p) { return !pictureKinds.test(p) }))
+        else if (Backend.current === "") say("Open a sheet first, then drop the picture on it.")
+        else { endEdit(true); Backend.putPictures(sheetX(c0), sheetY(r0), paths); gridKeys.forceActiveFocus() }
+    }
     title: "Sheets"; heading: Backend.title || ""; glow: "top"; width: 1280; height: 840; minimumWidth: 860
     // the selection: where it began (the active cell) and where it runs to, in the sheet's own rows and columns
     property int ar: 0
@@ -28,6 +36,7 @@ GlassWindow {
     property var clip: null                 // what was copied: [r0, c0, r1, c1]
     property bool finding: false
     property string chartSel: ""
+    property string pictureSel: ""
     property var filterAt: null             // the filter list that's open: {c, x, y, values}
     property bool ruling: false             // the Highlight cells panel (conditional formatting)
     property string ruleKind: "gt"
@@ -227,6 +236,9 @@ GlassWindow {
     function insertColumn() { Backend.insert("c", c0, c1 - c0 + 1); tick++ }
     function deleteRow() { Backend.remove("r", r0, r1 - r0 + 1); tick++ }
     function deleteColumn() { Backend.remove("c", c0, c1 - c0 + 1); tick++ }
+    function insertPicture() { if (Backend.current === "") return; var x = sheetX(c0), y = sheetY(r0)
+        Picker.open("Put in a picture", [["Pictures", "*.png *.jpg *.jpeg *.webp *.gif *.bmp *.tif *.tiff *.svg"]], function (paths) {
+            if (paths.length) Backend.putPictures(x, y, paths); gridKeys.forceActiveFocus() }) }
     function insertChart() { if (Backend.current !== "") openPop("chart", chartBtn) }
     function apply(what) {
         var nums = { number: "#,##0.00", currency: "$#,##0.00", percent: "0%", date: "short-date" }
@@ -269,6 +281,7 @@ GlassWindow {
     Connections { target: Backend
         function onFailed(msg) { win.say(msg) }
         function onRefused(msg) { win.say(msg); if (msg.indexOf("Let in") !== 0) win.refusedNow = true }
+        function onPicturePlaced(id) { win.chartSel = ""; win.pictureSel = id }
         function onTold(msg) { win.say(msg) }
         function onSheetsChanged() { win.tick++; if (!win.editing) barEdit.text = Backend.raw(win.ar, win.ac) }
         function onGridChanged() { win.fz = Backend.frozen; main.forceLayout(); topPane.forceLayout(); leftPane.forceLayout(); cornerPane.forceLayout()
@@ -346,7 +359,7 @@ GlassWindow {
             Tool { tip: "Highlight cells by what's in them"; on: win.ruling; onClicked: win.highlightCells()
                 Column { anchors.centerIn: parent; spacing: 2
                     Rectangle { width: 14; height: 3; radius: 1.5; color: "#E5484D" } Rectangle { width: 9; height: 3; radius: 1.5; color: "#F5B83D" } Rectangle { width: 12; height: 3; radius: 1.5; color: "#30A46C" } } }
-            Tool { id: chartBtn; icon: "shapes"; tip: "Chart"; onClicked: win.openPop("chart", chartBtn) }
+            Tool { id: chartBtn; icon: "shapes"; tip: "Chart or picture"; onClicked: win.openPop("chart", chartBtn) }
             Tool { id: freezeBtn; visible: bar.roomy; text: "❄"; tip: "Freeze rows and columns"; on: win.fz[0] > 0 || win.fz[1] > 0; onClicked: win.openPop("freeze", freezeBtn) }
             Item { width: 2; height: 1 } },
         // ---- the sheets in the file
@@ -355,7 +368,7 @@ GlassWindow {
                 Row { id: tabs; height: 30; spacing: 4
                     Repeater { model: Backend.sheetNames
                         Seg { required property string modelData; required property int index; text: modelData; on: Backend.sheetIndex === index; tip: "Click again to rename"
-                            onClicked: { win.endEdit(true); win.chartSel = ""; if (on) { rename.text = modelData; win.naming = index } else { Backend.selectSheet(index); win.ar = win.cr = win.ac = win.cc = 0; win.tick++ } } } } } }
+                            onClicked: { win.endEdit(true); win.chartSel = ""; win.pictureSel = ""; if (on) { rename.text = modelData; win.naming = index } else { Backend.selectSheet(index); win.ar = win.cr = win.ac = win.cc = 0; win.tick++ } } } } } }
             Seg { visible: !Backend.oneSheetOnly; icon: "plus"; tip: "Add a sheet"; onClicked: { win.endEdit(true); Backend.addSheet(); win.tick++ } } },
         Island { id: sumIsland; visible: Backend.current !== "" && (win.notice !== "" || win.exported !== ""); anchors { right: parent.right; rightMargin: 12; bottom: parent.bottom; bottomMargin: 64 }
             Label { leftPadding: 10; rightPadding: 10; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter; width: Math.min(implicitWidth, 420); elide: Text.ElideMiddle
@@ -522,7 +535,7 @@ GlassWindow {
             MouseArea { anchors.fill: parent }
             Column { id: popCol; x: 6; y: 6; width: parent.width - 12; spacing: 1
                 Repeater { model: win.pop === "num" ? Backend.formats.map(function (f) { return [f.code, f.name, f.example] })
-                                : win.pop === "chart" ? [["column", "Columns", "side by side"], ["bar", "Bars", "across"], ["line", "Lines", "over time"], ["area", "Area", "filled lines"], ["pie", "Pie", "shares of a whole"]]
+                                : win.pop === "chart" ? [["column", "Columns", "side by side"], ["bar", "Bars", "across"], ["line", "Lines", "over time"], ["area", "Area", "filled lines"], ["pie", "Pie", "shares of a whole"], ["picture", "Picture…", "from a file"]]
                                 : win.pop === "freeze" ? [["1,0", "The top row", ""], ["0,1", "The first column", ""], ["sel", "Up to the selected cell", ""], ["0,0", "Nothing (unfreeze)", ""]]
                                 : []
                     Pressable { required property var modelData; width: popCol.width; height: 32; radius: 9; color: hovered ? Theme.t.hover : "transparent"
@@ -539,6 +552,7 @@ GlassWindow {
     function popPick(key) {
         var kind = pop
         if (kind === "num") fmtSel("num", key)
+        else if (kind === "chart" && key === "picture") insertPicture()
         else if (kind === "chart") { var b = cellBox(r1, c1) || { x: 100, y: 100 }; var id = Backend.addChart(key, r0, c0, r1, c1, sheetX(c1 + 1) + 20, sheetY(r0)); if (id) chartSel = id; else say("Choose the cells with the numbers first.") }
         else if (kind === "freeze") { if (key === "sel") Backend.freeze(ar, ac); else { var p = key.split(","); Backend.freeze(parseInt(p[0]), parseInt(p[1])) } }
         pop = ""
@@ -629,8 +643,13 @@ GlassWindow {
                 syncView: main; syncDirection: Qt.Vertical; interactive: false }
             Pane { id: main; x: win.hdrW + gridBox.fw; y: win.hdrH + gridBox.fh; width: parent.width - x; height: parent.height - y; model: Backend.mainGrid; rowOff: win.fz[0]; colOff: win.fz[1]
                 onBottomRowChanged: Backend.growTo(bottomRow + win.fz[0] + 40); onRightColumnChanged: Backend.growCols(rightColumn + win.fz[1] + 3) }
-            // the charts float over all the cells and scroll with the main pane
+            // the pictures and charts float over all the cells and scroll with the main pane
             Item { x: win.hdrW; y: win.hdrH; width: parent.width - x; height: parent.height - y; clip: true; z: 5
+                Repeater { model: Backend.pictures
+                    SheetPicture { required property var modelData; picture: modelData; chosen: win.pictureSel === modelData.id; scrollX: main.contentX - main.originX; scrollY: main.contentY - main.originY
+                        onPressed: { win.endEdit(true); win.chartSel = ""; win.pictureSel = modelData.id; gridKeys.forceActiveFocus() }
+                        onPlaced: function (x, y, w, h) { Backend.movePicture(modelData.id, x, y, w, h, false) }
+                        onRemoved: { var id = modelData.id; win.pictureSel = ""; Backend.removePicture(id) } } }
                 Repeater { model: Backend.charts
                     ChartView { required property var modelData; chart: modelData; x: modelData.x - main.contentX + main.originX; y: modelData.y - main.contentY + main.originY; width: modelData.w; height: modelData.h } } }
             // the lines where the panes meet
@@ -694,7 +713,7 @@ GlassWindow {
                 win.noteHover = null
                 if (m.button === Qt.RightButton) { if (rc[0] < win.r0 || rc[0] > win.r1 || rc[1] < win.c0 || rc[1] > win.c1) win.select(rc[0], rc[1], false)
                     var g = mapToItem(win.contentItem, m.x, m.y); win.menu = { x: g.x, y: g.y }; return }
-                win.menu = null; win.pop = ""; win.chartSel = ""
+                win.menu = null; win.pop = ""; win.chartSel = ""; win.pictureSel = ""
                 if (m.button === Qt.LeftButton && win.formulaPoint(rc[0], rc[1], m.modifiers)) { pointFrom = win.ptAnchor; dragging = true; return }
                 pointFrom = null
                 win.select(rc[0], rc[1], !!(m.modifiers & Qt.ShiftModifier)); dragging = true }
@@ -860,7 +879,7 @@ GlassWindow {
                     Text { text: cv.cd.kind === "pie" ? modelData : modelData.name; font.family: "Inter"; font.pixelSize: 11; color: "#495057" } } } }
         MouseArea { anchors.fill: parent; cursorShape: cv.chosen ? Qt.SizeAllCursor : Qt.PointingHandCursor; preventStealing: true
             property point from; property point at0
-            onPressed: function (m) { win.chartSel = cv.chart.id; from = mapToItem(win.contentItem, m.x, m.y); at0 = Qt.point(cv.chart.x, cv.chart.y); gridKeys.forceActiveFocus() }
+            onPressed: function (m) { win.pictureSel = ""; win.chartSel = cv.chart.id; from = mapToItem(win.contentItem, m.x, m.y); at0 = Qt.point(cv.chart.x, cv.chart.y); gridKeys.forceActiveFocus() }
             onPositionChanged: function (m) { var p = mapToItem(win.contentItem, m.x, m.y); Backend.setChart(cv.chart.id, "x", at0.x + p.x - from.x); Backend.setChart(cv.chart.id, "y", at0.y + p.y - from.y) } }
         Rectangle { visible: cv.chosen; anchors { right: parent.right; bottom: parent.bottom; margins: -5 } width: 12; height: 12; radius: 3; color: Theme.t.accent
             MouseArea { anchors.fill: parent; anchors.margins: -4; cursorShape: Qt.SizeFDiagCursor; preventStealing: true
@@ -945,9 +964,30 @@ GlassWindow {
         for (var k = 0; k < 100000 && n > 0 && Backend.rowHeight(n) === 0; k++) n += d
         return n < 0 ? r : n
     }
+    // ---------------------------------------------------------------- keys on a picture
+    // Ctrl+Alt+5 goes to the pictures, as in Excel; then Tab to the next, the arrows to move it (with Shift, its size),
+    // Delete, and Escape back to the cells. Returns whether the key was one of these.
+    function pictureKey(e) {
+        var all = Backend.pictures, at = all.findIndex(function (p) { return p.id === pictureSel })
+        if (e.key === Qt.Key_5 && (e.modifiers & Qt.ControlModifier) && (e.modifiers & Qt.AltModifier)) {
+            if (all.length) { chartSel = ""; pictureSel = all[0].id } else say("There are no pictures on this sheet.")
+            return true
+        }
+        if (at < 0) return false
+        var p = all[at], step = 8, d = { [Qt.Key_Up]: [0, -step], [Qt.Key_Down]: [0, step], [Qt.Key_Left]: [-step, 0], [Qt.Key_Right]: [step, 0] }[e.key]
+        if (d && (e.modifiers & Qt.ShiftModifier)) { var w = Math.max(16, p.w + d[0] + d[1]); Backend.movePicture(p.id, p.x, p.y, w, p.h * w / p.w, e.isAutoRepeat) }
+        else if (d) Backend.movePicture(p.id, Math.max(0, p.x + d[0]), Math.max(0, p.y + d[1]), p.w, p.h, e.isAutoRepeat)
+        else if (e.key === Qt.Key_Tab) pictureSel = all[(at + 1) % all.length].id
+        else if (e.key === Qt.Key_Backtab) pictureSel = all[(at + all.length - 1) % all.length].id
+        else if (e.key === Qt.Key_Delete || e.key === Qt.Key_Backspace) { pictureSel = ""; Backend.removePicture(p.id) }
+        else if (e.key === Qt.Key_Escape) pictureSel = ""
+        else return false
+        return true
+    }
     // ---------------------------------------------------------------- keys on the grid
     function gridKey(e) {
         var ctrl = e.modifiers & Qt.ControlModifier, shift = e.modifiers & Qt.ShiftModifier, alt = e.modifiers & Qt.AltModifier
+        if (pictureKey(e)) { e.accepted = true; return }
         var moves = { [Qt.Key_Up]: [-1, 0], [Qt.Key_Down]: [1, 0], [Qt.Key_Left]: [0, -1], [Qt.Key_Right]: [0, 1] }
         if (chartSel && (e.key === Qt.Key_Delete || e.key === Qt.Key_Backspace)) { var id = chartSel; chartSel = ""; Backend.removeChart(id); e.accepted = true; return }
         if (alt && e.key === Qt.Key_Down) { openPick(); e.accepted = true; return }

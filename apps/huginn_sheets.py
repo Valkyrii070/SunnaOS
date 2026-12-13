@@ -21,6 +21,7 @@ from PySide6.QtGui import QFont, QFontMetrics, QGuiApplication
 import huginn_sheet_engine as se
 import huginn_sheet_rules as rules_
 import huginn_sheet_checks as checks_
+import huginn_sheet_pictures as pictures_
 import huginn_xlsx as xlsx
 from huginn_office import FileList, fresh_path, read_text_file, stamp
 import huginn_store
@@ -77,7 +78,7 @@ def _me() -> str:
 
 
 def blank_sheet(name: str) -> dict:
-    return {"name": name, "raw": {}, "fmt": {}, "widths": {}, "heights": {}, "freeze": [0, 0], "filter": None, "charts": [], "merges": [], "rules": [], "pivot": None,
+    return {"name": name, "raw": {}, "fmt": {}, "widths": {}, "heights": {}, "freeze": [0, 0], "filter": None, "charts": [], "pictures": [], "merges": [], "rules": [], "pivot": None,
             "checks": [], "notes": {}}
 
 
@@ -185,12 +186,16 @@ class Sheets(FileList):
     sheetsChanged = Signal()
     gridChanged = Signal()
     chartsChanged = Signal()
+    picturesChanged = Signal()
+    picturePlaced = Signal(str)    # a picture was put in: its id
     historyChanged = Signal()
     refused = Signal(str)          # what was typed didn't go in (or went in with a warning): why
     told = Signal(str)             # something done that's worth a word (a sheet deleted: undo brings it back)
 
     def __init__(self, target: Path = None, demo: bool = False):
         super().__init__(target, demo)
+        self._pictures_shown = []
+        self.chartsChanged.connect(self._look_at_pictures)
         self.book = se.Book()
         self.book.day_first = QLocale.system().dateFormat(QLocale.ShortFormat).lower().startswith("d")
         # 1,5 typed where a comma is the decimal mark is one and a half (it was words that didn't add up)
@@ -1509,6 +1514,35 @@ class Sheets(FileList):
         if self._path is not None:
             self.touch()
 
+    # ------------------------------------------------------------------ pictures
+    def _look_at_pictures(self) -> None:
+        """The charts are looked at after every change, but the pictures only when one of them changed: the window makes
+        them again each time, and a big one would flicker at every Enter."""
+        now = [{k: p[k] for k in ("id", "x", "y", "w", "h")} for p in self.sh["pictures"]]
+        if now != self._pictures_shown:
+            self._pictures_shown = now
+            self.picturesChanged.emit()
+
+    pictures = Property("QVariantList", lambda self: self._pictures_shown, notify=picturesChanged)
+
+    @Slot(str, result=str)
+    def pictureSource(self, ident: str) -> str:
+        return next((p["src"] for p in self.sh["pictures"] if p["id"] == ident), "")
+
+    @Slot(float, float, "QStringList")
+    def putPictures(self, x: float, y: float, paths: list) -> None:
+        """Picture files, dropped or picked, onto the sheet in front."""
+        if self._path is not None:
+            pictures_.drop(self, x, y, list(paths))
+
+    @Slot(str, float, float, float, float, bool)
+    def movePicture(self, ident: str, x: float, y: float, w: float, h: float, still: bool) -> None:
+        pictures_.move(self, ident, x, y, w, h, still)
+
+    @Slot(str)
+    def removePicture(self, ident: str) -> None:
+        pictures_.remove(self, ident)
+
     # ------------------------------------------------------------------ charts
     @Property("QVariantList", notify=chartsChanged)
     def charts(self):
@@ -1795,12 +1829,13 @@ class Sheets(FileList):
                 target = self._target()
                 self._ensure_office_safety(target)
                 xlsx.write(self.book, target, self.shown_in)
-            elif self._path.suffix.lower() == ".csv" and len(self.book.sheets) > 1:
-                # a CSV holds one sheet: with more, the workbook becomes a Sheets file beside it (only the sheet in
+            elif self._path.suffix.lower() == ".csv" and (len(self.book.sheets) > 1 or self.sh["pictures"]):
+                # a CSV holds one sheet and no pictures: with more, the workbook becomes a Sheets file beside it (only the sheet in
                 # front was written before, and the rest went when it closed); the CSV stays as it last was
                 hs = fresh_path(self._path.parent, self._path.stem, ".hsheet")
                 huginn_store.write_text(hs, write_hsheet(self.book.sheets, self._at, self.book.names), mode=None, preserve_mode=True, follow_symlink=True)
-                self.failed.emit(f"A CSV file holds one sheet, so with {len(self.book.sheets)} this is saved as {hs.name} from now on "
+                why = f"one sheet, so with {len(self.book.sheets)}" if len(self.book.sheets) > 1 else "only values, so with a picture"
+                self.failed.emit(f"A CSV file holds {why} this is saved as {hs.name} from now on "
                                  f"({self._path.name} is as it was). Export › CSV makes a CSV of the sheet in front.")
                 self._path = hs
             elif self._path.suffix.lower() == ".csv":
@@ -1972,6 +2007,7 @@ def write_hsheet(sheets: list, front: int, names=()) -> str:
                     "widths": {se.col_name(int(c)): w for c, w in sorted(sh["widths"].items())},
                     "heights": {str(int(r) + 1): h for r, h in sorted(sh["heights"].items())},
                     "freeze": sh["freeze"], "filter": sh.get("filter"), "charts": sh["charts"], "merges": sh.get("merges", []),
+                    **({"pictures": sh["pictures"]} if sh.get("pictures") else {}),
                     **({"rules": sh["rules"]} if sh.get("rules") else {}), **({"pivot": sh["pivot"]} if sh.get("pivot") else {}),
                     **({"checks": sh["checks"]} if sh.get("checks") else {}),
                     **({"notes": {a1(r, c): n for (r, c), n in sorted(sh["notes"].items())}} if sh.get("notes") else {}),
@@ -2011,6 +2047,7 @@ def read_hsheet(text: str, names=None) -> list:
         if isinstance(flt, dict) and isinstance(flt.get("range"), list):
             sh["filter"] = {"range": [int(x) for x in flt["range"]], "hide": {int(k): list(v) for k, v in (flt.get("hide") or {}).items()}}
         sh["charts"] = [c for c in entry.get("charts") or [] if isinstance(c, dict) and c.get("range")]
+        sh["pictures"] = pictures_.clean_all(entry.get("pictures"))
         sh["merges"] = entry.get("merges") or []
         sh["rules"] = [r for r in (rules_.clean_rule(x) for x in entry.get("rules") or []) if r]
         sh["pivot"] = entry.get("pivot") if isinstance(entry.get("pivot"), dict) else None
@@ -2033,7 +2070,7 @@ def sheet_pdf(owner: "Sheets", out: Path) -> None:
     repeated on every page."""
     from PySide6.QtCore import QMarginsF, QRectF
     from PySide6.QtGui import QColor, QPageLayout, QPageSize, QPainter, QPdfWriter, QPen
-    ur, uc = owner.book.used(owner._at)
+    ur, uc = pictures_.reach(owner, *owner.book.used(owner._at))
     if ur < 0:
         raise OSError("the sheet is empty")
     us = QLocale.system().territory() in (QLocale.UnitedStates, QLocale.Canada)
@@ -2063,7 +2100,7 @@ def sheet_pdf(owner: "Sheets", out: Path) -> None:
         first = True
         try:
             for c0, c1 in col_pages:
-                r = 0
+                r, top = 0, 0.0                                   # (top: how far down the sheet this page begins)
                 while r <= ur:
                     if not first:
                         pdf.newPage()
@@ -2096,6 +2133,8 @@ def sheet_pdf(owner: "Sheets", out: Path) -> None:
                             x += w
                         y += h
                         r += 1
+                    pictures_.paint(p, owner.sh["pictures"], sum(widths[:c0]), top, sum(widths[c0:c1 + 1]), y)
+                    top += y
         finally:
             ended = p.end()
         if not ended or not tmp.is_file() or tmp.stat().st_size == 0:
