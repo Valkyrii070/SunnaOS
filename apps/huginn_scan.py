@@ -13,7 +13,6 @@ import json
 import os
 import re
 import shutil
-import stat
 import subprocess
 import threading
 import time
@@ -23,9 +22,10 @@ from pathlib import Path
 import numpy as np
 from PySide6.QtCore import (Property, QMarginsF, QObject, QPointF, QProcess, QRectF, QSizeF, QStandardPaths, QTimer, QUrl, Qt, Signal,
                             Slot)
-from PySide6.QtGui import QImage, QImageReader, QPageLayout, QPageSize, QPainter, QPdfWriter, QPolygonF, QTransform
+from PySide6.QtGui import QImage, QPageLayout, QPageSize, QPainter, QPdfWriter, QPolygonF, QTransform
 from PySide6.QtQuick import QQuickImageProvider
 
+import huginn_dropin
 from huginn_lazy import Lazy
 
 cv2 = Lazy("cv2")          # brought in when first used (it takes half a second to import); false when it isn't installed
@@ -36,8 +36,6 @@ FMT = QImage.Format.Format_RGB888
 MODES = [("document", "Document"), ("grey", "Grey"), ("colour", "Colour"), ("photo", "As it is")]
 PAPERS = {"a4": ("A4", QPageSize.PageSizeId.A4), "letter": ("Letter", QPageSize.PageSizeId.Letter), "page": ("Page's own size", None)}
 IMAGES = (".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".bmp", ".heic", ".pnm", ".pgm", ".ppm")
-MAX_PHOTO_BYTES = 80 * 1024 * 1024         # cap raw picture file size before decoding
-MAX_PHOTO_PIXELS = 100_000_000             # cap decoded pixel count against decompression bombs
 MAX_PHOTO_BATCH = 64                       # cap pages imported in one batch
 
 
@@ -580,44 +578,45 @@ class Scan(QObject):
         if self._demo:
             self.said.emit("Adding photos isn't available in the preview.", False)
             return
-        n, too_big = 0, False
+        candidates, problems = [], []
         for u in urls:
             path = QUrl(str(u)).toLocalFile() if str(u).startswith("file:") else str(u)
             if not path:
                 continue
             p = Path(path).expanduser()
-            try:
-                files = sorted(q for q in p.iterdir() if q.suffix.lower() in IMAGES) if p.is_dir() else [p]
-            except OSError:
-                continue
-            for f in files:
-                if n >= MAX_PHOTO_BATCH:
-                    break
+            if p.is_dir():
                 try:
-                    st = f.stat()
-                except OSError:
-                    continue
-                if not stat.S_ISREG(st.st_mode) or st.st_size == 0:
-                    continue
-                if st.st_size > MAX_PHOTO_BYTES:
-                    too_big = True
-                    continue
-                reader = QImageReader(str(f))
-                sz = reader.size()
-                if sz.isValid() and sz.width() * sz.height() > MAX_PHOTO_PIXELS:
-                    too_big = True
-                    continue
-                img = reader.read()
-                if img.isNull() or img.width() <= 0 or img.height() <= 0:
-                    continue
-                if max(img.width(), img.height()) > 5000:
-                    img = img.scaled(5000, 5000, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-                self._add_image(img, quiet=True)
-                n += 1
+                    candidates.extend(sorted(q for q in p.iterdir() if q.suffix.lower() in IMAGES))
+                except OSError as err:
+                    problems.append(f"“{huginn_dropin.shown_name(str(p))}” couldn't be opened: {err.strerror or err}.")
+            else:
+                candidates.append(p)
+        take = candidates[:MAX_PHOTO_BATCH]
+        left_out = len(candidates) - len(take)
+        n = 0
+        for f in take:
+            try:
+                pic = huginn_dropin.read_picture(str(f))
+            except huginn_dropin.Refused as err:
+                problems.append(str(err))
+                continue
+            img = pic.image
+            if max(img.width(), img.height()) > 5000:
+                img = img.scaled(5000, 5000, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            self._add_image(img, quiet=True)
+            n += 1
         if n:
-            self.said.emit(f"{n} page{'s' if n != 1 else ''} added. The edges were found and straightened; drag the corners if they're off.", False)
-        elif too_big:
-            self.said.emit("That picture is too large for Scan to open.", True)
+            notes = []
+            if problems:
+                notes.append(f"{len(problems)} couldn't be read.")
+            if left_out:
+                notes.append(f"{left_out} more {'was' if left_out == 1 else 'were'} left out (up to {MAX_PHOTO_BATCH} at once).")
+            if notes:
+                self.said.emit(f"{n} page{'s' if n != 1 else ''} added. " + " ".join(notes), False)
+            else:
+                self.said.emit(f"{n} page{'s' if n != 1 else ''} added. The edges were found and straightened; drag the corners if they're off.", False)
+        elif problems:
+            self.said.emit(huginn_dropin.in_a_few_words(problems), True)
         else:
             self.said.emit("Those aren't pictures Scan can read.", True)
 

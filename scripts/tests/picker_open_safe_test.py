@@ -432,13 +432,14 @@ try:
     check("scan: valid photo via Picker adds a page", len(scb._doc["pages"]) == 1, len(scb._doc["pages"]))
 
     # Hostile files emit plain error and leave pages unchanged
+    import huginn_dropin as hdrop
     empty_pic = tmp / "empty.png"
     empty_pic.write_bytes(b"")
     broken_pic = tmp / "broken.png"
     broken_pic.write_bytes(b"NOT-A-VALID-PNG")
     huge_pic = tmp / "huge.png"
     with open(huge_pic, "wb") as fh:
-        os.truncate(fh.fileno(), hsc.MAX_PHOTO_BYTES + 4096)
+        os.truncate(fh.fileno(), hdrop.MOST_PICTURE_BYTES + 4096)
 
     before_pages = len(scb._doc["pages"])
     for label, candidate in (
@@ -453,6 +454,32 @@ try:
         check(f"scan: rejects {label} with plain error and no state change",
               bool(said_scan) and said_scan[-1][1] is True and len(scb._doc["pages"]) == before_pages,
               (label, said_scan))
+
+    # Mix of valid and unreadable pictures reports how many couldn't be read
+    said_scan.clear()
+    scb.addFiles([str(good_pic), str(broken_pic), str(empty_pic)])
+    check("scan: mixed batch adds valid pages and reports how many couldn't be read",
+          len(scb._doc["pages"]) == before_pages + 1 and bool(said_scan)
+          and "2" in said_scan[-1][0] and "couldn't be read" in said_scan[-1][0],
+          (len(scb._doc["pages"]), said_scan))
+
+    # Folder with more than MAX_PHOTO_BATCH (64) pictures reports how many were left out
+    tiny_pic = tmp / "tiny.png"
+    im_tiny = QImage(24, 24, QImage.Format.Format_RGB888)
+    im_tiny.fill(QColor("#F4F2EE"))
+    im_tiny.save(str(tiny_pic), "PNG")
+    tiny_bytes = tiny_pic.read_bytes()
+    many_dir = tmp / "many_pages"
+    many_dir.mkdir()
+    for i in range(hsc.MAX_PHOTO_BATCH + 3):
+        (many_dir / f"p{i:03d}.png").write_bytes(tiny_bytes)
+    before_many = len(scb._doc["pages"])
+    said_scan.clear()
+    scb.addFiles([str(many_dir)])
+    check("scan: batch over 64 adds 64 pages and says how many were left out",
+          len(scb._doc["pages"]) == before_many + hsc.MAX_PHOTO_BATCH and bool(said_scan)
+          and "3" in said_scan[-1][0] and "left out" in said_scan[-1][0],
+          (len(scb._doc["pages"]) - before_many, said_scan))
 
     win_sc.close()
     win_scd.close()
