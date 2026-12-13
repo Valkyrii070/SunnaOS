@@ -11,7 +11,7 @@ Rectangle {
     signal wantsRaw()
     property var book: ({ ok: false, why: "", cells: [] })
     property string active: ""                   // the id of the cell the cursor is in
-    color: host ? host.slab : Theme.t.bg
+    color: host ? host.slab : Theme.t.view
     readonly property color ink: host ? host.codeInk : Theme.t.text
     function load() {
         book = Backend.notebook(tab)
