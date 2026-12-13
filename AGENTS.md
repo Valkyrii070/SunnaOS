@@ -276,6 +276,30 @@ it, even when every test passes.
 - A feature comes with a test that fails without it, and no quick hacks: if the right way is bigger than the task, stop and say so.
 - Say in the final message what the feature can now read, run, download or send, and how that is kept safe.
 
+### One system, not fifty apps
+
+The human's direction of 2026-12-13: Sunna OS should feel like one product. Before building something an app needs, look for
+the shared one below and use it. If it can't do the job, say what is missing: extending it is ARCHITECT work, and a second one
+isn't built inside an app.
+
+| Need | The one to use |
+|---|---|
+| Open a file, choose a folder | `Picker` in QML (`huginn_picker.py`), which asks the desktop portal (`huginn_portal.py`). Saving through it is still to be added (`docs/product_plan.md`) |
+| Pick a colour off the screen | The portal's `PickColor` |
+| Copy and paste, and the history | The system clipboard; `huginn_clipboard.py` keeps the history |
+| A picture of the screen | Screenshot, or the portal's `Screenshot` for an app that needs one |
+| Tell the person something | Notifications (`org.freedesktop.Notifications`, served by `huginn_sessiond.py`) |
+| Show work going on (export, timer, call) | `LiveIsland` (`huginn_live.py`, `org.huginn.Live`) |
+| Colours and sizes of the interface | `Theme` (`tokens/tokens.json`) |
+| Let people find things | Search everything (`shell/huginn_search.py`) |
+
+- **Between programs, D-Bus carries requests and small facts**, never pictures, sound or video. Those go as a file, or a file
+  handle. A picture a frame over the bus would make the whole desktop stutter.
+- **A new D-Bus method is a door.** Say who may call it and check what it's given. Nothing it does may need more trust than the
+  caller has, and sandboxed apps come through the portal. Document it beside its interface, and give it a test.
+- An app still works when the other side isn't there: the shell restarting or a service stopped isn't an error for the person.
+- A tool that is part of the work itself is the app's own: Easel's eyedropper reads its layers, which the screen can't show.
+
 ## 7. Branches, commits and PRs
 
 - Integration branch: `dev`. `main` is unused and nothing pulls from it.

@@ -7,9 +7,32 @@ every day. Stability and security come before speed. The rules for the work are 
 
 1. **Foundation.** An ISO built from `dev` boots, installs, signs in, saves a password and unlocks on the test computer, and
    the open High-severity items in `backlog.md` are cleared. Nothing below starts before this.
-2. **Measure.** Time what people wait for in Clips, Tempo and Easel, on the test computer. This decides what moves to Rust.
-3. **One Rust module, all the way through** (Tempo's live mix): built by `build.sh`, shipped by Software Update, tested in CI.
-4. **The rest of the heavy code**, in the order the measurements give, with features beside it where the files don't meet.
+2. **One system** (the wave described below).
+3. **Measure.** Time what people wait for in Clips, Tempo and Easel, on the test computer. This decides what moves to Rust.
+4. **One Rust module, all the way through** (Tempo's live mix): built by `build.sh`, shipped by Software Update, tested in CI.
+5. **The rest of the heavy code**, in the order the measurements give, with features beside it where the files don't meet.
+
+## The first wave after the ISO: one system
+
+The goal is a Mac's kind of togetherness, on Linux. Read from the code on 2026-12-13, not tried on a screen:
+
+| Part | Today | Still to do |
+|---|---|---|
+| Quick search | There: Search everything (Super+Space) finds apps, files, settings, sums, tabs | Let the Pro apps offer their projects and commands |
+| Notification centre | There: one server, banners, a week's history in the Control Centre | Check that every app uses it |
+| File picker | One Open window, through the portal. The portal has a Save window, but no Sunna app uses it: they save under a name typed in the app | Add saving to `Picker`, and use it wherever an app asks where to save |
+| Screenshot, clipboard history | One of each | Check for stray ones |
+| Colour picker | The portal picks one off the screen. Apps have their own colour panels | One shared colour panel, with the theme's colours and recent colours in it |
+| Drag and drop | Files, the desktop and the dock's stacks drag out. Clips, Tempo, Mail, Music, Video and others take files | Photos, Easel, Clips, Tempo and Screenshot can't drag out. Dropping a picture on Easel, Writer or Sheets opens a file instead of adding it to the work (Slides adds it) |
+| Moving work between apps | Through files, by hand | "Edit in Easel" and "Edit in Tempo" from Clips, which updates when the edit is saved |
+
+Order:
+1. **Drag and drop**, as one shared part in `apps/qml/` that apps plug into, then each Pro app.
+2. **One colour panel**, with the system's colours, used first by Easel, then Clips, Flipbook and the office apps.
+3. **Edit in…** between Clips, Easel and Tempo.
+4. **Search** into the Pro apps' projects.
+
+This comes before the Rust work; measuring can run beside it.
 
 ## What does the heavy work today
 
