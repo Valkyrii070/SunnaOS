@@ -6550,3 +6550,19 @@ in a virtual machine. The compositor was running; nothing could connect to it.
   the new code put over it. A finished ISO has to be started once before it goes to a computer (backlog 173).
 - Tried: the broken ISO in a virtual machine with only those packages added. The installer came up and stayed, "Try it first"
   opened the desktop, and Files opened. No other library was missing for anything of ours. Not tried: a new ISO, a real computer.
+
+## The slower desktop on the test PC (2026-12-14, not solved)
+
+Installed from the ISO of 757b324, the desktop feels slower than with earlier builds. The cause isn't known. What was looked at:
+
+- **Packages**: the images of 6, 9, 13 and 14 December have the same Mesa, Vulkan, libdrm, graphics firmware and Qt.
+  The kernel is 7.0.0-48 since 9 December and was 7.0.0-44 on the 6th. No part that draws on the graphics card was lost.
+- **Compositor, in a virtual machine without a graphics card**, dragging a window: 25 to 28 ms a frame as built, 25 ms without its
+  four last changes, 25 ms with the compositor of 9 December, and 25 ms on the system of 9 December. So at most 3 ms, which says
+  nothing about a real card. The wait for each frame is only used where the driver can't say when a frame is done.
+- **In the background**, hands off: the shell 1.4 % of a core, the compositor 1 %, and no frames drawn. Not tried: a home folder
+  with many files, or the downloads after a first start.
+- **Measure with a fast mouse.** At 28 moves a second a first comparison seemed to show the new system half slower; it only showed
+  one frame for each move. At 200 moves a second the two are alike.
+- `scripts/bench_lag.py` writes a report on an installed computer, and can put an earlier compositor in place until the next restart.
+  It was tried in the virtual machine on the images of 9 and 14 December, with all its compositors. It has no suite of its own.
