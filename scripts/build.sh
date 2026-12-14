@@ -691,6 +691,7 @@ stage_cleanup() {
 
 stage_image() {
     log "Assemble ISO tree"
+    "$ROOT/scripts/check-image.sh" "$CHROOT" || die "this system couldn't show a desktop: no ISO is made of it"
     rm -rf "$IMAGE"
     mkdir -p "$IMAGE"/{casper,boot/grub,.disk,pool}
     # The installer's GRUB packages: fetched into the chroot by stage_customise, kept in $WORK/pool so that

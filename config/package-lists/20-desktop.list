@@ -9,6 +9,10 @@ xdg-user-dirs
 # which opens and saves through the portal (Huginn's own) by Qt's portal theme, kept for that. KDE's integration
 # (plasma-integration), qt6ct and Kvantum are gone.
 qt6-xdgdesktopportal-platformtheme
+# Qt only recommends these, and the image is built without recommends, so they have to be named here. How every Qt
+# program reaches the screen (without it there's no desktop at all: scripts/check-image.sh), and SVG icons and pictures.
+qt6-wayland
+qt6-svg-plugins
 # Location for Weather and Maps (the Privacy settings), screen makers' names in Displays.
 geoclue-2.0
 hwdata
@@ -16,6 +20,8 @@ hwdata
 # session daemon (apps/huginn_sessiond.py); Plasma's (plasma-nm, plasma-pa, powerdevil, bluedevil) are not-wanted.
 libnotify-bin
 wireplumber
+# The sounds of notifications and the volume keys (apps/huginn_sounds.py)
+sound-theme-freedesktop
 bluez
 upower
 # Theming: GTK 3 apps in Huginn's own theme (/usr/share/themes/Huginn: Adwaita's shapes, which GTK carries, in the
@@ -50,4 +56,6 @@ python3-pyqt6.qtwebengine
 # Installer
 # Huginn's password prompt (apps/huginn_polkit.py) speaks to polkit through its own GObject bindings
 gir1.2-polkit-1.0
+# Where the passphrase window (apps/huginn_pinentry.py) hands over when there is no screen
+pinentry-curses
 pkexec

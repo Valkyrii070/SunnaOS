@@ -6531,3 +6531,22 @@ In the same virtual machine, 1280x800, with the compositor built from this code:
   than it says it can be (163). Where the driver can't wait for a frame to be finished, the compositor now does. That can cost a
   little speed there; it wasn't measured. `prebuilt/` is rebuilt from these sources.
 - Not tried: a real graphics card and two screens.
+
+## The ISO that only flickered (2026-12-14)
+
+On the test PC the ISO of 2740bc2 went back and forth between the wallpaper and a black screen, with no installer. It did the same
+in a virtual machine. The compositor was running; nothing could connect to it.
+
+- **Cause**: `qt6-wayland` wasn't in the image. Qt only recommends it, the image is built without recommends, and no package list
+  named it. The shell, the session's services and the installer each stopped with "Could not find the Qt platform plugin wayland".
+  Once the shell had stopped too often the session ended, and the live drive, which signs in by itself, began again.
+- **Since when**: the images of 2026-12-06 to 2026-12-09 have it and about 115 other packages that no list asks for, most of them
+  left from building (compilers, headers), so they probably came from a build folder that had been used many times. Both images
+  of 2026-12-13 lack them all. The first of those was made before the last changes to the compositor, which had no part in it.
+- **Fix**: `qt6-wayland`, `qt6-svg-plugins` (icons), `sound-theme-freedesktop` and `pinentry-curses` are named in
+  `config/package-lists/20-desktop.list`. `scripts/check-image.sh` looks for what the desktop can't start without, and the build
+  makes no ISO when something is missing. Software Update puts in listed packages, so installed computers get them too.
+- **Why no check saw it**: they run the apps without a screen and without the image, and the virtual machine had an older image with
+  the new code put over it. A finished ISO has to be started once before it goes to a computer (backlog 173).
+- Tried: the broken ISO in a virtual machine with only those packages added. The installer came up and stayed, "Try it first"
+  opened the desktop, and Files opened. No other library was missing for anything of ours. Not tried: a new ISO, a real computer.

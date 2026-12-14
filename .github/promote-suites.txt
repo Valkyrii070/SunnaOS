@@ -8,6 +8,7 @@ osupdate_test always
 osupdate_finish_test always
 osupdate_testswitch_test always
 osupdate_origin_test always
+check_image_test always
 a11y_test
 accounts_redirect_test
 ai_address_test
