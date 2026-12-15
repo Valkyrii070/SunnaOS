@@ -8,6 +8,7 @@ import {gdscript, spans} from "./gdscript.js"
 
 const tabs = new Map()
 let view, active = "", pending = [], scheduled = false
+let cursors = null
 let request = 0, query, timing = false, keys = []
 
 function send(type, fields = {}) {
@@ -21,6 +22,8 @@ function report() {
   const changes = pending
   pending = []
   send("changed", {base: tab.version++, changes})
+  if (cursors) send("cursors", {selections: cursors})
+  cursors = null
 }
 
 function update(change) {
@@ -44,7 +47,9 @@ function update(change) {
   if (change.selectionSet || change.docChanged) {
     const selection = change.state.selection
     const ranges = [selection.main, ...selection.ranges.filter(r => r !== selection.main)]
-    send("cursors", {selections: ranges.map(r => [r.anchor, r.head])})
+    const selections = ranges.map(r => [r.anchor, r.head])
+    if (pending.length) cursors = selections
+    else send("cursors", {selections})
   }
 }
 

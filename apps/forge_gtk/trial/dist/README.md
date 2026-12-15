@@ -6,7 +6,7 @@ Run ./build.sh from a Linux developer checkout. Verify with sha256sum -c dist/SH
 
 ## SHA-256
 
-    4c6d3293cf29c5c95a1e61d79b5c7be59b445e33ff86eeda2904051eb86875e5  dist/forge-editor.js
+    42721645d6fbf4fa3d5f90646943f77c29c21e75652fe7c9125aa9a8c3d3a0f8  dist/forge-editor.js
     29e52c619fb289c791e5b2cf314a8191be0541c7f598f3712ff968da449aad7d  dist/forge-editor.css
 
 ## Bundled packages
