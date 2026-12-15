@@ -57,6 +57,21 @@ other.text, other.version = d.text, d.version
 stand = StandIn()
 stand.editor = Editor(other, stand)
 stand.editor.attach()
+# Each batch includes a valid edit at the far end. Even that edit must be
+# refused before the first cursor movement, without adding an Undo step.
+for surface in (stand, d.editor.surface):
+    version = surface.version
+    last = d.length16
+    for bad in ([(2, 1, "")], [(-1, 0, "")], [(0, last + 1, "")],
+                [(3, 6, "a"), (1, 4, "b")], [(1, 5, "a"), (2, 2, "b")]):
+        batch = [*bad, (last, last, "never")]
+        assert not surface.apply_edits(surface.id, batch, version)
+        assert surface.version == version == d.version == other.version
+        assert raw_text(q) == d.text == stand.text == other.text and not q.isUndoAvailable()
+for surface in (stand, d.editor.surface):
+    assert surface.apply_edits(surface.id, [(0, 1, "C"), (1, 2, "D")], surface.version)
+assert stand.text.startswith("CD")
+assert d.text == other.text == stand.text == raw_text(q)
 rng = random.Random(108)
 alphabet = "ab\n\u00a0\u03c0\U0001f680\U0001f331"
 for n in range(2000):

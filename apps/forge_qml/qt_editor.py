@@ -1,6 +1,7 @@
 """Translate Qt's synchronous UTF-16 changes into Forge editor reports."""
 from PySide6.QtGui import QTextCursor
 
+from forge_core.editor_api import ordered_edits
 from forge_core.loop import Event
 
 
@@ -103,15 +104,18 @@ class QtTextSurface:
         if doc_id != self.id or base_version != self.version or self.unsynced or getattr(self.editor.doc, "cut", False):
             return False
         try:
+            ordered = ordered_edits(edits, self.document.characterCount() - 1)
+            if ordered is None:
+                return False
             cursor = QTextCursor(self.document)
             if one_step:
                 cursor.beginEditBlock()
             else:
                 cursor.joinPreviousEditBlock()
             try:
-                for start, end, text in sorted(edits, key=lambda e: (e[0], e[1]), reverse=True):
-                    cursor.setPosition(max(0, start))
-                    cursor.setPosition(max(0, end), QTextCursor.KeepAnchor)
+                for start, end, text in ordered:
+                    cursor.setPosition(start)
+                    cursor.setPosition(end, QTextCursor.KeepAnchor)
                     cursor.insertText(text)
             finally:
                 cursor.endEditBlock()

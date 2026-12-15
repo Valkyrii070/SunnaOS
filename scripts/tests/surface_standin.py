@@ -1,4 +1,5 @@
 """An independently versioned surface with deliberately delayed change reports."""
+from forge_core.editor_api import ordered_edits
 from forge_core.text_units import from16, u16
 
 
@@ -39,7 +40,11 @@ class StandIn:
         self.calls.append(("apply", base_version, one_step))
         if base_version != self.version:
             return False
-        self.type(sorted(edits, key=lambda e: (e[0], e[1]), reverse=True))
+        ordered = ordered_edits(edits, u16(self.text, len(self.text)))
+        if ordered is None:
+            return False
+        if ordered:
+            self.type(ordered)
         return True
 
     def snapshot(self, doc_id, then):

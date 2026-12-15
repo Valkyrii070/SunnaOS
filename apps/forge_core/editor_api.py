@@ -11,6 +11,18 @@ Change = tuple[int, int, str]
 CHANGED = "The file changed while Forge was working. Nothing was replaced."
 
 
+def ordered_edits(edits, length16):
+    """Check one shared base before touching Undo. Adjacent ranges may meet."""
+    ordered = sorted(edits, key=lambda edit: (edit[0], edit[1]), reverse=True)
+    limit = length16
+    for start, end, _ in ordered:
+        if not 0 <= start <= end <= limit:
+            return None
+        # Work backwards so replacing a later range cannot move an earlier one.
+        limit = start
+    return ordered
+
+
 class TextSurface(Protocol):
     def attach(self, doc_id: str, text: str, version: int) -> None: ...
     def detach(self, doc_id: str) -> None: ...
