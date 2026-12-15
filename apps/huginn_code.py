@@ -90,7 +90,7 @@ LANGS = {
     # huginn_lsp_tcp.py carries the conversation there); Unreal's C++ goes to clangd like any other.
     "GDScript": ((".gd",), "#", None, "and as assert await break breakpoint class class_name const continue elif else enum extends for func if in is match not or pass preload load return self "
                  "signal static super var void when while yield true false null PI TAU INF NAN export onready tool master puppet remote",
-                 "gdscript", [["python3", str(Path(__file__).resolve().with_name("huginn_lsp_tcp.py")), "127.0.0.1", "6005"]]),
+                 "gdscript", [["python3", str(more.APPS_DIR / "huginn_lsp_tcp.py"), "127.0.0.1", "6005"]]),
     "Godot Resource": ((".tscn", ".tres", ".godot", ".import", ".gdextension", ".escn", ".remap"), ";", None, "true false null", "godot-resource", []),
     "Godot Shader": ((".gdshader", ".gdshaderinc"), "//", ("/*", "*/"), "shader_type render_mode uniform varying const in out inout struct void return if else for while do switch case default break continue discard "
                      "instance global group_uniforms lowp mediump highp flat smooth true false source_color hint_range hint_normal hint_default_white hint_default_black hint_screen_texture "
@@ -152,7 +152,7 @@ UNSAVED = STATE.with_name("code-unsaved")                 # work you hadn't save
 STASH_LIMIT = 4 * 1024 * 1024
 TOOLS_HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "huginn" / "code-tools"
 NPM_REGISTRY = "https://registry.npmjs.org"
-NPM_LOCK_PATH = Path(__file__).resolve().parent / "data" / "forge-npm-lock.json"
+NPM_LOCK_PATH = more.APPS_DIR / "data" / "forge-npm-lock.json"
 NPM_LOCK_SHA256 = "5127ae6eafd5b5559357007ba0984723806cec43e191f9a54df5f93512ef4410"
 NPM_LOCK_DIR = "npm-" + NPM_LOCK_SHA256[:12]
 NPM_GROUPS = ("typescript", "tsx", "web", "bash", "yaml")
@@ -2915,7 +2915,7 @@ def advice(sky: Sky) -> str:
     @Slot(str)
     def reveal(self, path: str) -> None:
         import sys
-        QProcess.startDetached(sys.executable, [str(Path(__file__).with_name("huginn_app.py")), "files", str(Path(path).parent if Path(path).is_file() else path)])
+        QProcess.startDetached(sys.executable, [str(more.APPS_DIR / "huginn_app.py"), "files", str(Path(path).parent if Path(path).is_file() else path)])
 
     # ---------------------------------------------------------------- open files
     @Slot(str)
@@ -3434,7 +3434,7 @@ def advice(sky: Sky) -> str:
 
         def work():
             import sys as _sys
-            _sys.path.insert(0, str(Path(__file__).resolve().parent))
+            _sys.path.insert(0, str(more.APPS_DIR))
             why = hb.install_pack(pack, self._installed)
             if not why and pack.get("npm"):
                 npm = shutil.which("npm")

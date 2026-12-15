@@ -8,6 +8,8 @@ from pathlib import Path
 import re
 import sys
 
+APPS_DIR = Path(__file__).resolve().parent
+
 # name: (what it is, the body). In a body, ${1:text} is the first place to type (with text there to start),
 # $2 the second, $0 where the cursor ends; a tab is one step of the file's own indentation.
 SNIPPETS = {
