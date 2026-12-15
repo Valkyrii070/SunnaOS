@@ -8,6 +8,11 @@ from pathlib import Path
 import re
 import sys
 
+from forge_core import text_units
+
+from16 = text_units.from16
+u16 = text_units.u16
+
 APPS_DIR = Path(__file__).resolve().parent
 
 # name: (what it is, the body). In a body, ${1:text} is the first place to type (with text there to start),
@@ -385,13 +390,6 @@ def edits_to_offsets(text: str, edits: list) -> list:
     return [[at(a, b), at(c, d), t] for a, b, c, d, t in edits]
 
 
-def u16(text: str, offset: int) -> int:
-    """A character offset as Qt counts it (UTF-16: characters past U+FFFF are two)."""
-    if text.isascii():
-        return offset
-    return len(text[:offset].encode("utf-16-le", "surrogatepass")) // 2
-
-
 def trim_text(text: str, lang: str, trim: bool = True, final: bool = True) -> str:
     """Spaces at the ends of lines taken away (not Markdown's two-space line breaks) and one newline at the end.
     `trim` and `final` turn each half off (a project's .editorconfig may ask for that)."""
@@ -548,14 +546,6 @@ def editorconfig_unit(cfg: dict):
 # ---------------------------------------------------------------- whole lines at a time
 LINE_EDITS = ("up", "down", "copy_up", "copy_down", "delete", "join", "sort", "sort_desc", "unique",
               "upper", "lower", "title", "above", "below", "select")
-
-
-def from16(text: str, n: int) -> int:
-    """A position the editor counts (UTF-16 units) as a position in the Python string."""
-    n = max(0, int(n))
-    if text.isascii():
-        return min(n, len(text))
-    return len(text.encode("utf-16-le", "surrogatepass")[:2 * n].decode("utf-16-le", "ignore"))
 
 
 def line_span(text: str, a: int, b: int) -> tuple:
