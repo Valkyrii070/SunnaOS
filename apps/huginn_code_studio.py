@@ -43,9 +43,9 @@ def git_config(key: str) -> str:
         return ""
 
 
-def godot_found() -> dict:
+def godot_found(root: Path = None) -> dict:
     """The Godot Forge would use: {cmd, version ("4.7.2"), where ("Godot Manager" | "this computer" | "Flathub")}."""
-    cmd = hb.godot_command(None)
+    cmd = hb.godot_command(root)
     if not cmd:
         return {}
     where = "Flathub" if cmd.startswith("flatpak ") else "this computer"
@@ -199,14 +199,19 @@ class StudioSetup(QObject):
         if self._looking:
             return
         self._looking = True
+        root = self._code._root
 
         def work():
-            found = {"godot": godot_found(), "unreal": unreal_found(), "git": bool(shutil.which("git")), "name": git_config("user.name"),
+            found = {"godot": godot_found(root), "unreal": unreal_found(), "git": bool(shutil.which("git")), "name": git_config("user.name"),
                      "email": git_config("user.email"), "lfs": bool(shutil.which("git-lfs"))}
-            self._done.emit(lambda: self._looked(found))
+            self._done.emit(lambda: self._looked(root, found))
         threading.Thread(target=work, daemon=True).start()
 
-    def _looked(self, found: dict) -> None:
+    def _looked(self, root, found: dict) -> None:
+        if root != self._code._root:
+            self._looking = False
+            self.refresh()
+            return
         self._found, self._looking = found, False
         self.changed.emit()
 

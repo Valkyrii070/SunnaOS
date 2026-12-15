@@ -2546,6 +2546,8 @@ def advice(sky: Sky) -> str:
             saved, saved_debug = {}, {}
         self._open_folder(path, restore)
         self._studio.changed.emit()
+        if not self._demo:
+            self._studio.refresh()
         self._vcs = dict(VCS_EMPTY)
         self._vcs_refresh(network=True)                            # Git LFS and its locks, or Perforce
         if self._root:                                             # the project's breakpoints come back with it
@@ -3791,6 +3793,8 @@ def advice(sky: Sky) -> str:
         if self._dbg.active or self._build.running:                # (what is running belongs to the folder it was started in)
             return
         self._root = root
+        if not self._demo:
+            self._studio.refresh()
         self._files_cache = None
         self._read_project()
         self._box_found()
