@@ -203,3 +203,5 @@ easel_ora_save_test
 code_debug_godot_test
 code_studio_version_test
 code_names_test
+code_games_handoff_test
+code_godot_cli_test
