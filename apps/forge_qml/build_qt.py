@@ -1,11 +1,12 @@
 """Qt build output model and task runner."""
 import os
-import signal
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QAbstractListModel, QByteArray, QModelIndex, QObject, QProcess, QProcessEnvironment, Qt, QTimer, Property, Signal, Slot
+from PySide6.QtCore import QAbstractListModel, QByteArray, QModelIndex, QObject, Qt, QTimer, Property, Signal, Slot
 
+from forge_core.build_process import BuildProcess
+from .qt_loop import QtLoop
 from forge_core.build import (
     ANSI, GODOT_TRUST_WHAT, GROUPS, OUTPUT_LIMIT, PROBLEM_LIMIT, TOOL_PACKS, default_task, godot_command,
     godot_trust_text, kind_of, load_config, pack_ready, parse_line, save_config, summary, tasks, unreal_root,
@@ -60,11 +61,12 @@ class Builder(QObject):
 
     def __init__(self, parent=None, save_all=None, env_path: list = (), known=None, remote=None, decorate=None, trust=None):
         super().__init__(parent)
+        self._loop = QtLoop(self)
         self._trust = trust                      # (what, command, retry) -> bool: a task from the project's own files, allowed first
         self._decorate = decorate                # (command) -> the command as run (Forge: a Godot game run reaches Forge)
         self._root, self._tasks, self._cfg = None, [], load_config()
         self._proc, self._task, self._status, self._started = None, None, "", 0.0
-        self._problems, self._seen, self._state, self._tail, self._stopped = [], set(), {}, "", False
+        self._problems, self._seen, self._state, self._stopped = [], set(), {}, False
         self._save_all, self._env_path, self._at = save_all, list(env_path), -1
         self._known = known                      # () -> what ${file} and the rest stand for now (for .vscode/tasks.json)
         self._remote = remote                    # () -> (huginn_remote or huginn_container, what, mount) when the project runs somewhere else
@@ -168,7 +170,7 @@ class Builder(QObject):
             return
         if self._save_all and self._save_all() is False:     # (something couldn't be saved: Forge said what)
             return
-        self._task, self._problems, self._seen, self._state, self._tail, self._stopped = task, [], set(), {}, "", False
+        self._task, self._problems, self._seen, self._state, self._stopped = task, [], set(), {}, False
         self._pending, self._at = [], -1
         self._lines.clear()
         command, door, remote, mount = task["command"], None, None, None
@@ -181,53 +183,25 @@ class Builder(QObject):
             self._state["there"] = (door, remote, mount)
         self._lines.add([{"text": "$ " + task["command"] + (f"     ({'in' if door.__name__ == 'huginn_container' else 'on'} {remote['spec']})" if remote else ""), "kind": "command", "path": "", "line": 0, "col": 0}])
         self._status, self._started = "Running…", time.time()
-        proc = QProcess(self)
-        proc.setWorkingDirectory(str(self._root / task["cwd"]) if task.get("cwd") else str(self._root))
-        proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
-        env = QProcessEnvironment.systemEnvironment()
-        env.insert("PATH", os.pathsep.join([env.value("PATH", os.defpath)] + self._env_path + [str(Path.home() / ".cargo/bin"), str(Path.home() / ".local/bin")]))
-        for key, value in (("TERM", "dumb"), ("CLICOLOR", "0"), ("NO_COLOR", "1"), ("CARGO_TERM_COLOR", "never"), ("FORCE_COLOR", "0")):
-            env.insert(key, value)
-        proc.setProcessEnvironment(env)
-        proc.readyRead.connect(self._read)
+        proc = BuildProcess(self._loop)
+        self.destroyed.connect(proc.dispose)
+        proc.batch.connect(self._take)
         proc.finished.connect(self._done)
-        proc.errorOccurred.connect(self._failed)
         self._proc = proc
-        # (its own session: Stop reaches the compiler's children too, not only the shell)
-        proc.start("setsid", ["bash", "-c", command])
+        cwd = self._root / task["cwd"] if task.get("cwd") else self._root
+        try:
+            proc.run(command, cwd, self._env_path)
+        except OSError as error:
+            self._take([str(error)])
+            self._finish(-1, True)
+            return
         self.changed.emit()
 
     @Slot()
     def stop(self) -> None:
-        proc = self._proc
-        if proc is None:
-            return
-        self._stopped = True
-        pid = int(proc.processId() or 0)
-        if pid > 1:
-            try:
-                os.killpg(pid, signal.SIGTERM)
-            except OSError:
-                proc.terminate()
-            QTimer.singleShot(3000, lambda: self._kill(proc, pid))
-
-    def _kill(self, proc, pid: int) -> None:
-        if self._proc is proc and pid > 1:
-            try:
-                os.killpg(pid, signal.SIGKILL)
-            except OSError:
-                proc.kill()
-
-    def _read(self) -> None:
-        if self._proc is None:
-            return
-        data = self._tail + bytes(self._proc.readAll()).decode(errors="replace")
-        parts = data.split("\n")
-        self._tail = parts.pop()
-        if len(self._tail) > 20000:                                 # a tool that never ends its line
-            parts.append(self._tail)
-            self._tail = ""
-        self._take(parts)
+        if self._proc is not None:
+            self._stopped = True
+            self._proc.stop()
 
     def _take(self, parts: list) -> None:
         for raw in parts:
@@ -252,23 +226,11 @@ class Builder(QObject):
         self._lines.add(rows)
         self.changed.emit()
 
-    def _failed(self, error) -> None:
-        if error == QProcess.ProcessError.FailedToStart:           # (no bash or setsid: anything else ends through _done)
-            self._finish(-1, True)
-
-    def _done(self, code: int, status) -> None:
-        self._finish(code, status != QProcess.ExitStatus.NormalExit and not self._stopped)
+    def _done(self, code: int) -> None:
+        self._finish(code, code < 0 and not self._stopped)
 
     def _finish(self, code: int, crashed: bool) -> None:
-        proc = self._proc
-        if proc is None:
-            return
-        self._read()
-        if self._tail:
-            self._take([self._tail])
-            self._tail = ""
         self._proc = None
-        proc.deleteLater()
         self._flush.stop()
         self._status = summary(code, crashed, self._problems, time.time() - self._started, self._stopped)
         self._pending.append({"text": self._status, "kind": "error" if (code != 0 or crashed) and not self._stopped else "done", "path": "", "line": 0, "col": 0})

@@ -44,16 +44,24 @@ class Process:
     def pid(self):
         return self._child.pid if self._child else None
 
-    def start(self, argv, *, cwd=None, env=None):
+    def processId(self):
+        """Keep the PID accessor used by the existing build and notebook callers."""
+        return self.pid if self.returncode is None else 0
+
+    def start(self, argv, *, cwd=None, env=None, merge_stderr=False):
         if self._child is not None:
             raise RuntimeError("Use a new Process for each command.")
         # A private session lets Stop reach a task's children without touching Forge's own group.
+        # Build diagnostics and Git progress need the order in which the tool wrote them.
+        stderr = subprocess.STDOUT if merge_stderr else subprocess.PIPE
         child = subprocess.Popen(argv, cwd=cwd, env=env, start_new_session=True, bufsize=0,
-                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr)
         self._child = child
         try:
             os.set_blocking(child.stdin.fileno(), False)
             for name, pipe in (("stdout", child.stdout), ("stderr", child.stderr)):
+                if pipe is None:
+                    continue
                 fd = pipe.fileno()
                 os.set_blocking(fd, False)
                 self._readers[name] = self.loop.watch_fd(fd, lambda stream=name: self._read(stream))
@@ -73,7 +81,8 @@ class Process:
             self._reap_killed()
             child.stdin.close()
             child.stdout.close()
-            child.stderr.close()
+            if child.stderr is not None:
+                child.stderr.close()
             raise
         self.started.emit()
 
