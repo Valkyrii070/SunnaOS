@@ -146,3 +146,14 @@ So phase 0 is now about **2 weeks of fixes**. It was 1–2 weeks of unknowns bef
 - fold or unfold the block at the cursor, fold all, fold one level
 - folds remembered per file
 - folding comments or regions (`#region`)
+
+## Re-test after fixes (2026-12-15)
+
+Forge stayed connected through ten scene launches and stopped all ten games while paused. Opening player showed health = 7. Forge also joined games started in two different ways, and both kept running after detach. These checks used the same small sample, Godot 4.8 GUI on WSLg with software OpenGL, and scripted calls to the window’s backend.
+
+- **Stop.** With the old shutdown code, one of five paused games survived (the driver ignored early exit events to isolate Stop). Keeping the bridge open gave a successful disconnect reply followed by exited and terminated, without a continue. The old code killed the bridge as soon as the request reached its input pipe. With the fix, 10/10 disconnect replies arrived and 10/10 game processes were gone at the one-second check.
+- **Scenes.** Before the fix, the trace showed configurationDone, exited, terminated, process and a successful launch reply in that order, with the new game still alive. The exit had no game ID, so its origin is uncertain. Forge now ignores those early exits until the new launch is acknowledged, announced or paused. With main.tscn selected each time, 10/10 reached tick at line 21. None of those ten traces included an early exit. A regression test replays the observed ordering.
+- **Objects.** The earlier claim that these had no children was mistaken. Godot returned references 7 and 8 for self and player. Opening them returned categories. Forge opens Members automatically, exposing ticks and health. Evaluating player.health also returned 7. No property evaluation is needed for expansion.
+- **Checklist.** Tested the real version selector with a simulated installed inventory and default of 4.7.2. The 4.8 project showed 4.8 and matched Run. No downloads repeated.
+- **Attach.** Both the editor-launched game and a hand-started game with remote debugging and the server kept open were detected. Both hit tick, showed the stack, returned 7 for the player.health watch, stepped and survived detach (2/2). The hand-started game needed one Continue, now available with F5. With no game connected the editor refused and Forge explained how to connect. The editor selects the game, so detected process IDs are informational.
+- **Limits.** No manual clicks, full workday, studio project, hardware GPU, other Godot versions, fresh Manager install, LSP retest or standalone Build run in this pass. No claim about clearing persistent breakpoints in the editor.
