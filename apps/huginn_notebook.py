@@ -12,15 +12,13 @@ parse() and dump() are plain functions; Kernel is the running Python behind one 
 from __future__ import annotations
 
 import json
-import os
 import re
-import signal
 import uuid
-from pathlib import Path
 
-from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Signal
+from forge_core import kernel
 
-KERNEL = Path(__file__).resolve().with_name("huginn_nb_kernel.py")
+KERNEL = kernel.KERNEL
+python_for = kernel.python_for
 KINDS = ("code", "markdown", "raw")
 MAX_TEXT = 400_000                    # the text kept under one cell (the oldest goes first)
 MAX_OUTPUTS = 200                     # separate outputs kept under one cell
@@ -165,125 +163,25 @@ def not_python(source: str) -> str:
     return ""
 
 
-def python_for(folder) -> str:
-    """The Python that runs a notebook: the project's own .venv (or venv) when it has one, else python3."""
-    folder = Path(folder)
-    for base in [folder] + list(folder.parents)[:6]:
-        for name in (".venv", "venv"):
-            cand = base / name / "bin" / "python"
-            if cand.is_file() and os.access(cand, os.X_OK):
-                return str(cand)
-    return "python3"
+# Reading and writing notebooks must also work on a system without Qt.
+try:
+    from PySide6.QtCore import QObject, Signal
+except ModuleNotFoundError as error:
+    if error.name not in ("PySide6", "PySide6.QtCore"):
+        raise
+else:
+    from forge_qml.qt_loop import QtLoop
 
+    class Kernel(kernel.KernelSession, QObject):
+        said = Signal(dict)
+        idle = Signal()
+        gone = Signal(str)
 
-class Kernel(QObject):
-    """The Python behind one notebook. Cells are queued; said(message) carries each JSON line the kernel writes;
-    idle() says the queue is empty; gone(why) says the Python has ended."""
-    said = Signal(dict)
-    idle = Signal()
-    gone = Signal(str)
+        def __init__(self, folder: str, python: str = "", parent=None):
+            super().__init__(parent)
+            self._setup(QtLoop(self), folder, python)
 
-    def __init__(self, folder: str, python: str = "", parent=None):
-        super().__init__(parent)
-        self._folder, self._python = folder, python or python_for(folder)
-        self._proc, self._queue, self._running, self._buf, self._about = None, [], "", b"", {}
-
-    python = property(lambda self: self._python)
-    about = property(lambda self: dict(self._about))
-    running = property(lambda self: self._running)
-    queued = property(lambda self: [q[0] for q in self._queue])
-    alive = property(lambda self: self._proc is not None and self._proc.state() != QProcess.ProcessState.NotRunning)
-
-    def _start(self) -> None:
-        proc = QProcess(self)
-        proc.setWorkingDirectory(self._folder)
-        env = QProcessEnvironment.systemEnvironment()
-        env.insert("PYTHONUNBUFFERED", "1")
-        env.insert("PYTHONIOENCODING", "utf-8")
-        env.remove("QT_QPA_PLATFORM")
-        proc.setProcessEnvironment(env)
-        proc.readyReadStandardOutput.connect(self._read)
-        proc.readyReadStandardError.connect(self._read_err)
-        proc.finished.connect(self._ended)
-        proc.errorOccurred.connect(self._failed)
-        self._proc, self._buf = proc, b""
-        proc.start(self._python, ["-u", str(KERNEL)])
-
-    def run(self, cell_id: str, code: str) -> None:
-        self._queue.append((cell_id, code))
-        if self._proc is None:
-            self._start()
-        self._next()
-
-    def _next(self) -> None:
-        if self._running or not self._queue or self._proc is None:
-            return
-        cell_id, code = self._queue.pop(0)
-        self._running = cell_id
-        self._proc.write((json.dumps({"id": cell_id, "code": code}) + "\n").encode("utf-8"))
-
-    def _read(self) -> None:
-        self._buf += bytes(self._proc.readAllStandardOutput())
-        while b"\n" in self._buf:
-            line, self._buf = self._buf.split(b"\n", 1)
-            try:
-                msg = json.loads(line)
-            except ValueError:
-                continue
-            if not isinstance(msg, dict):
-                continue
-            if msg.get("type") == "ready":
-                self._about = msg
-                continue
-            self.said.emit(msg)
-            if msg.get("type") == "done":
-                self._running = ""
-                if self._queue:
-                    self._next()
-                else:
-                    self.idle.emit()
-
-    def _read_err(self) -> None:
-        text = bytes(self._proc.readAllStandardError()).decode("utf-8", "replace")
-        if text and self._running:                                   # what a child program printed, or Python's own dying words
-            self.said.emit({"id": self._running, "type": "stream", "name": "stderr", "text": text})
-
-    def interrupt(self) -> None:
-        """Stop the running cell (and drop the ones waiting); the names made so far stay."""
-        self._queue = []
-        if self.alive and self._running:
-            try:
-                os.kill(self._proc.processId(), signal.SIGINT)
-            except OSError:
-                pass
-
-    def _failed(self, _error) -> None:
-        if self._proc is not None and self._proc.state() == QProcess.ProcessState.NotRunning:
-            self._ended(-1, None)
-
-    def _ended(self, code=0, _status=None) -> None:
-        proc, self._proc = self._proc, None
-        if proc is None:
-            return
-        was, self._running, self._queue = self._running, "", []
-        proc.deleteLater()
-        why = (f"{self._python} couldn't be started." if code == -1 and not self._about else
-               "The notebook's Python ended while this cell ran (it crashed, or was told to exit)." if was else "")
-        if was:
-            self.said.emit({"id": was, "type": "error", "ename": "KernelDied", "evalue": why, "traceback": [why]})
-            self.said.emit({"id": was, "type": "done", "count": None, "ok": False})
-        self.gone.emit(why)
-
-    def stop(self) -> None:
-        """End the Python: every name it held is forgotten."""
-        proc, self._proc = self._proc, None
-        self._queue, self._running, self._about = [], "", {}
-        if proc is not None:
-            for sig in (proc.readyReadStandardOutput, proc.readyReadStandardError, proc.finished, proc.errorOccurred):
-                try:
-                    sig.disconnect()
-                except (RuntimeError, TypeError):
-                    pass
-            proc.kill()
-            proc.waitForFinished(1500)
-            proc.deleteLater()
+        def _make_process(self):
+            proc = super()._make_process()
+            self.destroyed.connect(proc.dispose)
+            return proc

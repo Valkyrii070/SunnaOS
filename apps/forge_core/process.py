@@ -260,6 +260,10 @@ class Process:
         except ProcessLookupError:
             pass  # Exited between the check and the signal.
 
+    def interrupt(self):
+        """Raise KeyboardInterrupt in the interpreter without ending the session."""
+        self._signal(signal.SIGINT, False)
+
     def kill(self, *, group=False):
         self._signal(signal.SIGKILL, group)
 
