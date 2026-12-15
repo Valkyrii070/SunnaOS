@@ -34,16 +34,7 @@ class WorkspaceMixin:
     # One of them is the working folder: Git, Build, Run, the debugger, tasks and the project's settings are its.
     # It follows the file you are in. The Files list shows them all; quick open and search look in them all.
     def _root_names(self) -> dict:
-        """{the name a folder goes by: the folder}; two folders of one name get their parent's name too."""
-        out = {}
-        for r in self._roots:
-            name = r.name or str(r)
-            if name in out or sum(1 for x in self._roots if x.name == r.name) > 1:
-                name = f"{r.parent.name}-{r.name}" if r.parent.name else name
-            while name in out:
-                name += "-"
-            out[name] = r
-        return out
+        return self._workspace._root_names()
 
     def _abs(self, rel: str) -> Path:
         """A file as quick open and search name it, as a full path."""

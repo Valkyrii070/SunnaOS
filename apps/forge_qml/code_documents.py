@@ -14,7 +14,7 @@ import huginn_code_more as more
 import huginn_vscode as vsc
 
 from .code_languages import LANGS, LANG_PACKS, NEW_NAMES, TEMPLATES, TOOLS_HOME, _install_csharp_ls, _install_npm_tools
-from .code_files import make_new
+from forge_core.files import make_new
 from .code_document import Doc, cut_long
 
 
@@ -480,10 +480,7 @@ class DocumentsMixin:
             self._changed()
 
     def _unsaved_in(self, paths) -> str:
-        """The name of an open tab among these files with changes not saved, or ""."""
-        want = {str(Path(p).resolve()) for p in paths}
-        d = next((d for d in self._docs if d.dirty and d.path in want), None)
-        return Path(d.path).name if d else ""
+        return self._workspace._unsaved_in(paths)
 
     @Slot(str)
     def newFileIn(self, lang: str) -> None:

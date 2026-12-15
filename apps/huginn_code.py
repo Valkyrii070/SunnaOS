@@ -49,12 +49,12 @@ from forge_qml.code_languages import (
     _fetch_csharp_ls, _install_csharp_ls, _install_npm_tools, _install_tool_snapshot, _language_of, _run_tool_install,
     built_program, cpp_header, fuzzy, grammar_languages, language_of, rank_symbols, which,
 )
-from forge_qml.code_files import as_float, as_int, make_new
+from forge_core.files import as_float, as_int, make_new
 from forge_qml.code_document import Doc, LONG_LINE, SHOWN_OF_LONG, cut_long, indent_of
 from forge_qml.code_styling import CodeStyler, SEM_KIND, _Formats, _rule_settings, decode_semantic
 from forge_core.lsp import LSP_MAX, LSP_WAIT_MS, SEM_MODS, SEM_TYPES, SERVER_SETTINGS
 from forge_qml.code_client import LspClient, doc_text
-from forge_qml.code_git_data import VCS_EMPTY, ago, diff_rows, git, lane_graph, parse_blame, parse_hunks, parse_log, parse_status, show_rows
+from forge_core.git_data import VCS_EMPTY, ago, diff_rows, git, lane_graph, parse_blame, parse_hunks, parse_log, parse_status, show_rows
 from forge_qml.code_test_data import (
     _read, budget_results, junit_for, parse_cargo, parse_go, parse_junit, parse_pytest_collect, test_framework,
     test_frameworks, test_line, test_wants,

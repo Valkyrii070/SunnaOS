@@ -19,7 +19,6 @@ import huginn_vscode as vsc
 
 from .code_languages import EXTRA_BIN, LANGS, LANG_PACKS, which
 from .code_document import Doc
-from .code_git_data import VCS_EMPTY
 from forge_core.workspace import Workspace
 from .qt_loop import QtLoop
 from .code_settings import SettingsMixin, normalize_key
@@ -89,7 +88,6 @@ class Code(
         self._asked = ()
         self._rep = {"phase": "", "done": 0, "total": 0, "name": ""}      # Replace All: "looking", then (once agreed to) "working"
         self._rep_plan, self._rep_thread, self._rep_stop, self._rep_told = None, None, threading.Event(), None
-        self._branch, self._changes, self._git = "", [], False
         self._servers, self._server_note = {}, {}
         self._lsp_trust_wait = None
         self._terms, self._term_at, self._busy = [], 0, ""    # the terminals below (tabs), and which is in front
@@ -131,9 +129,12 @@ class Code(
         self._dbg = hd.Debugger(self)
         self._dbg.hovered.connect(self._hovered)
         self._project = hca.ProjectAI(self)                      # Huginn AI across the project (the AI panel)
-        self._vcs = dict(VCS_EMPTY)                                 # Git LFS and its locks, or Perforce: what's known of the project
-        self._vcs_seq, self._vcs_shown, self._locks_shown = 0, 0, 0  # each asking numbered: an older answer never covers a newer one
-        self._vcs_done.connect(self._vcs_after)
+        self._workspace._vcs_done.connect(self._vcs_done.emit)
+        self._workspace.vcsChanged.connect(self.vcsChanged.emit)
+        self._workspace._build_tree = self._build_tree
+        self._workspace.reload = self.reload
+        self._workspace.remove = self.remove
+        self._workspace.save = self.save
         self.changed.connect(self._tabs_stale)              # (and after: for anything that announces it without _changed)
         self.changed.connect(self.vcsChanged)
         self._dbg.landed.connect(self._landed)

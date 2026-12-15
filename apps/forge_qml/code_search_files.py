@@ -12,7 +12,7 @@ import huginn_vscode as vsc
 
 from .code_languages import HEAVY, LIST_LIMIT
 from .code_document import Doc
-from .code_git_data import git
+from forge_core.git_data import git
 
 
 def list_files(root: Path) -> list:

@@ -7,7 +7,7 @@ from forge_core import build as hb
 import huginn_budgets as hbud
 import huginn_code_tests as ct
 
-from .code_files import as_float
+from forge_core.files import as_float
 
 
 # ------------------------------------------------------------------------------------------- tests

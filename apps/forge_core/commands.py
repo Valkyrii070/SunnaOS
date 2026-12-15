@@ -176,10 +176,10 @@ COMMANDS = (
     Command("git-switch-branch", "Git: Switch Branch…", "", "", "request_action"),
     Command("git-start-a-branch", "Git: Start a Branch…", "", "", "request_action"),
     Command("git-commit", "Git: Commit…", "", "", "request_action"),
-    Command("git-stage-everything", "Git: Stage Everything", "", "", "request_action"),
-    Command("git-pull", "Git: Pull", "", "", "request_action"),
-    Command("git-push", "Git: Push", "", "", "request_action"),
-    Command("git-pull-then-push", "Git: Pull, Then Push", "", "", "request_action"),
-    Command("git-make-this-folder-a-repository", "Git: Make This Folder a Repository", "", "", "request_action"),
+    Command("git-stage-everything", "Git: Stage Everything", "", "", "stageAll"),
+    Command("git-pull", "Git: Pull", "", "", "sync", ("pull",)),
+    Command("git-push", "Git: Push", "", "", "sync", ("push",)),
+    Command("git-pull-then-push", "Git: Pull, Then Push", "", "", "sync", ("sync",)),
+    Command("git-make-this-folder-a-repository", "Git: Make This Folder a Repository", "", "", "initRepo"),
 )
 BY_ID = {entry.id: entry for entry in COMMANDS}

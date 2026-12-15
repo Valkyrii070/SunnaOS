@@ -8,7 +8,7 @@ import huginn_code_more as more
 import huginn_vscode as vsc
 
 from .code_languages import HEAVY, language_of
-from .code_git_data import VCS_EMPTY
+from forge_core.git_data import VCS_EMPTY
 
 
 class ProjectMixin:

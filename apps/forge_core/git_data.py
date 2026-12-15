@@ -5,7 +5,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from .code_files import as_int
+from forge_core.files import as_int
 
 
 def git(root: Path, *args, timeout: int = 20, env=None) -> subprocess.CompletedProcess:
