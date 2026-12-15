@@ -56,7 +56,7 @@ from forge_core.lsp import LSP_MAX, LSP_WAIT_MS, SEM_MODS, SEM_TYPES, SERVER_SET
 from forge_qml.code_client import LspClient
 from forge_core.lsp_text import doc_text, SEM_KIND, decode_semantic
 from forge_core.git_data import VCS_EMPTY, ago, diff_rows, git, lane_graph, parse_blame, parse_hunks, parse_log, parse_status, show_rows
-from forge_qml.code_test_data import (
+from forge_core.test_data import (
     _read, budget_results, junit_for, parse_cargo, parse_go, parse_junit, parse_pytest_collect, test_framework,
     test_frameworks, test_line, test_wants,
 )

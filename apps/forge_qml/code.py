@@ -140,6 +140,7 @@ class Code(
         workspace.refreshRequested.connect(self._soon.start)
         self._connect_project(workspace, trash)
         self._connect_notebooks(workspace)
+        self._connect_tests(workspace)
         self._connect_languages(workspace)
         self._connect_debugger(workspace)
         # Load only once the controllers and error listeners are connected.
@@ -355,8 +356,7 @@ class Code(
     folded = Signal(int)                                 # tab: what is folded changed (the editor lays its text out again)
     testsChanged = Signal()
     def _tests_view(self) -> list:
-        self._tests_init()
-        return [dict(t, **self._test_status.get(t["id"], {"status": "", "message": "", "seconds": 0})) for t in self._tests]
+        return self._workspace._tests_view()
     tests = Property("QVariantList", _tests_view, notify=testsChanged)
     testKind = Property(str, lambda self: getattr(self, "_test_kind", ""), notify=testsChanged)
     testKinds = Property(str, lambda self: ", ".join(ct.NAMES.get(k, k) for k in getattr(self, "_test_kinds", [])), notify=testsChanged)

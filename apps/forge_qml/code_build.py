@@ -108,8 +108,6 @@ class BuildMixin:
         workspace._place = self._place
         workspace.terminal_sender = self._terminal_sender
         workspace.decorate = self._game.decorate
-        workspace.crashReported.connect(self.crashCheck)
-        workspace.testsRequested.connect(self.discoverTests)
         workspace.shipRefresh.connect(lambda: self._get_ship().refresh())
         workspace.deckRefresh.connect(self._decks.checkAll)
         workspace.toolsDone.connect(self._tools_done.emit)

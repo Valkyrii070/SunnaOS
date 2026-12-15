@@ -69,8 +69,6 @@ class ServersMixin:
         workspace.language_client = lambda argv, root, lang: LspClient(argv, root, lang, self)
         workspace.scene_refs = self._scenes.refs
         workspace.rename_in_scenes = self._scenes.rename_in_scenes
-        workspace.tests_for_lenses = lambda: self._tests
-        workspace.runTestRequested.connect(lambda ids: self.runTests(ids))
         workspace._doc_edit = self._doc_edit
         workspace._unit = self._unit
         workspace._tab_width = self._tab_width
