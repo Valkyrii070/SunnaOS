@@ -68,7 +68,8 @@ if not UI:
     import huginn_code_more as more
     import huginn_vscode as vsc
     import huginn_extensions as hx
-    import huginn_godot_link as gl
+    from forge_core import godot_link as gl
+    from forge_qml.godot_link_qt import GameLink
     from forge_core import godot_scene as gs
     import huginn_shader_preview as sp
     import huginn_remote_deck as rd
@@ -318,7 +319,7 @@ if not UI:
     except MemoryError:
         ok("H-13 a packed array longer than its message: a LinkError, nothing made for it", False, "MemoryError")
     ok("…a real one still reads", gl.decode(gl.encode([1, 2])) == [1, 2])
-    link = gl.GameLink()
+    link = GameLink()
     link._tree_wanted = [lambda tree: None]
     link._drop()
     ok("H-14 what was asked of one game never reaches the next", link._tree_wanted == [])

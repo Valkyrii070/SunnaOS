@@ -122,7 +122,7 @@ other = reports / "Hollow Fjord 2026-12-04 10.00.00"
 put(other / "report.json", json.dumps({"app": "Hollow Fjord", "when": 1764842400, "clip": "", "note": "falls through the floor", "project": {}}))
 
 if not UI:
-    import huginn_godot_link as gl
+    from forge_core import godot_link as gl
     import huginn_code_game as hg
     import huginn_bugcapture as bc
 

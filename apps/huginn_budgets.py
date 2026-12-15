@@ -52,7 +52,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
-import huginn_godot_link as gl  # noqa: E402
+from forge_core import godot_link as gl  # noqa: E402
 import huginn_store  # noqa: E402
 
 FILE = "budgets.toml"
