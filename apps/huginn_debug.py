@@ -33,6 +33,8 @@ OBJECT = re.compile(r"<(?:[\w.]+\.)?(\w+) (?:object|instance) at 0x[0-9a-fA-F]+>
 
 def shown(value: str) -> str:
     """A value as the lists show it: Python's <game.Enemy object at 0x7f…> as Enemy (its contents open below)."""
+    if re.fullmatch(r"<EncodedObjectAsID#-?\d+>", value or ""):
+        return "Object"
     m = OBJECT.fullmatch(value or "")
     return m.group(1) if m else value
 
@@ -1213,6 +1215,13 @@ class Debugger(QObject):
                     for v in body.get("variables", []) if not (v.get("name", "").startswith("__") and v.get("name", "").endswith("__")) and v.get("name") != "special variables"]
             row["open"] = True
             put(current[:i + 1] + kids[:500] + current[i + 1:])
+            # Godot groups script fields under Members alongside engine categories.
+            # Follow only this one level, even for objects that refer to themselves.
+            if self._adapter == "Godot" and row.get("type") == "Object":
+                for offset, child in enumerate(kids[:500], 1):
+                    if child["type"] == "Category" and child["name"] == "Members" and child["expandable"]:
+                        self._tree(which, i + offset)
+                        break
             self.changed.emit()
         self._client.request("variables", {"variablesReference": ref}, got)
 
