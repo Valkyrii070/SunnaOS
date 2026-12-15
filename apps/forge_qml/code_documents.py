@@ -166,24 +166,7 @@ class DocumentsMixin:
 
     @staticmethod
     def _span(old: str, new: str) -> tuple:
-        """Where two texts differ: (start, what was there, what is there now), the same start and end left out."""
-        n = min(len(old), len(new))
-        lo, hi = 0, n
-        while lo < hi:                                        # (halving: a few big comparisons, not one per character)
-            mid = (lo + hi + 1) // 2
-            if old[:mid] == new[:mid]:
-                lo = mid
-            else:
-                hi = mid - 1
-        at = lo
-        lo, hi = 0, n - at
-        while lo < hi:
-            mid = (lo + hi + 1) // 2
-            if old[len(old) - mid:] == new[len(new) - mid:]:
-                lo = mid
-            else:
-                hi = mid - 1
-        return at, old[at:len(old) - lo], new[at:len(new) - lo]
+        return Workspace._span(old, new)
 
     def _doc_changed(self, d: Doc, at: int, gone: int, came: int) -> None:
         """The editor's document changed (typing, pasting, Undo, an edit Code made in it). Colouring doesn't come here:

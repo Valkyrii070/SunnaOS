@@ -4,7 +4,7 @@ from pathlib import Path
 from PySide6.QtCore import Property, QFileSystemWatcher, QObject, QTimer, Signal
 from forge_core import build as hb
 from forge_qml.build_qt import Builder
-import huginn_code_ai as hca
+from .project_ai_qt import ProjectAI
 from forge_qml import game_qt as hgame
 import huginn_shader_preview as hsp
 import huginn_code_deck as hdeck
@@ -105,7 +105,7 @@ class Code(
         self._look_tick.timeout.connect(self._scenes.look)
         self._build = Builder(self, model=self._workspace.build)
         self._connect_run(self._workspace)
-        self._project = hca.ProjectAI(self)                      # Huginn AI across the project (the AI panel)
+        self._project = self._workspace._project = ProjectAI(self)                      # Huginn AI across the project (the AI panel)
         self._workspace._vcs_done.connect(self._vcs_done.emit)
         self._workspace.vcsChanged.connect(self.vcsChanged.emit)
         self._workspace.reload = self.reload
@@ -271,7 +271,7 @@ class Code(
         return self._ship
 
     ship = Property(QObject, _get_ship, constant=True)
-    project = Property(QObject, lambda self: self._project, constant=True)
+    project = Property(QObject, lambda self: self._workspace.project, constant=True)
 
     askUnreal = Signal()                     # a task needs to know where Unreal Engine is: the window asks for its folder
     askShip = Signal()                       # "Ship to Steam or itch.io…": the window opens its Ship sheet (ShipSheet.qml)
