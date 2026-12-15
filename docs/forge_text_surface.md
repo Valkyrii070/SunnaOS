@@ -102,7 +102,7 @@ surface_wants(doc_id, what, at16, req_id)        # "completion" | "hover" | "def
    - `save()` calls `flush(doc_id, then)` and writes `Document.text` only in `then(version)`.
    - It records `saved_version`.
    - The Qt surface flushes at once, because `contentsChange` is synchronous. CodeMirror will answer on its next message.
-   - This is backlog 108's guard; give it a test.
+   - This guards typing that hasn't reached the copy yet; give it a test. (It is not backlog 108, which is a different gap: another program writing the file between the change check and the save. 108 stays open.)
 3. **The copy drifts** (a bug, or a report the surface couldn't express).
    - When `apply_changes` returns False for a surface report, or when a cheap check after applying fails (the copy's UTF-16 length isn't the surface's), the core calls `snapshot` and replaces its copy and version, and logs one line.
    - Today's "whole text" fallback in `_doc_changed` becomes this path.
@@ -128,7 +128,7 @@ surface_wants(doc_id, what, at16, req_id)        # "completion" | "hover" | "def
   - cut long lines
   - `lineColOf`/`posOf`/`lineSpan` matching today's results, including the clamping
 - **A random-edit test:** 2,000 random edits (inserts, deletes, replacements, emoji included), applied to the stand-in and to a real offscreen `QTextDocument` through `QtTextSurface`. After each batch, the core's copy equals the surface's text and the versions agree.
-- **The lost-edit test (backlog 108):** a change in flight, then save. The file on disk has the change.
+- **The lost-edit test:** a change in flight, then save. The file on disk has the change. (Not backlog 108; see §5.)
 - **Speed:**
   - `code_speed_test` times no more than 10% slower than on the commit before step 4
   - `line_col` on an 8 MB file under 1 ms each, after the first build of the line starts
