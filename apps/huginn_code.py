@@ -91,6 +91,7 @@ from forge_qml.code_tests import TestsMixin
 from forge_qml.code_edits import EditsMixin
 from forge_qml.code_actions import ActionsMixin
 from forge_qml.code_formatting import FormattingMixin
+from forge_qml.code_debug import DebugMixin
 
 __all__ = (
     "ASSOCIATIONS", "BORROWED", "BUILT", "CHANGED_SINCE", "CPP_MARKS", "CSHARP_DIR", "CSHARP_LS_SHA512", "CSHARP_LS_URL",
@@ -121,7 +122,8 @@ __all__ = (
 class Code(
     SettingsMixin, ProjectMixin, DocumentsMixin, BuildMixin, WorkspaceMixin, NotebooksMixin, ContainersMixin,
     LaunchMixin, SearchMixin, SymbolsMixin, code_git.GitMixin, RecoveryMixin, VersionControlMixin, TerminalMixin, ServersMixin,
-    CompletionMixin, NavigationMixin, HistoryMixin, TestsMixin, EditsMixin, ActionsMixin, FormattingMixin, QObject,
+    CompletionMixin, NavigationMixin, HistoryMixin, TestsMixin, EditsMixin, ActionsMixin, FormattingMixin, DebugMixin,
+    QObject,
 ):
     changed = Signal()            # tabs, status, problems, git
     treeChanged = Signal()
@@ -477,233 +479,11 @@ class Code(
                                                     "autoSave": self.setting("files.autoSave"), "history": bool(self.setting("huginn.localHistory")),
                                                     "keymap": self.setting("huginn.keymap"), "zenNoNumbers": bool(self.setting("zenMode.hideLineNumbers"))},
                        notify=changed)
-    # ---------------------------------------------------------------- debugging
-    def _dbg_changed(self) -> None:
-        pass
-
-    def _landed(self, path: str, line: int) -> None:
-        """The program stopped here: show the file at that line."""
-        if not path or not Path(path).exists():
-            return
-        i = next((k for k, d in enumerate(self._docs) if d.path == path), -1)
-        if i < 0:
-            self.openFile(path, True, line, 0)
-        else:
-            self.select(i)
-            self.jump.emit(i, line, 0)
-
-    @Slot(int, int)
-    def toggleBreakpoint(self, i: int, line: int) -> None:
-        if 0 <= i < len(self._docs) and self._docs[i].path:
-            self._dbg.toggle(self._docs[i].path, line)
-            self._keep()
-            self._changed()
-
-    @Slot(int, result="QVariantList")
-    def breakpointsOf(self, i: int) -> list:
-        return self._dbg.lines_for(self._docs[i].path) if 0 <= i < len(self._docs) else []
-
-    @Slot(int, result="QVariantList")
-    def breakpointMarks(self, i: int) -> list:
-        """The gutter's breakpoints: [{line, kind ("stop", "condition", "log", "off"), verified, condition, hit, log}]."""
-        return self._dbg.marks_for(self._docs[i].path) if 0 <= i < len(self._docs) and self._docs[i].path else []
-
-    @Slot(int, int, str, str, str)
-    def editBreakpoint(self, i: int, line: int, condition: str, hit: str, log: str) -> None:
-        """Set a breakpoint's condition, hit count or log message (a logpoint): made if there's none on the line."""
-        if 0 <= i < len(self._docs) and self._docs[i].path:
-            self._dbg.edit(self._docs[i].path, line, condition, hit, log)
-            self._keep()
-            self._changed()
-
-    @Slot(str, int, bool)
-    def enableBreakpoint(self, path: str, line: int, on: bool) -> None:
-        self._dbg.enable(path, line, on)
-        self._keep()
-        self._changed()
-
-    @Slot(str, int)
-    def removeBreakpoint(self, path: str, line: int) -> None:
-        self._dbg.remove(path, line)
-        self._keep()
-        self._changed()
-
     @Property("QVariantList", notify=changed)
     def breakpointList(self) -> list:
         """Every breakpoint for the Debug panel's list: [{path, rel, line, kind, condition, hit, log, on, verified}]."""
         return [dict(b, rel=self._name_of(b["path"])) for b in self._dbg.every()]
-
-    @Slot(str, int)
-    def openAt(self, path: str, line: int) -> None:
-        """Open a file at a line (a breakpoint in the list, say)."""
-        self._landed(path, line)
-
-    @Slot()
-    def refreshMarks(self) -> None:
-        """The breakpoints changed from the debugger's side (all off, all removed): the gutters draw them again."""
-        self._keep()
-        self._changed()
-
-    @Slot()
-    def keepDebug(self) -> None:
-        """The debugger's set-up (watch list, exception choices, function breakpoints) changed: keep it."""
-        self._keep()
-
-    @Slot(int, int)
-    def runToCursor(self, i: int, line: int) -> None:
-        """Carry on to this line (Ctrl+F10), while paused."""
-        if not (0 <= i < len(self._docs) and self._docs[i].path):
-            return
-        if not self._dbg.active:
-            self.said.emit("Run to the cursor works while debugging: start with F5.", True)
-            return
-        if not self._dbg.run_to(self._docs[i].path, line):
-            self.said.emit("Pause the program first.", True)
-
-    @Slot(int, result="QVariantList")
-    def inlineValuesOf(self, i: int) -> list:
-        """While paused, what the variables hold beside the lines of the function that stopped, up to its line:
-        [{line, text}] (as VS Code's inline values)."""
-        if not (0 <= i < len(self._docs)) or self._dbg.state != "stopped" or self._dbg.whereFile != self._docs[i].path:
-            return []
-        d, stop = self._docs[i], self._dbg.whereLine
-        q, _ = self._qdoc(i)
-        if q is not None:                                     # (only the lines it looks at, from the document)
-            first = max(0, stop - 60)
-            lines = [""] * first + [q.findBlockByNumber(n).text() for n in range(first, min(stop + 1, q.blockCount()))]
-        else:
-            lines = d.text.split("\n")
-        return inline_values(lines, stop, self._dbg.local_values())
-
-    @Slot(str)
-    def startDebug(self, program: str = "") -> None:
-        """F5: run the current file (or the project's program) under the debugger. Asks for the program once for
-        compiled languages (Code guesses the newest one in the build folders)."""
-        if self._dbg.active:
-            self._dbg.resume()
-            return
-        chosen = next((c["name"] for c in self._get_launches() if c["chosen"]), "") if not program else ""
-        if chosen:
-            self.startLaunch(chosen)
-            return
-        d = self._docs[self._at] if 0 <= self._at < len(self._docs) else None
-        if d is None:
-            self.said.emit("Open the file to debug first.", True)
-            return
-        if not self._save_first():
-            return
-        root = self._root or Path(d.path).parent
-        if program:
-            try:
-                import huginn_store
-                huginn_store.write_text(root / ".huginn-debug", program + "\n", mode=None, preserve_mode=True)
-            except OSError:
-                pass
-        if (d.path.endswith((".gd", ".tscn"))) and self._root and (self._root / "project.godot").is_file():
-            self.debugGame("godot-scene" if d.path.endswith(".tscn") else "godot")   # (GDScript runs inside Godot: debugged through its editor)
-            return
-        program = program or hd.saved_program(root)
-        if d.lang == "C#":
-            self._debug_csharp(root, program)
-            return
-        try:
-            argv, launch, name = hd.adapter_for(d.lang, d.path, root, program, prefer=self.setting("huginn.debug.native").lower())
-        except LookupError:
-            self.askProgram.emit(hd.guess_program(root))
-            return
-        except ValueError as err:
-            self.said.emit(str(err), True)
-            return
-        if self._demo:
-            self.said.emit(f"Would debug {Path(d.path).name} with {name}.", False)
-            return
-        self._debug_start(argv, launch, name, str(root))
-
-    # ---------------------------------------------------------------- C#: netcoredbg, after a build
     askNetcoredbg = Signal()                             # the window offers to fetch the C# debugger
-
-    def _debug_csharp(self, root: Path, program: str = "", launch: dict = None) -> None:
-        """C#: built first (dotnet build, its output in the Debug console), then run under netcoredbg: a Godot .NET
-        game with its Godot, a .NET program as its .dll (or as a launch.json entry says)."""
-        if not hd.netcoredbg():
-            self.askNetcoredbg.emit()
-            return
-        if not shutil.which("dotnet"):
-            self.said.emit("Debugging C# needs .NET: Forge's Languages › C# adds it.", True)
-            return
-        if self._demo:
-            self.said.emit("Would build, then debug with netcoredbg.", False)
-            return
-
-        def built():
-            try:
-                if launch:
-                    argv, lc, name = [hd.netcoredbg(), "--interpreter=vscode"], dict(launch), "netcoredbg"
-                else:
-                    argv, lc, name = hd.csharp_for(root, program)
-            except (LookupError, ValueError) as err:
-                self.said.emit(str(err) if isinstance(err, ValueError) else "netcoredbg went missing.", True)
-                return
-            self._debug_start(argv, lc, name, str(root), what=Path(lc["program"]).name if not (root / "project.godot").is_file() else "the game")
-        self._dbg.build_first(["dotnet", "build", "-nologo", "-v", "quiet"], str(root), "the C# code", built)
-
-    @Slot()
-    def getNetcoredbg(self) -> None:
-        """Fetch netcoredbg (the C# debugger) from its makers' releases on GitHub, then try F5 again."""
-        if self._demo:
-            self.said.emit("Would fetch netcoredbg.", False)
-            return
-        self.said.emit("Fetching netcoredbg from GitHub…", False)
-
-        def work():
-            try:
-                ver = hd.get_netcoredbg()
-                self._back.emit(lambda: (self.said.emit(f"netcoredbg is ready ({ver}). Press F5 again to debug.", False), self._changed()))
-            except (OSError, ValueError) as err:
-                self._back.emit(lambda err=err: self.said.emit(f"netcoredbg couldn't be fetched: {err}", True))
-        threading.Thread(target=work, daemon=True).start()
-
-    @Slot(str)
-    def debugGame(self, how: str) -> None:
-        """Debug the game this project makes: "godot" (its main scene, through Godot's editor), "godot-current" (the
-        scene open in the editor), "godot-scene" (the .tscn file in front), "unreal-editor" (Unreal Editor with the
-        project, under GDB) or "unreal-game" (the game on its own)."""
-        if self._dbg.active:
-            self.said.emit("The debugger is already running: stop it first.", True)
-            return
-        root = self._root
-        if root is None:
-            self.said.emit("Open the game's project folder first.", True)
-            return
-        if not self._save_first():
-            return
-        try:
-            if how.startswith("godot"):
-                scene = {"godot": "main", "godot-current": "current"}.get(how)
-                if scene is None:
-                    d = self._docs[self._at] if 0 <= self._at < len(self._docs) else None
-                    scene = d.path if d is not None else ""
-                argv, launch, name = hd.godot_for(root, scene or "main", reachable=(lambda h, p: True) if self._demo else hd.port_open)
-                after, what = [], "the game in Godot" if launch["scene"] == "main" else f"{launch['scene']} in Godot"
-            elif how in ("unreal-editor", "unreal-game"):
-                up = hb.uproject_of(root)
-                if up is None:
-                    raise ValueError("This isn't an Unreal project (it has no .uproject).")
-                engine = hb.unreal_root(up)
-                if not engine:
-                    raise ValueError("Unreal Engine wasn't found: choose its folder in the Build tab (Unreal: Choose the Engine Folder…).")
-                argv, launch, name, after = hd.unreal_for(up, engine, how == "unreal-game")
-                what = f"{up.stem} ({'the game' if how == 'unreal-game' else 'in Unreal Editor'})"
-            else:
-                return
-        except ValueError as err:
-            self.said.emit(str(err), True)
-            return
-        if self._demo:
-            self.said.emit(f"Would debug {what} with {name}.", False)
-            return
-        self._dbg.start(argv, launch, name, str(root), "launch", what, after=after)
-
     @Property("QVariantMap", notify=changed)
     def gameDebug(self):
         """Which game debugging this project offers (the palette and the Build tab show these)."""
@@ -711,37 +491,7 @@ class Code(
         godot = bool(root) and (root / "project.godot").is_file()
         unreal = bool(root) and hb.uproject_of(root) is not None
         return {"godot": godot, "unreal": unreal}
-
-    def _debug_start(self, argv: list, launch: dict, name: str, cwd: str, request: str = "launch", what: str = "") -> None:
-        """Start the debugger where the project runs: here, or on the other computer / in the container, where the
-        adapter itself is run (so the program, its libraries and its debugger are all the same machine's) and only
-        its conversation comes here."""
-        door, where, mount = self._place()
-        if not where:
-            self._dbg.start(argv, launch, name, cwd, request, what)
-            return
-        there, here = self._place_paths()
-        tool = "gdb" if name == "GDB" else "python3"
-        code, _out = door.probe(where, "command -v gdb >/dev/null" if tool == "gdb" else "python3 -c 'import debugpy'")
-        place = f"in the container “{where['label']}”" if door is hc else f"on {where['spec']}"
-        if code == 255:
-            self.said.emit(f"Couldn't reach the debugger {place}." + ("" if door is hc else " Is it still connected? (Forge doesn't type passwords: the connection made in the terminal is the one reused.)"), True)
-            return
-        if code != 0:
-            self.said.emit((f"Debugging {place} needs GDB 14 or later there (the gdb package)." if tool == "gdb" else f"Debugging Python {place} needs debugpy there (python3-debugpy, or pip install debugpy)."), True)
-            return
-        launch = dict(launch)
-        for key in ("program", "cwd"):
-            if isinstance(launch.get(key), str) and launch[key]:
-                launch[key] = there(launch[key]) or launch[key]
-        if isinstance(launch.get("args"), list):
-            launch["args"] = [there(a) if isinstance(a, str) and a.startswith(str(mount)) else a for a in launch["args"]]
-        remote_argv = ["gdb", "-q", "-i", "dap"] if tool == "gdb" else ["python3", "-m", "debugpy.adapter"]
-        self._dbg.start(door.adapter_argv(where, remote_argv, there(cwd) if cwd else ""), launch, name, str(Path.home()), request,
-                        (what or Path(str(launch.get("program", ""))).name) + f" ({place})", paths=(there, here))
-
     askProgram = Signal(str)
-
     # ---------------------------------------------------------------- one Code at a time
     bugAsked = Signal(str)                                    # a bug report to show beside the code (from the game bar, or Valhalla)
 
