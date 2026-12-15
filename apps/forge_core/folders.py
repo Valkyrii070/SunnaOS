@@ -64,6 +64,7 @@ class FoldersMixin:
             self.studioRefresh.emit()
         self._files_cache = None
         self._read_project()
+        self._box_found(threaded=not refresh)
         self.containerRequested.emit()
         self._build_tree()
         if refresh:

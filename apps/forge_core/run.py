@@ -47,9 +47,6 @@ class RunMixin:
     def _save_first(self):
         return not any(d.dirty for d in self._docs)
 
-    def _place(self):
-        return None, None, None
-
     def decorate(self, command):
         return command
 

@@ -10,7 +10,6 @@ import huginn_shader_preview as hsp
 import huginn_code_deck as hdeck
 from .studio_qt import StudioSetup
 import huginn_code_tests as ct
-import huginn_container as hc
 import huginn_debug as hd
 import huginn_extensions as hx
 import huginn_vscode as vsc
@@ -81,9 +80,6 @@ class Code(
         self._dbg = hd.Debugger(self)
         self._workspace = Workspace(QtLoop(self), demo, normalize_key, load_state=False, env_path=EXTRA_BIN, debugger=self._dbg)
         self._terms, self._term_at, self._busy = [], 0, ""    # the terminals below (tabs), and which is in front
-        self._box, self._box_cfg, self._box_tries = None, None, 0
-        self._box_poll = QTimer(self, interval=1500)
-        self._box_poll.timeout.connect(self._box_check)
         self._auto_save = QTimer(self, interval=1000, singleShot=True)
         self._auto_save.timeout.connect(lambda: self.autoSave("delay"))
         self._game = hgame.GameSide(self, self)               # the game Forge runs (Godot 4): stutters, errors, live changes
@@ -137,6 +133,7 @@ class Code(
         workspace.refreshRequested.connect(self._soon.start)
         self._connect_project(workspace, trash)
         self._connect_notebooks(workspace)
+        self.destroyed.connect(workspace.dispose_containers)
         self._connect_tests(workspace)
         self._connect_languages(workspace)
         self._connect_debugger(workspace)
@@ -291,28 +288,7 @@ class Code(
     remoteHosts = Property("QVariantList", _get_remote_hosts, notify=changed)
     nbChanged = Signal(int)
     def _get_container(self) -> dict:
-        root = self._root
-        path = hc.find_config(root) if root and not self._remote_of()[0] else None
-        if path is None:
-            return {"has": False}
-        try:
-            stamp = (str(path), path.stat().st_mtime_ns)
-        except OSError:
-            return {"has": False}
-        if getattr(self, "_box_seen", (None,))[0] != stamp:              # (read again only when the file changes: this is asked for often)
-            seen = {"has": True, "file": str(path), "engine": hc.engine(), "title": "", "asks": [], "problem": ""}
-            try:
-                cfg = hc.read(root)
-                seen.update(title=cfg["title"], asks=hc.asks(cfg), workspace=cfg["workspace"], compose=cfg["kind"] == "compose", features=len(cfg["features"]))
-                if cfg["kind"] == "compose" and seen["engine"] and not hc.compose_argv(seen["engine"]):
-                    seen["problem"] = ("This project's container is started with Docker Compose, which isn't installed for " + seen["engine"].title()
-                                       + (": the docker-compose-v2 package (in App Store) adds it." if seen["engine"] == "docker" else ": the podman-compose package (in App Store) adds it."))
-            except ValueError as err:
-                seen["problem"] = str(err)
-            if not seen["engine"] and not seen["problem"]:
-                seen["problem"] = "Containers need Docker or Podman. Podman is the simple one (the podman package, in App Store): it needs no background service."
-            self._box_seen = (stamp, seen)
-        return dict(self._box_seen[1], running=bool(self._box and self._box.get("root") == str(root)), starting=self._box_poll.isActive())
+        return self._workspace._get_container()
     container = Property("QVariantMap", _get_container, notify=changed)
     def _get_launches(self) -> list:
         return self._workspace._get_launches()

@@ -78,6 +78,7 @@ class ProjectMixin:
         self._shut_roots, self._space_file = set(), space_file
         self._space = space
         self._read_project()
+        self._box_found(threaded=not refresh)
         self.containerRequested.emit()
         self._recent = [str(root)] + [r for r in self._recent if r != str(root)]
         del self._recent[10:]

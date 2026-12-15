@@ -105,7 +105,6 @@ class BuildMixin:
     def _connect_run(self, workspace):
         workspace.which = which
         workspace._save_first = self._save_first
-        workspace._place = self._place
         workspace.terminal_sender = self._terminal_sender
         workspace.decorate = self._game.decorate
         workspace.shipRefresh.connect(lambda: self._get_ship().refresh())

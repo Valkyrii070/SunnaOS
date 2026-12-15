@@ -82,8 +82,6 @@ class ProjectMixin:
         workspace.search_files = search_project
         workspace.studioChanged.connect(self._studio.changed.emit)
         workspace.studioRefresh.connect(self._studio.refresh)
-        workspace.containerRequested.connect(self._box_found)
-        workspace.containerClosed.connect(self._clear_box)
         workspace.restoreTabs.connect(self._bring_back)
         workspace.configChanged.connect(self._stamps.clear)
         workspace.closing.connect(self._stash_now)
@@ -96,9 +94,6 @@ class ProjectMixin:
         workspace.replaceChanged.connect(self.replaceChanged.emit)
         workspace.replaceReady.connect(self.replaceReady.emit)
         workspace.replaceDone.connect(self.replaceDone.emit)
-
-    def _clear_box(self):
-        self._box = None
 
     def _watch_paths(self, paths):
         old = set(self._watch.directories()) | set(self._watch.files())
