@@ -298,9 +298,38 @@ def unreal_for(uproject: Path, engine: str, game: bool = False) -> tuple:
 
 
 # ---------------------------------------------------------------- attaching to a program that is already running
+GODOT_ATTACH_HELP = ("Start the game from Godot’s editor. For a game started by hand, turn on Debug › Keep Debug Server Open, "
+                     "restart the editor, then start the game with --remote-debug tcp://127.0.0.1:6007.")
+
+
+def godot_game(exe: str, args: list) -> bool:
+    """The editor's child carries --editor-pid, distinct from --editor."""
+    if not re.match(r"godot(?:[34]|[._-]|$)", exe, re.I):
+        return False
+    return not any(flag in args for flag in ("--editor", "-e", "--project-manager", "-p", "--import", "--lsp-port"))
+
+
+def godot_server_setting(root: Path) -> str:
+    # Read only the saved preference. The open editor may still need a restart.
+    try:
+        with (root / ".godot/editor/project_metadata.cfg").open(encoding="utf-8", errors="replace") as stream:
+            debug = False
+            for line in stream.read(256 * 1024).splitlines():
+                line = line.strip()
+                if line.startswith("["):
+                    debug = line == "[debug_options]"
+                elif debug and re.fullmatch(r"server_keep_open\s*=\s*true", line):
+                    return "on"
+    except FileNotFoundError:
+        return "off"
+    except OSError:
+        return "unknown"
+    return "off"
+
+
 def processes(limit: int = 400) -> list:
     """The user's own running programs, newest first: [{pid, name, command, kind}] where kind is "python" (debugpy can
-    attach) or "native" (GDB can). Code itself, its helpers and kernel threads are left out."""
+    attach), "godot" (through the editor) or "native" (GDB). Code itself and kernel threads are left out."""
     me, uid, out = os.getpid(), os.getuid(), []
     try:
         pids = sorted((int(n) for n in os.listdir("/proc") if n.isdigit()), reverse=True)
@@ -327,6 +356,8 @@ def processes(limit: int = 400) -> list:
         if "debugpy" in " ".join(args[:6]) or (exe == "gdb" and "dap" in args) or "huginn_app.py" in " ".join(args[:3]):
             continue
         kind = "python" if re.match(r"python(\d+(\.\d+)?)?$", exe) else "native"
+        if godot_game(exe, args):
+            kind = "godot"
         out.append({"pid": pid, "name": name, "command": " ".join(" ".join(args).split())[:300], "kind": kind})
         if len(out) >= limit:
             break
@@ -859,6 +890,12 @@ class Debugger(QObject):
         attach = self._request == "attach"
 
         def started(body, error):
+            if attach and self._adapter == "Godot":
+                if error == "not_running":
+                    self._fail("No game is connected to the editor. " + GODOT_ATTACH_HELP)
+                    return
+                if not error:
+                    self._say("Attached. If the game started paused, press F5 once to continue.", "info")
             if error:
                 self._fail((f"Couldn't attach: {error}" + (". " + ptrace_note() if "ptrace" in str(error).lower() or "permitted" in str(error).lower() else "")) if attach
                            else f"The program didn't start: {error}")
@@ -1237,6 +1274,10 @@ class Debugger(QObject):
 
     @Slot()
     def resume(self) -> None:
+        # A hand-started game can be waiting without a DAP stopped event.
+        if self._client and self._adapter == "Godot" and self._request == "attach" and self._state == "running":
+            self._client.request("continue", {"threadId": 1})
+            return
         self._go("continue")
 
     @Slot()

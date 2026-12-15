@@ -290,6 +290,7 @@ GlassWindow {
         { name: "Workspace: Add a Folder…", key: "", run: function () { places.addFolder() } },
         { name: "Workspace: Save as a .code-workspace File…", key: "", run: function () { places.saveWorkspace() } },
         { name: "Debug: Attach to a Running Program…", key: "", run: function () { win.attachAsk("") } },
+        { name: "Debug: Attach to Running Godot", key: "", run: function () { win.attachAsk("", true) }, when: function () { return Backend.gameDebug.godot } },
         { name: "Debug: The Game in Godot (main scene)", key: "", run: function () { win.bottom = "debug"; win.term = true; Backend.debugGame("godot") }, when: function () { return Backend.gameDebug.godot } },
         { name: "Debug: The Scene Open in Godot's Editor", key: "", run: function () { win.bottom = "debug"; win.term = true; Backend.debugGame("godot-current") }, when: function () { return Backend.gameDebug.godot } },
         { name: "Debug: This Scene in Godot", key: "", run: function () { win.bottom = "debug"; win.term = true; Backend.debugGame("godot-scene") }, when: function () { return Backend.gameDebug.godot } },
@@ -488,7 +489,10 @@ GlassWindow {
     function buildIt() { showBuild(); bld.runDefault() }
     function runTask(id) { showBuild(); bld.run(id) }
     function runIt() { bottom = "terminal"; term = true; Backend.run(""); Qt.callLater(function () { termKeys.forceActiveFocus() }) }
-    function attachAsk(config) { if (dbg.active) { toast.say("The debugger is busy. Stop it first.", true); return } ask("attach", { config: config || "" }) }
+    function attachAsk(config, godot) {
+        if (dbg.active) { toast.say("The debugger is busy. Stop it first.", true); return }
+        ask("attach", { config: config || "", godot: !!godot })
+    }
     function containerAsk() { var c = Backend.container
         if (!c.has) { toast.say("This project has no .devcontainer/devcontainer.json.", true); return }
         if (c.running) { toast.say("Already working in its container.", false); return }
@@ -799,6 +803,14 @@ GlassWindow {
                 Seg { objectName: "settingsButton"; icon: "gear"; tip: "Settings (Ctrl+,)"; onClicked: win.ask("settings") } }
             Island { id: runBox; objectName: "runIsland"; x: toolsIsland.width + 12; color: win.topGlass; border.color: win.topGlassLine
                 Seg { icon: "bug"; text: win.dbg.active ? "Debugging" : "Debug"; on: win.dbg.active; tip: "Debug (F5)"; onClicked: win.debugIt() }
+                Seg { visible: Backend.gameDebug.godot && !win.dbg.active; text: "▾"; tip: "Debug menu"; Accessible.name: tip
+                    onClicked: {
+                        var p = mapToItem(win.contentItem, 0, height)
+                        win.menuFor = { x: p.x, y: p.y, items: [
+                            { text: "Debug the Game", act: function () { win.debugIt() } },
+                            { text: "Attach to Running Godot", act: function () { win.attachAsk("", true) } },
+                            { text: "Attach to a Running Program…", act: function () { win.attachAsk("") } }] }
+                    } }
                 Seg { objectName: "buildButton"; visible: win.bld.tasks.length > 0; icon: win.bld.running ? "stop" : "check"; text: win.bld.running ? "Stop" : "Build"; on: win.bld.running
                     tip: win.bld.running ? "Stop “" + win.bld.taskName + "”" : "Build (Ctrl+Shift+B)"; onClicked: win.bld.running ? win.bld.stop() : win.buildIt() }
                 Seg { objectName: "runButton"; icon: "play"; text: "Run"; primary: !win.dbg.active; tip: "Run (Ctrl+F5): " + (Backend.runCommand() || "nothing yet"); onClicked: win.runIt() } } },
@@ -1050,21 +1062,38 @@ GlassWindow {
                     Label { visible: extPage.store && vsxList.count === 0; anchors.centerIn: parent; width: parent.width - 80; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; secondary: true
                         text: extPage.looking ? "Asking the registry…" : extPage.why ? extPage.why : "Nothing found." } }
                 // ---- attach: your running programs; pick one and the debugger joins it (it keeps running when you detach)
-                Field { id: attachFilter; objectName: "attachFilter"; visible: card.kind === "attach"; x: 24; y: 56; width: parent.width - 48; placeholder: "Find by name, command or number"
+                readonly property bool godotAttach: kind === "attach" && !!win.sheet.godot
+                Btn { id: godotJoin; objectName: "godotJoin"; x: 24; y: 56; text: "Attach to Running Godot"
+                    visible: card.kind === "attach" && !win.sheet.config && Backend.gameDebug.godot
+                    onClicked: {
+                        if (!card.godotAttach) { win.attachAsk("", true); return }
+                        win.sheet = null; win.bottom = "debug"; win.term = true; Backend.attachGodot()
+                    } }
+                Label { id: godotHelp; visible: card.godotAttach; x: 24; y: 102; width: parent.width - 48; wrapMode: Text.WordWrap
+                    text: visible ? "Forge joins the editor’s current game on port 6006. The list below is for reference. " + Backend.godotAttachNote() : "" }
+                Field { id: attachFilter; objectName: "attachFilter"; visible: card.kind === "attach" && !card.godotAttach; x: 24; y: godotJoin.visible ? 100 : 56; width: parent.width - 48; placeholder: "Find by name, command or number"
                     onVisibleChanged: if (visible) { text = ""; focusIn(); card.attachTick++ } }
                 property int attachTick: 0
                 Timer { interval: 2500; repeat: true; running: card.kind === "attach"; onTriggered: card.attachTick++ }
-                property var attachRows: card.kind === "attach" && attachTick >= 0 ? Backend.runningPrograms(attachFilter.text) : []
-                ListView { id: attachList; objectName: "attachList"; visible: card.kind === "attach"; x: 12; y: 98; width: parent.width - 24; height: parent.height - 98 - (Backend.attachNote ? 104 : 66); clip: true; boundsBehavior: Flickable.StopAtBounds
+                property var attachRows: card.kind !== "attach" || attachTick < 0 ? [] : card.godotAttach
+                    ? Backend.runningPrograms("godot").filter(function (r) { return r.kind === "godot" }) : Backend.runningPrograms(attachFilter.text)
+                ListView { id: attachList; objectName: "attachList"; visible: card.kind === "attach"; x: 12; y: card.godotAttach ? godotHelp.y + godotHelp.height + 12 : attachFilter.y + 42
+                    width: parent.width - 24; height: Math.max(0, parent.height - y - (Backend.attachNote && !card.godotAttach ? 104 : 66)); clip: true; boundsBehavior: Flickable.StopAtBounds
                     model: card.attachRows
                     delegate: Pressable { id: attachRow; required property var modelData; width: attachList.width - 6; height: 44; radius: 10; color: hovered ? Theme.t.hover : "transparent"
-                        onClicked: { var c = win.sheet.config; win.sheet = null; win.bottom = "debug"; win.term = true; Backend.attachTo(modelData.pid, c) }
+                        enabled: !card.godotAttach
+                        onClicked: {
+                            var c = win.sheet.config
+                            if (!c && modelData.kind === "godot") { win.attachAsk("", true); return }
+                            win.sheet = null; win.bottom = "debug"; win.term = true; Backend.attachTo(modelData.pid, c)
+                        }
                         Label { x: 12; y: 5; width: parent.width - 150; elide: Text.ElideRight; font.weight: Font.DemiBold; text: attachRow.modelData.name }
                         Label { x: 12; y: 24; width: parent.width - 150; elide: Text.ElideMiddle; font.pixelSize: 11; font.family: win.mono; secondary: true; text: attachRow.modelData.command }
                         Label { anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter } font.pixelSize: 11; secondary: true
                             text: (attachRow.modelData.kind === "python" ? "Python · " : "") + attachRow.modelData.pid } } }
-                Label { visible: card.kind === "attach" && attachList.count === 0; anchors.centerIn: parent; secondary: true; text: attachFilter.text ? "None of your running programs match." : "None of your programs are running." }
-                Label { visible: card.kind === "attach" && Backend.attachNote !== ""; x: 24; anchors { bottom: parent.bottom; bottomMargin: 62 } width: parent.width - 48; wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight; font.pixelSize: 11; secondary: true; text: Backend.attachNote }
+                Label { visible: card.kind === "attach" && attachList.count === 0; anchors.centerIn: attachList; secondary: true
+                    text: card.godotAttach ? "No Godot game detected." : attachFilter.text ? "None of your running programs match." : "None of your programs are running." }
+                Label { visible: card.kind === "attach" && !card.godotAttach && Backend.attachNote !== ""; x: 24; anchors { bottom: parent.bottom; bottomMargin: 62 } width: parent.width - 48; wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight; font.pixelSize: 11; secondary: true; text: Backend.attachNote }
                 // ---- a dev container: what the project's devcontainer.json will do here, before it does it
                 Flickable { visible: card.kind === "container"; x: 24; y: 56; width: parent.width - 48; height: parent.height - 56 - 66; clip: true; contentHeight: boxCol.height; boundsBehavior: Flickable.StopAtBounds
                     Column { id: boxCol; width: parent.width - 8; spacing: 6

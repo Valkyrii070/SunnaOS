@@ -4422,6 +4422,34 @@ def advice(sky: Sky) -> str:
 
     attachNote = Property(str, lambda self: hd.ptrace_note(), constant=True)
 
+    @Slot(result=str)
+    def godotAttachNote(self) -> str:
+        if not self._root:
+            return "Open a Godot project first."
+        setting = hd.godot_server_setting(self._root)
+        return (f"Keep Debug Server Open is saved as {setting}. " + hd.GODOT_ATTACH_HELP
+                + " If the game starts paused, press F5 once after attaching.")
+
+    @Slot()
+    def attachGodot(self) -> None:
+        # Godot decides which game is connected. DAP attach takes no PID.
+        if self._dbg.active:
+            return
+        if not self._root:
+            self.said.emit("Open a Godot project first.", True)
+            return
+        try:
+            argv, launch, name = hd.godot_for(self._root, reachable=(lambda h, p: True) if self._demo else hd.port_open)
+        except ValueError as err:
+            self.said.emit(str(err), True)
+            return
+        if self._demo:
+            self.said.emit("Would attach to the game connected to Godot’s editor.", False)
+            return
+        args = {key: launch[key] for key in ("type", "name", "project")}
+        args["request"] = "attach"
+        self._dbg.start(argv, args, name, str(self._root), "attach", "the game connected to Godot’s editor")
+
     @Slot(int, str)
     def attachTo(self, pid: int, config: str = "") -> None:
         """Join a running program with the debugger: Python programs with debugpy, the rest with GDB. With a
@@ -4433,6 +4461,9 @@ def advice(sky: Sky) -> str:
             self.said.emit("That program isn't running any more.", True)
             return
         cfg = next((c for c in self._launch_list if c["name"] == config), None) if config else None
+        if not cfg and row["kind"] == "godot":
+            self.attachGodot()
+            return
         kind = {"python-attach": "python", "gdb-attach": "native"}.get(cfg["kind"], row["kind"]) if cfg else row["kind"]
         try:
             exe = os.readlink(f"/proc/{pid}/exe")

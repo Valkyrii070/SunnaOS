@@ -61,3 +61,21 @@ assert dbg.variables[-1]["name"] == "health" and dbg.variables[-1]["value"] == "
 dbg.expand(8)
 assert len(dbg.variables) == 2
 print("Opening an object reveals the script fields.")
+
+game = "Godot_v4.8-stable_linux.x86_64"
+assert hd.godot_game(game, [game, "--editor-pid", "55", "--remote-debug", "tcp://127.0.0.1:6007"])
+assert hd.godot_game("godot4", ["godot4", "--path", "."])
+assert not hd.godot_game(game, [game, "--editor", "--path", "."])
+assert not hd.godot_game("python", ["python", "godot.py"])
+assert not hd.godot_game("godot", ["godot", "--headless", "--lsp-port", "6005"])
+import tempfile
+
+with tempfile.TemporaryDirectory() as folder:
+    root = Path(folder)
+    metadata = root / ".godot/editor/project_metadata.cfg"
+    metadata.parent.mkdir(parents=True)
+    metadata.write_text("[other]\nserver_keep_open=true\n")
+    assert hd.godot_server_setting(root) == "off"
+    metadata.write_text("[debug_options]\nserver_keep_open=true\n")
+    assert hd.godot_server_setting(root) == "on"
+print("Game discovery excludes editors and reads the saved server setting.")
