@@ -88,15 +88,11 @@ class BuildMixin:
 
     @Slot(int)
     def setSize(self, n: int) -> None:
-        self._set_user("editor.fontSize", max(9, min(32, n)))
-        self._keep()
-        self._changed()
+        return self._workspace.setSize(n)
 
     @Slot(bool)
     def setWrap(self, on: bool) -> None:
-        self._set_user("editor.wordWrap", "on" if on else "off")
-        self._keep()
-        self._changed()
+        return self._workspace.setWrap(on)
 
     @Slot(int, "QVariantMap")
     def style(self, i: int, payload) -> None:

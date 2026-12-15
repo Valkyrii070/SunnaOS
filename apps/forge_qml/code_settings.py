@@ -1,180 +1,103 @@
 """Forge: settings, extensions and shortcuts."""
-import json
 import os
-import re
 import shlex
 import shutil
 import threading
 from pathlib import Path
-from PySide6.QtCore import QKeyCombination, QStandardPaths, Qt, QTimer, Slot
+from PySide6.QtCore import QKeyCombination, QStandardPaths, Qt, Slot
 from PySide6.QtGui import QKeySequence
 import huginn_extensions as hx
 import huginn_store
-import huginn_textmate as tmg
 import huginn_vscode as vsc
 
-from .code_languages import ASSOCIATIONS, LANGS, STATE, grammar_languages
+from .workspace_fields import workspace_field
+
+
+def normalize_key(sequence):
+    key = QKeySequence(sequence)
+    if sequence and key.isEmpty():
+        return None
+    return key.toString()
 
 
 class SettingsMixin:
+    _demo = workspace_field("_demo")
+    _docs = workspace_field("_docs")
+    _at = workspace_field("_at")
+    _root = workspace_field("_root")
+    _roots = workspace_field("_roots")
+    _open_dirs = workspace_field("_open_dirs")
+    _tree = workspace_field("_tree")
+    _files_cache = workspace_field("_files_cache")
+    _shut_roots = workspace_field("_shut_roots")
+    _space_file = workspace_field("_space_file")
+    _places = workspace_field("_places")
+    _closed = workspace_field("_closed")
+    _state = workspace_field("_state")
+    _recent = workspace_field("_recent")
+    _user = workspace_field("_user")
+    _proj = workspace_field("_proj")
+    _hide = workspace_field("_hide")
+    _theme = workspace_field("_theme")
+    _extension_recovery = workspace_field("_extension_recovery")
+    _extension_problem = workspace_field("_extension_problem")
+    _cfg_gen = workspace_field("_cfg_gen")
+    _size = workspace_field("_size")
+    _wrap = workspace_field("_wrap")
+    _minimap = workspace_field("_minimap")
+    _ext = workspace_field("_ext")
+    _tm = workspace_field("_tm")
+    _tm_gen = workspace_field("_tm_gen")
+
     # ---------------------------------------------------------------- remembering
     def _load_state(self) -> None:
-        try:
-            data = json.loads(STATE.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            data = {}
-        self._state = data if isinstance(data, dict) else {}
-        self._recent = [r for r in self._state.get("recent", []) if isinstance(r, str)][:10]
-        self._user = vsc.load_user()
-        if not vsc.SETTINGS_FILE.exists():                         # what Code kept in its state before it had settings
-            old = {"editor.formatOnSave": "formatOnSave", "files.trimTrailingWhitespace": "trimOnSave", "files.insertFinalNewline": "trimOnSave",
-                   "editor.guides.indentation": "guides", "editor.occurrencesHighlight": "occurrences", "editor.minimap.enabled": "minimap", "editor.fontSize": "size"}
-            self._user.update({k: self._state[v] for k, v in old.items() if v in self._state and vsc.clean(k, self._state[v]) is not None})
-            if "wrap" in self._state:
-                self._user["editor.wordWrap"] = "on" if self._state["wrap"] else "off"
-        self._theme = self._state.get("theme") if isinstance(self._state.get("theme"), dict) else {}
-        self._extension_recovery = ""
-        if not self._demo:
-            try:
-                hx.recover()
-            except OSError as err:
-                self._extension_recovery = f"Couldn't recover an interrupted extension update. {err}"
-        self._apply_settings()
-        problem = self._extension_problem
-        if problem and not self._demo:
-            QTimer.singleShot(0, lambda: self.said.emit(problem, True))
+        return self._workspace._load_state()
 
     # ---------------------------------------------------------------- settings (VS Code's names; the project's lie over the user's)
     def setting(self, key: str, d=None):
-        return vsc.value(key, self._user, self._proj, vsc.vs_ids_for(d.lang, LANGS) if d is not None and d.lang else ())
+        return self._workspace.setting(key, d)
 
     def _apply_settings(self) -> None:
-        """What a few settings are also kept as, for the window's own properties."""
-        self._cfg_gen = getattr(self, "_cfg_gen", 0) + 1         # (each file's rules are worked out again when next asked)
-        self._size = self.setting("editor.fontSize")
-        self._wrap = self.setting("editor.wordWrap") == "on"
-        self._minimap = bool(self.setting("editor.minimap.enabled"))
-        self._hide = [k for k, v in self.setting("files.exclude").items() if v] + [p for p in vsc.excluded(self._proj) if p not in self.setting("files.exclude")]
-        if self.setting("huginn.editor.grammars"):
-            self._grammars()                                  # (the languages they bring, before files are told apart by them)
-        ASSOCIATIONS[:] = vsc.associations(dict(self._user, **self._proj), LANGS) + list(self._ext_data()["types"])      # (your own come first)
+        return self._workspace._apply_settings()
 
     def _set_user(self, key: str, value) -> None:
-        value = vsc.clean(key, value)
-        if value is None:
-            return
-        if value == vsc.DEFAULTS.get(key):
-            self._user.pop(key, None)                               # (the file holds only what differs from the defaults)
-        else:
-            self._user[key] = value
-        if not self._demo:
-            vsc.save_user(self._user)
-        self._apply_settings()
+        return self._workspace._set_user(key, value)
 
     @Slot(str, "QVariant")
     def setSetting(self, key: str, value) -> None:
-        """Change one of Code's own settings (the Settings page, and the commands that toggle one)."""
-        if hasattr(value, "toVariant"):
-            value = value.toVariant()
-        if key not in vsc.KINDS:
-            return
-        if vsc.KINDS[key] == "numbers" and isinstance(value, str):
-            value = [int(n) for n in re.findall(r"\d+", value)]
-        if vsc.KINDS[key] == "globs" and isinstance(value, str):
-            value = {line.strip(): True for line in value.splitlines() if line.strip()}
-        if vsc.KINDS[key] == "int" and isinstance(value, str) and value.strip().lstrip("-").isdigit():
-            value = int(value)
-        self._set_user(key, value)
-        self._files_cache = None
-        if key == "files.exclude":
-            self._soon.start()
-        if key == "huginn.keymap":
-            self.keysChanged.emit()
-        self._changed()
+        return self._workspace.setSetting(key, value.toVariant() if hasattr(value, "toVariant") else value)
 
     @Slot(str)
     def resetSetting(self, key: str) -> None:
-        if key in vsc.DEFAULTS:
-            self.setSetting(key, vsc.DEFAULTS[key])
+        return self._workspace.resetSetting(key)
 
 
     # ---------------------------------------------------------------- a VS Code colour theme, and what VS Code kept in the home
 
     @Slot(str, result=str)
     def importTheme(self, path: str) -> str:
-        """Use a VS Code colour theme file (.json). Returns "" when it's in use, else why not."""
-        path = path.replace("file://", "").strip()
-        data = vsc.load_jsonc(path)
-        if data is None:
-            return "That file isn't there, or isn't a theme Code can read (a VS Code colour theme is a .json file)."
-        got = vsc.theme(data, Path(path).stem)
-        if not got:
-            return "That file has no editor colours in it, so it isn't a colour theme."
-        self._theme = got
-        self._set_user("workbench.colorTheme", got["name"])
-        self._keep()
-        self._changed()
-        return ""
+        return self._workspace.importTheme(path)
 
     @Slot()
     def clearTheme(self) -> None:
-        self._theme = {}
-        self._set_user("workbench.colorTheme", "")
-        self._keep()
-        self._changed()
+        return self._workspace.clearTheme()
 
     # ---------------------------------------------------------------- extensions (huginn_extensions.py says what they can be)
     def _ext_data(self) -> dict:
-        if getattr(self, "_ext", None) is None:
-            errors = []
-            self._ext = hx.gather(LANGS, errors=errors)
-            self._extension_problem = "\n".join(filter(None, [self._extension_recovery, *errors]))
-        return self._ext
+        return self._workspace._ext_data()
 
     def _ext_changed(self) -> None:
-        self._ext = None
-        self._tm = None                                       # (their grammars too)
-        self._apply_settings()
-        self._read_project()
-        self.keysChanged.emit()
-        self._changed()
+        return self._workspace._ext_changed()
 
     # ---------------------------------------------------------------- colouring with VS Code's grammars (huginn_textmate.py)
     def _grammars(self):
-        """The grammars there are: VS Code's own (that come with Forge), then those of the extensions switched on (a
-        later one wins). Their languages Forge didn't know are added to LANGS."""
-        if getattr(self, "_tm", None) is None:
-            reg = tmg.Registry(read_json=lambda p: vsc.load_jsonc(p) or {})
-            for row in hx.installed():
-                if row["on"] and isinstance(row.get("manifest"), dict):
-                    reg.add_extension(Path(row["folder"]), row["manifest"])
-            grammar_languages(reg)
-            self._tm = reg
-            self._tm_gen = getattr(self, "_tm_gen", 0) + 1
-        return self._tm
+        return self._workspace._grammars()
 
     def _tm_scope(self, lang: str, path: str = "", head: str = "") -> str:
-        """The grammar to colour a file with ("" for Forge's own colouring): the one VS Code would pick for the
-        file's name when that's the language it's open as (.tsx as TypeScript React), else the language's own."""
-        if not self.setting("huginn.editor.grammars") or tmg.regex is None:
-            return ""
-        reg = self._grammars()
-        lid = reg.language_for(path, head.split("\n", 1)[0]) if path and not path.startswith("untitled:") else ""
-        if lid and (lang in ("Text", "") or vsc.language_name(lid, LANGS) == lang or (LANGS.get(lang) or ("",) * 5)[4] == lid):
-            scope = reg.scope_for(lid)
-            if scope:
-                return scope
-        info = LANGS.get(lang)
-        for vid in ([info[4]] if info and len(info) > 4 and info[4] else []) + vsc.vs_ids_for(lang, LANGS):
-            scope = reg.scope_for(vid)
-            if scope:
-                return scope
-        return ""
+        return self._workspace._tm_scope(lang, path, head)
 
     def _tm_rules(self):
-        """A VS Code theme's own token rules, when one is in use (None: Forge's colours, by kind)."""
-        t = self._theme or {}
-        return t.get("rules") if t.get("name") and t.get("rules") else None
+        return self._workspace._tm_rules()
 
 
     @staticmethod
@@ -301,71 +224,21 @@ class SettingsMixin:
 
     @Slot(result=str)
     def importFromVSCode(self) -> str:
-        """Bring the user's snippets, editor settings and key bindings over from VS Code's own folder. Returns what
-        came, in words."""
-        got = vsc.user_import(LANGS)
-        if not got["found"]:
-            return "VS Code's settings weren't found on this computer (they live in ~/.config/Code/User)."
-        cfg = vsc.load_jsonc(Path(got["found"]) / "settings.json")
-        took = 0
-        for key in vsc.KINDS:
-            if isinstance(cfg, dict) and key in cfg and key not in ("workbench.colorTheme", "huginn.keymap") and vsc.clean(key, cfg[key]) is not None:
-                self._user[key] = vsc.clean(key, cfg[key])
-                took += 1
-        for block, rows in (cfg.items() if isinstance(cfg, dict) else ()):
-            if block.startswith("[") and isinstance(rows, dict):
-                keep = {k: v for k, v in rows.items() if k in vsc.KINDS and vsc.clean(k, v) is not None}
-                if keep:
-                    self._user[block] = keep
-        if got["keys"]:
-            self._user["huginn.keys"] = dict(self._user.get("huginn.keys") or {}, **got["keys"])
-        if not self._demo:
-            vsc.save_user(self._user)
-        self._state["snippets"] = {lang: {k: list(v) for k, v in rows.items()} for lang, rows in got["snippets"].items()}
-        count = sum(len(rows) for rows in got["snippets"].values())
-        self._apply_settings()
-        self._read_project()
-        self._keep()
-        self.keysChanged.emit()
-        self._changed()
-        parts = [f"{took} setting{'' if took == 1 else 's'}", f"{count} snippet{'' if count == 1 else 's'}", f"{len(got['keys'])} key binding{'' if len(got['keys']) == 1 else 's'}"]
-        note = f" Its colour theme, {got['theme']}, lives inside an extension: import the theme's .json file to use it." if got["theme"] else ""
-        return "Brought from VS Code: " + ", ".join(parts) + "." + note
+        return self._workspace.importFromVSCode()
 
     # ---------------------------------------------------------------- keyboard shortcuts you choose
 
     @Slot(str, str)
     def setKey(self, command: str, sequence: str) -> None:
-        """Give a command a shortcut of your own ("" for none)."""
-        command, sequence = command.strip()[:120], sequence.strip()[:60]
-        if not command:
-            return
-        if sequence and QKeySequence(sequence).isEmpty():
-            return
-        own = dict(self._user.get("huginn.keys") or {}) if isinstance(self._user.get("huginn.keys"), dict) else {}
-        own[command] = QKeySequence(sequence).toString() if sequence else ""
-        self._user["huginn.keys"] = own
-        if not self._demo:
-            vsc.save_user(self._user)
-        self.keysChanged.emit()
+        return self._workspace.setKey(command, sequence)
 
     @Slot(str)
     def resetKey(self, command: str) -> None:
-        own = dict(self._user.get("huginn.keys") or {}) if isinstance(self._user.get("huginn.keys"), dict) else {}
-        if own.pop(command, None) is not None:
-            if own:
-                self._user["huginn.keys"] = own
-            else:
-                self._user.pop("huginn.keys", None)
-            if not self._demo:
-                vsc.save_user(self._user)
-            self.keysChanged.emit()
+        return self._workspace.resetKey(command)
 
     @Slot()
     def resetKeys(self) -> None:
-        if self._user.pop("huginn.keys", None) is not None and not self._demo:
-            vsc.save_user(self._user)
-        self.keysChanged.emit()
+        return self._workspace.resetKeys()
 
     @Slot(int, int, result=str)
     def keyName(self, key: int, modifiers: int) -> str:
@@ -381,32 +254,10 @@ class SettingsMixin:
 
     @Slot()
     def openSettingsFile(self) -> None:
-        """Code's own settings.json, to edit by hand (made with what's set now if it isn't there yet)."""
-        if not vsc.SETTINGS_FILE.exists() and not self._demo:
-            vsc.save_user(self._user)
-        self.openFile(str(vsc.SETTINGS_FILE), True)
+        return self._workspace.openSettingsFile()
 
     def _keep(self) -> None:
-        if self._demo:
-            return
-        first = self._roots[0] if self._roots else self._root       # (a workspace is remembered under its first folder)
-        if first:
-            inside = tuple(str(r) for r in (self._roots or [first]))
-            self._state.setdefault("projects", {})[str(first)] = {"open": [d.path for d in self._docs], "at": self._at, "dirs": sorted(self._open_dirs)[:200],
-                                                                 "places": {p: a for p, a in self._places.items() if p.startswith(inside)},
-                                                                 "breakpoints": {k: v for k, v in self._dbg.all_breakpoints().items() if k.startswith(inside)},
-                                                                 "debug": self._dbg.saved()}
-            spaces = self._state.setdefault("spaces", {}) if isinstance(self._state.get("spaces", {}), dict) else {}
-            if len(self._roots) > 1:
-                spaces[str(first)] = [str(r) for r in self._roots[1:]]
-            else:
-                spaces.pop(str(first), None)
-        self._state.update(recent=self._recent, size=self._size, wrap=self._wrap, minimap=self._minimap, last=(self._space_file if self._space_file and Path(self._space_file).is_file() else str(first)) if first else "", theme=self._theme)
-        try:
-            import huginn_store
-            huginn_store.write_json(STATE, self._state, mode=None)
-        except OSError:
-            pass
+        return self._workspace._keep()
 
     def _restore_last(self, keep_docs: bool = True) -> None:
         last = self._state.get("last")

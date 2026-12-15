@@ -110,14 +110,10 @@ class FormattingMixin:
 
     @Slot(str, bool)
     def setOption(self, key: str, on: bool) -> None:
-        for name in {"formatOnSave": ("editor.formatOnSave",), "trimOnSave": ("files.trimTrailingWhitespace", "files.insertFinalNewline"),
-                     "guides": ("editor.guides.indentation",), "occurrences": ("editor.occurrencesHighlight",)}.get(key, ()):
-            self.setSetting(name, bool(on))
+        return self._workspace.setOption(key, on)
 
 
     # ---------------------------------------------------------------- the minimap
     @Slot(bool)
     def setMinimap(self, on: bool) -> None:
-        self._set_user("editor.minimap.enabled", bool(on))
-        self._keep()
-        self._changed()
+        return self._workspace.setMinimap(on)

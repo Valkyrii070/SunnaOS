@@ -20,7 +20,9 @@ import huginn_vscode as vsc
 from .code_languages import EXTRA_BIN, LANGS, LANG_PACKS, which
 from .code_document import Doc
 from .code_git_data import VCS_EMPTY
-from .code_settings import SettingsMixin
+from forge_core.workspace import Workspace
+from .qt_loop import QtLoop
+from .code_settings import SettingsMixin, normalize_key
 from .code_project import ProjectMixin
 from .code_documents import DocumentsMixin
 from .code_build import BuildMixin
@@ -79,12 +81,9 @@ class Code(
         self._back.connect(lambda fn: fn())
         self._lang_done.connect(self._language_added)
         self._tools_done.connect(self._tools_added)
-        self._demo, self._shell_class, self._settings, self._trash = demo, shell_class, settings, trash
-        self._root, self._docs, self._at = None, [], -1
-        self._open_dirs, self._tree, self._files_cache = set(), [], None
-        self._recent, self._size, self._wrap = [], 14, False
-        self._user, self._proj, self._hide, self._launch_list, self._theme = {}, {}, [], [], {}
-        self._places, self._closed = {}, []                      # where the cursor was in each file; the tabs closed, latest last
+        self._shell_class, self._settings, self._trash = shell_class, settings, trash
+        self._workspace = Workspace(QtLoop(self), demo, normalize_key)
+        self._launch_list = []
         self._results, self._searching, self._query = [], False, ""
         self._searched = {}                                      # {a file the search found: its stamp then, or None if it was changing}
         self._asked = ()
@@ -98,7 +97,6 @@ class Code(
         self._remote_poll = QTimer(self, interval=1000)
         self._remote_poll.timeout.connect(self._remote_check)
         self._box, self._box_cfg, self._box_tries, self._home_there = None, None, 0, {}
-        self._roots, self._shut_roots, self._space_file = [], set(), ""      # a workspace's folders (the first is where it is remembered), the ones folded shut, its .code-workspace file
         self._kernels = {}                                           # {a notebook's path: the Python running its cells}
         self._nb_later = QTimer(self, interval=400, singleShot=True)
         self._nb_later.timeout.connect(self._nb_flush_all)
@@ -162,7 +160,15 @@ class Code(
             QCoreApplication.instance().aboutToQuit.connect(self._nb_quit)
             QCoreApplication.instance().aboutToQuit.connect(self._stash_now)
             QCoreApplication.instance().aboutToQuit.connect(self._keep)        # (where the cursor was in each file goes with it)
-        self._load_state()
+        workspace = self._workspace
+        workspace.changed.connect(self._changed)
+        workspace.said.connect(self.said.emit)
+        workspace.keysChanged.connect(self.keysChanged.emit)
+        workspace.refreshRequested.connect(self._soon.start)
+        workspace.projectRequested.connect(self._read_project)
+        workspace.fileRequested.connect(self.openFile)
+        workspace.breakpoints = self._dbg.all_breakpoints
+        workspace.debug_settings = self._dbg.saved
         if demo:
             self._demo_fill()
         elif target:
@@ -180,15 +186,7 @@ class Code(
             QTimer.singleShot(1500, self, lambda: self.replaceDone.emit(told))
 
     def _get_settings(self) -> list:
-        rows = []
-        for key, group, kind, default, title, about, choices in vsc.SCHEMA:
-            now = vsc.value(key, self._user, self._proj)
-            shown = ", ".join(str(n) for n in now) if kind == "numbers" else "\n".join(k for k, v in now.items() if v) if kind == "globs" else now
-            rows.append({"key": key, "group": group, "kind": kind, "title": title, "about": about, "value": shown, "choices": list(choices) if kind == "choice" else [],
-                         "choiceLabels": vsc.CHOICE_LABELS.get(key, {}),
-                         "low": choices[0] if kind == "int" else 0, "high": choices[1] if kind == "int" else 0, "where": vsc.where_set(key, self._user, self._proj),
-                         "changed": key in self._user})
-        return rows
+        return self._workspace._get_settings()
     settingsList = Property("QVariantList", _get_settings, notify=changed)
     theme = Property("QVariantMap", lambda self: self._theme or {}, notify=changed)
     extensions = Property("QVariantList", lambda self: [{k: v for k, v in row.items() if k != "manifest"} for row in hx.installed()], notify=changed)
@@ -201,13 +199,7 @@ class Code(
     settingsPath = Property(str, lambda self: str(vsc.SETTINGS_FILE), constant=True)
     keysChanged = Signal()
     def _get_keys(self) -> dict:
-        """{command name: key sequence} for the commands whose shortcut isn't Code's own: VS Code's, when that keymap is
-        chosen, and over those the ones you set yourself ("" takes a command's shortcut away)."""
-        preset = dict(vsc.VSCODE_KEYMAP) if self.setting("huginn.keymap") == "VS Code" else {}
-        preset.update(self._ext_data()["keys"])                    # (an extension's key bindings; your own lie over them)
-        own = self._user.get("huginn.keys")
-        preset.update({str(k): str(v) for k, v in own.items() if isinstance(v, str)} if isinstance(own, dict) else {})
-        return preset
+        return self._workspace._get_keys()
     keys = Property("QVariantMap", _get_keys, notify=keysChanged)
     ownKeys = Property("QVariantMap", lambda self: dict(self._user.get("huginn.keys") or {}) if isinstance(self._user.get("huginn.keys"), dict) else {}, notify=keysChanged)
     canReopen = Property(bool, lambda self: bool(self._closed), notify=changed)
@@ -400,14 +392,7 @@ class Code(
     testBusy = Property(str, lambda self: getattr(self, "_test_busy", ""), notify=testsChanged)
     testOutput = Property(str, lambda self: getattr(self, "_test_out", ""), notify=testsChanged)
     crashed = Signal("QVariantMap")          # a crash report was made: the window opens Forge at its line (win.openCrash)
-    options = Property("QVariantMap", lambda self: {"formatOnSave": bool(self.setting("editor.formatOnSave")), "trimOnSave": bool(self.setting("files.trimTrailingWhitespace")),
-                                                    "guides": bool(self.setting("editor.guides.indentation")), "occurrences": bool(self.setting("editor.occurrencesHighlight")),
-                                                    "sticky": bool(self.setting("editor.stickyScroll.enabled")), "folding": bool(self.setting("editor.folding")),
-                                                    "inlay": bool(self.setting("editor.inlayHints.enabled")), "inlineValues": bool(self.setting("debug.inlineValues")),
-                                                    "brackets": bool(self.setting("editor.bracketPairColorization.enabled")), "lens": bool(self.setting("editor.codeLens")), "grammars": f"on{getattr(self, '_tm_gen', 0)}" if self.setting("huginn.editor.grammars") else "", "ligatures": bool(self.setting("editor.fontLigatures")), "semantic": bool(self.setting("editor.semanticHighlighting.enabled")), "rulers": self.setting("editor.rulers"),
-                                                    "autoSave": self.setting("files.autoSave"), "history": bool(self.setting("huginn.localHistory")),
-                                                    "keymap": self.setting("huginn.keymap"), "zenNoNumbers": bool(self.setting("zenMode.hideLineNumbers"))},
-                       notify=changed)
+    options = Property("QVariantMap", lambda self: self._workspace.options(), notify=changed)
     @Property("QVariantList", notify=changed)
     def breakpointList(self) -> list:
         """Every breakpoint for the Debug panel's list: [{path, rel, line, kind, condition, hit, log, on, verified}]."""
