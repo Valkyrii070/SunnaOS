@@ -1,0 +1,482 @@
+"""The Qt-facing Code object, signals, properties and lifetime."""
+import os
+import threading
+from pathlib import Path
+from PySide6.QtCore import Property, QFileSystemWatcher, QObject, QTimer, Signal
+import huginn_build as hb
+import huginn_code_ai as hca
+import huginn_code_game as hgame
+import huginn_shader_preview as hsp
+import huginn_code_deck as hdeck
+import huginn_code_studio as hstudio
+import huginn_code_tests as ct
+import huginn_container as hc
+import huginn_debug as hd
+import huginn_extensions as hx
+import huginn_remote as hr
+import huginn_vscode as vsc
+
+from .code_languages import EXTRA_BIN, LANGS, LANG_PACKS, which
+from .code_document import Doc
+from .code_git_data import VCS_EMPTY
+from .code_settings import SettingsMixin
+from .code_project import ProjectMixin
+from .code_documents import DocumentsMixin
+from .code_build import BuildMixin
+from .code_workspace import WorkspaceMixin
+from .code_notebooks import NotebooksMixin
+from .code_containers import ContainersMixin
+from .code_launch import LaunchMixin
+from .code_search import SearchMixin
+from .code_symbols import SymbolsMixin
+from .code_git import GitMixin
+from .code_recovery import RecoveryMixin
+from .code_vcs import VersionControlMixin
+from .code_terminal import TerminalMixin
+from .code_servers import ServersMixin
+from .code_completion import CompletionMixin
+from .code_navigation import NavigationMixin
+from .code_history import HistoryMixin
+from .code_tests import TestsMixin
+from .code_edits import EditsMixin
+from .code_actions import ActionsMixin
+from .code_formatting import FormattingMixin
+from .code_debug import DebugMixin
+
+
+# ============================================================================================ the app
+
+
+class Code(
+    SettingsMixin, ProjectMixin, DocumentsMixin, BuildMixin, WorkspaceMixin, NotebooksMixin, ContainersMixin,
+    LaunchMixin, SearchMixin, SymbolsMixin, GitMixin, RecoveryMixin, VersionControlMixin, TerminalMixin, ServersMixin,
+    CompletionMixin, NavigationMixin, HistoryMixin, TestsMixin, EditsMixin, ActionsMixin, FormattingMixin, DebugMixin,
+    QObject,
+):
+    changed = Signal()            # tabs, status, problems, git
+    treeChanged = Signal()
+    textLoaded = Signal(int)      # the editor for tab n must take the file's text again
+    jump = Signal(int, int, int)  # tab, line, column: move the cursor there
+    completions = Signal(int, "QVariantList")   # tab, items
+    completionInfo = Signal(int, str, str, str)  # tab, a suggestion's key, what it is (detail), its documentation
+    highlighted = Signal(int, int, "QVariantList")  # tab, the asking's number, [[offset, length]…]: each use of the name at the cursor
+    hoverText = Signal(int, str)
+    searchDone = Signal()
+    replaceChanged = Signal()     # how far a Replace All in the project is
+    replaceReady = Signal("QVariantMap")          # what it would do, for the window to ask first
+    replaceDone = Signal("QVariantMap")           # what it did: {title, text, rows: [{group, name, note}]}
+    said = Signal(str, bool)
+    shown = Signal()
+    _back = Signal(object)
+    signature = Signal(int, str, int, int, str)   # tab, the call's label, the argument being typed (from, to), its notes
+    fixesFound = Signal(int, "QVariantList")      # tab, [{title}]
+    _vcs_done = Signal(object)                    # (root, what Git LFS or Perforce says), from a worker thread
+    vcsChanged = Signal()                         # what Git LFS / Perforce says (and with every `changed`): the window's tabs aren't stirred by it
+
+    def __init__(self, demo: bool = False, target: str = "", shell_class=None, settings=None, trash=None):
+        super().__init__()
+        self._back.connect(lambda fn: fn())
+        self._lang_done.connect(self._language_added)
+        self._tools_done.connect(self._tools_added)
+        self._demo, self._shell_class, self._settings, self._trash = demo, shell_class, settings, trash
+        self._root, self._docs, self._at = None, [], -1
+        self._open_dirs, self._tree, self._files_cache = set(), [], None
+        self._recent, self._size, self._wrap = [], 14, False
+        self._user, self._proj, self._hide, self._launch_list, self._theme = {}, {}, [], [], {}
+        self._places, self._closed = {}, []                      # where the cursor was in each file; the tabs closed, latest last
+        self._results, self._searching, self._query = [], False, ""
+        self._searched = {}                                      # {a file the search found: its stamp then, or None if it was changing}
+        self._asked = ()
+        self._rep = {"phase": "", "done": 0, "total": 0, "name": ""}      # Replace All: "looking", then (once agreed to) "working"
+        self._rep_plan, self._rep_thread, self._rep_stop, self._rep_told = None, None, threading.Event(), None
+        self._branch, self._changes, self._git = "", [], False
+        self._servers, self._server_note = {}, {}
+        self._lsp_trust_wait = None
+        self._terms, self._term_at, self._busy = [], 0, ""    # the terminals below (tabs), and which is in front
+        self._results_title = ""
+        self._remote_poll = QTimer(self, interval=1000)
+        self._remote_poll.timeout.connect(self._remote_check)
+        self._box, self._box_cfg, self._box_tries, self._home_there = None, None, 0, {}
+        self._roots, self._shut_roots, self._space_file = [], set(), ""      # a workspace's folders (the first is where it is remembered), the ones folded shut, its .code-workspace file
+        self._kernels = {}                                           # {a notebook's path: the Python running its cells}
+        self._nb_later = QTimer(self, interval=400, singleShot=True)
+        self._nb_later.timeout.connect(self._nb_flush_all)
+        self._nb_tell = QTimer(self, interval=60, singleShot=True)   # (a cell printing fast doesn't redraw the window per line)
+        self._nb_tell.timeout.connect(self._nb_told)
+        self._nb_dirty_tabs = set()
+        self._box_poll = QTimer(self, interval=1500)
+        self._box_poll.timeout.connect(self._box_check)
+        self._auto_save = QTimer(self, interval=1000, singleShot=True)
+        self._auto_save.timeout.connect(lambda: self.autoSave("delay"))
+        self._game = hgame.GameSide(self, self)               # the game Forge runs (Godot 4): stutters, errors, live changes
+        self._game.said.connect(self.said)
+        self._bugs = hgame.BugReports(self, self)             # Documents › Bug Reports, beside the code
+        self._shader = hsp.ShaderPreview(self, self)          # a Godot shader drawn beside its code
+        self._scenes = hgame.SceneSide(self, self)            # Godot's scenes: changes in words, merges, paths
+        self._decks = hdeck.DeckSide(self, self)              # Steam Decks on the network that games are sent to
+        self._decks.said.connect(self.said)
+        self._studio = hstudio.StudioSetup(self, self)        # a studio's first day: engine, Git, project, Deck, frame budget
+        self._studio.said.connect(self.said)
+        self._decks.changed.connect(self._studio.changed)
+        self.testsChanged.connect(self._studio.changed)
+        if not self._demo:
+            self._studio.refresh()
+        self._look_tick = QTimer(self, interval=1500, singleShot=True)
+        self._look_tick.timeout.connect(self._scenes.look)
+        self._build = hb.Builder(self, save_all=lambda: self._save_first(), trust=lambda what, cmd, retry: self._trusted(what, cmd, retry), env_path=EXTRA_BIN, known=lambda: self._vs_vars(), remote=lambda: self._place(),
+                                 decorate=lambda command: self._game.decorate(command))
+        self._build.goTo.connect(lambda path, line, col: self.openFile(path, True, line, col))
+        self._build.said.connect(self.said.emit)
+        self._build.finished.connect(self._built)
+        self._build.wantsTools.connect(self._tools_wanted)
+        self._dbg = hd.Debugger(self)
+        self._dbg.hovered.connect(self._hovered)
+        self._project = hca.ProjectAI(self)                      # Huginn AI across the project (the AI panel)
+        self._vcs = dict(VCS_EMPTY)                                 # Git LFS and its locks, or Perforce: what's known of the project
+        self._vcs_seq, self._vcs_shown, self._locks_shown = 0, 0, 0  # each asking numbered: an older answer never covers a newer one
+        self._vcs_done.connect(self._vcs_after)
+        self.changed.connect(self._tabs_stale)              # (and after: for anything that announces it without _changed)
+        self.changed.connect(self.vcsChanged)
+        self._dbg.landed.connect(self._landed)
+        self._dbg.said.connect(self.said.emit)
+        self._dbg.changed.connect(self._dbg_changed)
+        self._watch = QFileSystemWatcher(self)
+        self._watch.directoryChanged.connect(lambda _p: self._soon.start())
+        self._watch.fileChanged.connect(lambda _p: self._soon.start())         # an open file changed on disk
+        self._soon = QTimer(self, singleShot=True, interval=400)
+        self._soon.timeout.connect(self._refresh)
+        self._far_done.connect(self._far_back)
+        self.textLoaded.connect(self._out_of_step)                # (before the window hears it and takes the text)
+        self._lint = QTimer(self, singleShot=True, interval=500)
+        self._lint.timeout.connect(self._push_changes)
+        self._live = QTimer(self, singleShot=True, interval=600)      # the gutter's change marks follow your typing
+        self._live.timeout.connect(self._live_marks)
+        self._stash = QTimer(self, singleShot=True, interval=2000)    # and unsaved work is put by, a moment after each change
+        self._stash.timeout.connect(self._stash_now)
+        self._brought = []
+        self._tell = QTimer(self, singleShot=True, interval=1500)
+        self._tell.timeout.connect(self._tell_brought)
+        from PySide6.QtCore import QCoreApplication
+        if QCoreApplication.instance():
+            QCoreApplication.instance().aboutToQuit.connect(self._nb_quit)
+            QCoreApplication.instance().aboutToQuit.connect(self._stash_now)
+            QCoreApplication.instance().aboutToQuit.connect(self._keep)        # (where the cursor was in each file goes with it)
+        self._load_state()
+        if demo:
+            self._demo_fill()
+        elif target:
+            t = Path(target).expanduser()
+            if t.is_dir():
+                self.openFolder(str(t))
+            elif t.exists():
+                self._restore_last(keep_docs=False)
+                self.openFile(str(t))
+        else:
+            self._restore_last()
+        self._bring_back()
+        told = self._state.pop("replaced", None)                 # a Replace All that Forge closing stopped: what it did
+        if isinstance(told, dict) and not self._demo:
+            QTimer.singleShot(1500, self, lambda: self.replaceDone.emit(told))
+
+    def _get_settings(self) -> list:
+        rows = []
+        for key, group, kind, default, title, about, choices in vsc.SCHEMA:
+            now = vsc.value(key, self._user, self._proj)
+            shown = ", ".join(str(n) for n in now) if kind == "numbers" else "\n".join(k for k, v in now.items() if v) if kind == "globs" else now
+            rows.append({"key": key, "group": group, "kind": kind, "title": title, "about": about, "value": shown, "choices": list(choices) if kind == "choice" else [],
+                         "choiceLabels": vsc.CHOICE_LABELS.get(key, {}),
+                         "low": choices[0] if kind == "int" else 0, "high": choices[1] if kind == "int" else 0, "where": vsc.where_set(key, self._user, self._proj),
+                         "changed": key in self._user})
+        return rows
+    settingsList = Property("QVariantList", _get_settings, notify=changed)
+    theme = Property("QVariantMap", lambda self: self._theme or {}, notify=changed)
+    extensions = Property("QVariantList", lambda self: [{k: v for k, v in row.items() if k != "manifest"} for row in hx.installed()], notify=changed)
+    extensionProblem = Property(str, lambda self: self._extension_problem, notify=changed)
+    extensionThemes = Property("QVariantList", lambda self: list(self._ext_data()["themes"]), notify=changed)
+    extensionCommands = Property("QVariantList", lambda self: list(self._ext_data()["commands"]), notify=changed)
+    extensionsFound = Signal("QVariantList", str)            # what the registry answered, or why it didn't
+    extensionInstalled = Signal()
+    vscodeFolder = Property(str, lambda self: str(vsc.user_dir() or ""), notify=changed)
+    settingsPath = Property(str, lambda self: str(vsc.SETTINGS_FILE), constant=True)
+    keysChanged = Signal()
+    def _get_keys(self) -> dict:
+        """{command name: key sequence} for the commands whose shortcut isn't Code's own: VS Code's, when that keymap is
+        chosen, and over those the ones you set yourself ("" takes a command's shortcut away)."""
+        preset = dict(vsc.VSCODE_KEYMAP) if self.setting("huginn.keymap") == "VS Code" else {}
+        preset.update(self._ext_data()["keys"])                    # (an extension's key bindings; your own lie over them)
+        own = self._user.get("huginn.keys")
+        preset.update({str(k): str(v) for k, v in own.items() if isinstance(v, str)} if isinstance(own, dict) else {})
+        return preset
+    keys = Property("QVariantMap", _get_keys, notify=keysChanged)
+    ownKeys = Property("QVariantMap", lambda self: dict(self._user.get("huginn.keys") or {}) if isinstance(self._user.get("huginn.keys"), dict) else {}, notify=keysChanged)
+    canReopen = Property(bool, lambda self: bool(self._closed), notify=changed)
+    typed = Signal(int)                                       # tab: its text was changed in the editor (not merely coloured)
+    def _get_languages(self) -> list:
+        out = []
+        for name, info in LANGS.items():
+            if name in ("Diff", "Settings"):
+                continue
+            pack = LANG_PACKS.get(name, {})
+            helper = next((a[0] for a in info[5] if which(a[0])), "") if info[5] else ""
+            tools = all(which(t) for t in pack.get("tools", [])) if pack else True
+            if name == "GDScript":                                     # Godot is both: there, or not
+                helper = "Godot" if hb.godot_command() else ""
+                tools = bool(helper)
+            out.append({"name": name, "ext": next((e for e in info[0] if e.startswith(".")), info[0][0] if info[0] else ""),
+                        "helper": helper, "hasHelper": bool(info[5]), "tools": tools, "canAdd": bool(pack) and (not tools or (bool(info[5]) and not helper)),
+                        "adding": name in getattr(self, "_adding", set())})
+        return out
+    languages = Property("QVariantList", lambda self: self._get_languages(), notify=changed)
+    _lang_done = Signal(str, str)
+    # ---------------------------------------------------------------- what QML sees
+    def _tab(self, d: Doc) -> dict:
+        cut = getattr(d, "cut", False)
+        return {"path": d.path, "name": Path(d.path).name, "dirty": d.dirty, "lang": d.lang, "readOnly": d.read_only or cut, "why": d.why,
+                "cut": cut, "longest": getattr(d, "longest", 0),
+                "rel": os.path.relpath(d.path, self._root) if self._root and d.path.startswith(str(self._root)) else d.path, "vcs": self._vcs_note(d),
+                "errors": sum(1 for p in d.problems if p["severity"] == 1), "binary": d.binary, "notebook": d.path.lower().endswith(".ipynb") and not d.binary}
+
+    def _get_status(self) -> dict:
+        d = self._docs[self._at] if 0 <= self._at < len(self._docs) else None
+        if not d:
+            return {}
+        ind, cfg = self._unit(d), self._config(d)
+        server = self._server_note.get(d.lang, "")
+        return {"lang": d.lang, "encoding": ("UTF-8" if d.encoding == "utf-8" else "UTF-16" if d.encoding.startswith("utf-16") else "Latin-1") + (" with BOM" if d.bom else ""),
+                "eol": "CRLF" if d.crlf else "LF", "indent": "Tab" if ind == "\t" else f"Spaces: {len(ind)}", "indentText": ind,
+                "tabWidth": self._tab_width(d), "config": bool(cfg.get("_file")),
+                "server": server, "comment": LANGS.get(d.lang, LANGS["Text"])[1], "block": list(LANGS.get(d.lang, LANGS["Text"])[2] or [])}
+
+    def _get_problems(self) -> list:
+        out = []
+        for i, d in enumerate(self._docs):
+            for p in d.problems:
+                out.append(dict(p, tab=i, name=Path(d.path).name, path=d.path))
+        return sorted(out, key=lambda p: (p["severity"], p["name"], p["line"]))
+
+    def _get_tabs(self) -> list:
+        """The open tabs, worked out once each time something changes, not once for each place the window reads them."""
+        if getattr(self, "_tabs_were", None) is None or self._tabs_were[0] != len(self._docs):
+            self._tabs_were = (len(self._docs), [self._tab(d) for d in self._docs])
+        return self._tabs_were[1]
+
+    def _tabs_stale(self) -> None:
+        self._tabs_were = None
+
+    def _changed(self) -> None:
+        """`changed`, with the tabs worked out again (the window reads them as it hears it: before any slot of ours)."""
+        self._tabs_were = None
+        self.changed.emit()
+
+    tabs = Property("QVariantList", _get_tabs, notify=changed)
+    current = Property(int, lambda self: self._at, notify=changed)
+    tree = Property("QVariantList", lambda self: self._tree, notify=treeChanged)
+    root = Property(str, lambda self: str(self._root) if self._root else "", notify=changed)
+    rootName = Property(str, lambda self: self._root.name if self._root else "", notify=changed)
+    recent = Property("QVariantList", lambda self: [{"path": r, "name": Path(r).name, "where": str(Path(r).parent).replace(str(Path.home()), "~")} for r in self._recent if Path(r).is_dir()], notify=changed)
+    status = Property("QVariantMap", _get_status, notify=changed)
+    problems = Property("QVariantList", _get_problems, notify=changed)
+    branch = Property(str, lambda self: self._branch, notify=changed)
+    isGit = Property(bool, lambda self: self._git, notify=changed)
+    changes = Property("QVariantList", lambda self: self._changes, notify=changed)
+    results = Property("QVariantList", lambda self: self._results, notify=searchDone)
+    searching = Property(bool, lambda self: self._searching, notify=searchDone)
+    replacing = Property("QVariantMap", lambda self: self._rep, notify=replaceChanged)
+    size = Property(int, lambda self: self._size, notify=changed)
+    wrap = Property(bool, lambda self: self._wrap, notify=changed)
+    busy = Property(str, lambda self: self._busy, notify=changed)
+    home = Property(str, lambda self: str(Path.home()), constant=True)
+    debug = Property(QObject, lambda self: self._dbg, constant=True)
+    build = Property(QObject, lambda self: self._build, constant=True)
+    game = Property(QObject, lambda self: self._game, constant=True)
+    decks = Property(QObject, lambda self: self._decks, constant=True)
+    studio = Property(QObject, lambda self: self._studio, constant=True)
+    bugs = Property(QObject, lambda self: self._bugs, constant=True)
+    shader = Property(QObject, lambda self: self._shader, constant=True)
+    scenes = Property(QObject, lambda self: self._scenes, constant=True)
+
+    def _get_ship(self):
+        """Shipping (huginn_shipping.py): the Ship sheet's side, made the first time it's opened."""
+        if getattr(self, "_ship", None) is None:
+            import huginn_shipping
+            self._ship = huginn_shipping.Shipping(lambda: str(self._root) if self._root else "", self._demo, self)
+        return self._ship
+
+    ship = Property(QObject, _get_ship, constant=True)
+    project = Property(QObject, lambda self: self._project, constant=True)
+
+    askUnreal = Signal()                     # a task needs to know where Unreal Engine is: the window asks for its folder
+    askShip = Signal()                       # "Ship to Steam or itch.io…": the window opens its Ship sheet (ShipSheet.qml)
+    askDeck = Signal()                       # "Steam Deck…": the window opens its Steam Deck sheet
+    askStudio = Signal()                     # "Studio Setup…": the window shows the studio's checklist
+    _tools_done = Signal(str, str)
+    addingTools = Property("QVariantList", lambda self: sorted(getattr(self, "_adding", set())), notify=changed)
+    minimap = Property(bool, lambda self: self._minimap, notify=changed)
+    resultsTitle = Property(str, lambda self: self._results_title, notify=searchDone)
+    def _get_folders(self) -> list:
+        names = self._root_names()
+        return [{"path": str(r), "name": n, "active": r == self._root} for n, r in names.items()] if len(self._roots) > 1 else []
+    folders = Property("QVariantList", _get_folders, notify=changed)
+    workspaceFile = Property(str, lambda self: self._space_file, notify=changed)
+    def _get_remote(self) -> dict:
+        remote, mount = self._remote_of()
+        return dict(remote, mount=mount, connected=hr.is_mounted(mount)) if remote else {}
+    remote = Property("QVariantMap", _get_remote, notify=changed)
+    def _get_remote_hosts(self) -> list:
+        known = self._state.get("remotes") if isinstance(self._state.get("remotes"), dict) else {}
+        recent = [r["label"] for r in known.values() if isinstance(r, dict) and r.get("label")]
+        return recent[-8:][::-1] + [h for h in hr.config_hosts() if h not in recent]
+    remoteHosts = Property("QVariantList", _get_remote_hosts, notify=changed)
+    nbChanged = Signal(int)
+    def _get_container(self) -> dict:
+        root = self._root
+        path = hc.find_config(root) if root and not self._remote_of()[0] else None
+        if path is None:
+            return {"has": False}
+        try:
+            stamp = (str(path), path.stat().st_mtime_ns)
+        except OSError:
+            return {"has": False}
+        if getattr(self, "_box_seen", (None,))[0] != stamp:              # (read again only when the file changes: this is asked for often)
+            seen = {"has": True, "file": str(path), "engine": hc.engine(), "title": "", "asks": [], "problem": ""}
+            try:
+                cfg = hc.read(root)
+                seen.update(title=cfg["title"], asks=hc.asks(cfg), workspace=cfg["workspace"], compose=cfg["kind"] == "compose", features=len(cfg["features"]))
+                if cfg["kind"] == "compose" and seen["engine"] and not hc.compose_argv(seen["engine"]):
+                    seen["problem"] = ("This project's container is started with Docker Compose, which isn't installed for " + seen["engine"].title()
+                                       + (": the docker-compose-v2 package (in App Store) adds it." if seen["engine"] == "docker" else ": the podman-compose package (in App Store) adds it."))
+            except ValueError as err:
+                seen["problem"] = str(err)
+            if not seen["engine"] and not seen["problem"]:
+                seen["problem"] = "Containers need Docker or Podman. Podman is the simple one (the podman package, in App Store): it needs no background service."
+            self._box_seen = (stamp, seen)
+        return dict(self._box_seen[1], running=bool(self._box and self._box.get("root") == str(root)), starting=self._box_poll.isActive())
+    container = Property("QVariantMap", _get_container, notify=changed)
+    def _get_launches(self) -> list:
+        chosen = (self._state.get("launch") or {}).get(str(self._root), "") if self._root else ""
+        first = next((c["name"] for c in self._launch_list if c["name"] == chosen and c["kind"]), "") or next((c["name"] for c in self._launch_list if c["kind"]), "")
+        return [{"name": c["name"], "ok": bool(c["kind"]), "why": c["why"], "chosen": c["name"] == first} for c in self._launch_list]
+    launches = Property("QVariantList", _get_launches, notify=changed)
+    askAttach = Signal(str)                              # the window shows the list of running programs (for this launch.json entry, or "")
+    attachNote = Property(str, lambda self: hd.ptrace_note(), constant=True)
+    projectSymbolsReady = Signal()
+    symbolsBusy = Property(bool, lambda self: bool(getattr(self, "_psyms_busy", False)), notify=projectSymbolsReady)
+    _far_done = Signal(object)                                # (doc, what, version, result), from that thread to this one
+    farDone = Signal(int)                                     # tab: something worked out beside it is ready (the window asks again)
+    repos = Property("QVariantList", lambda self: [{k: v for k, v in r.items() if k != "changes"} for r in getattr(self, "_repos", [])], notify=changed)
+    stagedCount = Property(int, lambda self: sum(1 for c in self._changes if c["staged"]), notify=changed)
+    vcs = Property("QVariantMap", lambda self: self._vcs_view(), notify=vcsChanged)
+    fileVcs = Property("QVariantMap", lambda self: self._vcs_note(self._docs[self._at]) if 0 <= self._at < len(self._docs) else {}, notify=vcsChanged)
+    terminalsChanged = Signal()
+    lastTerminalClosed = Signal()
+    def _get_term(self):
+        if not self._terms:                                 # (asked for by the panel's own binding: told about after it)
+            self._add_term(quiet=True)
+        return self._terms[self._term_at] if self._terms else None
+    terminal = Property(QObject, _get_term, notify=changed)
+    terminals = Property("QVariantList", lambda self: list(self._terms), notify=terminalsChanged)
+    terminalIndex = Property(int, lambda self: self._term_at, notify=terminalsChanged)
+    askTrust = Signal("QVariantMap")                     # {what, command, folder}: the window asks; trustAnswer() says
+    selectionRanges = Signal(int, "QVariantList")        # tab, [[line, col, end line, end col]…] from the innermost out
+    hierarchyChanged = Signal()
+    @Property("QVariantMap", notify=hierarchyChanged)
+    def hierarchy(self):
+        h = getattr(self, "_hier", None) or {}
+        return {"way": h.get("way", ""), "title": h.get("title", ""), "rows": h.get("rows", []), "busy": h.get("busy", False)}
+    lensed = Signal(int, "QVariantList")                 # tab, [{line, title, key}]
+    resultsShown = Signal()                              # places were listed in the Search panel: the window shows it
+    peeked = Signal(int, "QVariantMap")                  # tab, {path, name, line, first, text, lang}: a few lines around it
+    hinted = Signal(int, "QVariantList")                 # tab, [{line, text}]: hints gathered to the end of their line
+    folded = Signal(int)                                 # tab: what is folded changed (the editor lays its text out again)
+    testsChanged = Signal()
+    def _tests_view(self) -> list:
+        self._tests_init()
+        return [dict(t, **self._test_status.get(t["id"], {"status": "", "message": "", "seconds": 0})) for t in self._tests]
+    tests = Property("QVariantList", _tests_view, notify=testsChanged)
+    testKind = Property(str, lambda self: getattr(self, "_test_kind", ""), notify=testsChanged)
+    testKinds = Property(str, lambda self: ", ".join(ct.NAMES.get(k, k) for k in getattr(self, "_test_kinds", [])), notify=testsChanged)
+    testNotes = Property("QVariantList", lambda self: list(getattr(self, "_test_notes", [])), notify=testsChanged)
+    testBusy = Property(str, lambda self: getattr(self, "_test_busy", ""), notify=testsChanged)
+    testOutput = Property(str, lambda self: getattr(self, "_test_out", ""), notify=testsChanged)
+    crashed = Signal("QVariantMap")          # a crash report was made: the window opens Forge at its line (win.openCrash)
+    options = Property("QVariantMap", lambda self: {"formatOnSave": bool(self.setting("editor.formatOnSave")), "trimOnSave": bool(self.setting("files.trimTrailingWhitespace")),
+                                                    "guides": bool(self.setting("editor.guides.indentation")), "occurrences": bool(self.setting("editor.occurrencesHighlight")),
+                                                    "sticky": bool(self.setting("editor.stickyScroll.enabled")), "folding": bool(self.setting("editor.folding")),
+                                                    "inlay": bool(self.setting("editor.inlayHints.enabled")), "inlineValues": bool(self.setting("debug.inlineValues")),
+                                                    "brackets": bool(self.setting("editor.bracketPairColorization.enabled")), "lens": bool(self.setting("editor.codeLens")), "grammars": f"on{getattr(self, '_tm_gen', 0)}" if self.setting("huginn.editor.grammars") else "", "ligatures": bool(self.setting("editor.fontLigatures")), "semantic": bool(self.setting("editor.semanticHighlighting.enabled")), "rulers": self.setting("editor.rulers"),
+                                                    "autoSave": self.setting("files.autoSave"), "history": bool(self.setting("huginn.localHistory")),
+                                                    "keymap": self.setting("huginn.keymap"), "zenNoNumbers": bool(self.setting("zenMode.hideLineNumbers"))},
+                       notify=changed)
+    @Property("QVariantList", notify=changed)
+    def breakpointList(self) -> list:
+        """Every breakpoint for the Debug panel's list: [{path, rel, line, kind, condition, hit, log, on, verified}]."""
+        return [dict(b, rel=self._name_of(b["path"])) for b in self._dbg.every()]
+    askNetcoredbg = Signal()                             # the window offers to fetch the C# debugger
+    @Property("QVariantMap", notify=changed)
+    def gameDebug(self):
+        """Which game debugging this project offers (the palette and the Build tab show these)."""
+        root = self._root
+        godot = bool(root) and (root / "project.godot").is_file()
+        unreal = bool(root) and hb.uproject_of(root) is not None
+        return {"godot": godot, "unreal": unreal}
+    askProgram = Signal(str)
+    # ---------------------------------------------------------------- one Code at a time
+    bugAsked = Signal(str)                                    # a bug report to show beside the code (from the game bar, or Valhalla)
+
+    def listen(self, path: str = "", bug: str = "") -> bool:
+        """The one Forge: a second start hands what it was given (a folder, a file, a bug report) to the Forge that's
+        open, and stops."""
+        from PySide6.QtNetwork import QLocalServer, QLocalSocket
+        name = f"huginn-code-{os.getuid()}"
+        probe = QLocalSocket()
+        probe.connectToServer(name)
+        if probe.waitForConnected(300):
+            probe.write(("open\n" + (str(Path(path).expanduser().resolve()) if path else "") + ("\n" + bug if bug else "")).encode("utf-8"))
+            probe.waitForBytesWritten(1000)
+            probe.disconnectFromServer()
+            return False
+        QLocalServer.removeServer(name)
+        self._door = QLocalServer(self)
+        self._door.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
+        self._door.listen(name)
+
+        def came():
+            sock = self._door.nextPendingConnection()
+
+            def read():
+                msg = bytes(sock.readAll()).decode("utf-8", "replace")
+                parts = msg.split("\n")
+                target = parts[1].strip() if len(parts) > 1 else ""
+                bug_folder = parts[2].strip() if len(parts) > 2 else ""
+                if target:
+                    if Path(target).is_dir():
+                        if not self._root or Path(target).resolve() != self._root.resolve():
+                            self.openFolder(target)
+                    else:
+                        self.openFile(target)
+                self.shown.emit()
+                if bug_folder:
+                    self.bugAsked.emit(bug_folder)
+            sock.readyRead.connect(read)
+        self._door.newConnection.connect(came)
+        return True
+
+    def leaving(self) -> None:
+        if self._rep_thread is not None and self._rep_thread.is_alive():      # a Replace All: the file it's on is finished, and no other begun
+            self._rep_stop.set()
+            self._rep_thread.join(30)
+            if self._rep_thread.is_alive() and self._rep["phase"] == "working":      # (a disk or a server that doesn't answer)
+                self._state["replaced"] = {"title": "Forge closed while it was replacing", "rows": [], "text": f"It was on file {self._rep['done'] + 1} of "
+                                           f"{self._rep['total']} ({self._rep['name']}) and the disk didn't answer. Each file holds either all of its "
+                                           "changes or none: search again to see which."}
+        if self._rep_told is not None:                        # (nobody has been told yet: said at the next start)
+            self._state["replaced"] = dict(self._rep_told, title="When Forge closed: " + self._rep_told["title"][:1].lower() + self._rep_told["title"][1:])
+        self._dbg.stop(quiet=True)
+        self._keep()
+        for s in list(self._servers.values()):          # (a helper stopping takes itself off the list)
+            if s:
+                s.stop()
+        for t in list(self._terms):
+            t.stop()
+        self._game.close()
+        self._shader.close()
