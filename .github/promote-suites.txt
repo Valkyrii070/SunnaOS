@@ -238,3 +238,4 @@ forge_core_editor_test
 forge_core_editor_races_test
 code_text_surface_test
 code_save_flush_test
+forge_core_smoke_test

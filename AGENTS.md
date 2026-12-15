@@ -98,6 +98,10 @@ python3 apps/huginn_app.py music --demo         # with sample content
 - One suite, as CI runs it (.github/workflows/huginn-os.yml, job `tests`; `$t` = suite name, `.` = repo root):
   `QT_QPA_PLATFORM=offscreen python3 scripts/tests/$t.py .`
   CI runs exactly these suites: `check_image_test a11y_test office_round1_test sheets_grid_test sheets_formula_ui slides_motion_test leftovers_round1_test leftovers_round2_test capstone_round1_test compositor_hw_colour_test included_test code_intellisense_test code_speed_test code_grammars_test osupdate_test compositor_round3_test tempo_plugin_host_test ship_test save_helper_test books_background_test writer_md_txt_keep_test office_inplace_test clips_projects_test`
+- CI job `forge-core` (Forge's core, no Qt): it first checks that the runner's system Python can't import PySide6, then runs every
+  `scripts/tests/forge_core_*_test.py` with plain `python3 <suite> .`; `forge_core_smoke_test` (a whole session against stand-in language
+  and debugger servers) has a 30-second limit. New core tests join by their name. `forge_core_process_test` also compares the Qt loop when
+  PySide6 is installed.
 - Tests in `scripts/tests/` must **not** run as root (README.md "Tests"; e.g. `a11y_test.py` exits if euid 0).
 
 ### Running the smoke test on this Windows machine
