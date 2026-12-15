@@ -345,6 +345,7 @@ isn't built inside an app.
 6. **Never merge another agent's branch and never close PRs.**
 7. **Never commit generated or binary output**: `prebuilt/`, `out/`, `work/`, `vendor/`, screenshots in
    `apps/shots/` or `docs/screenshots/`, icon or wallpaper regenerations.
+   Exception: `apps/forge_gtk/vendor/codemirror/*.js` is a versioned bundle; update via documented build command, do not edit by hand.
 8. **Don't run `scripts/build.sh`, `00-host-setup.sh` or anything with `sudo`** unless the task says so. They need root
    and change the host.
 9. **Rebase onto the latest `dev` immediately before pushing**, then run the gate (item 5) again on the rebased

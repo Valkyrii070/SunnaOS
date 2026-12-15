@@ -1,6 +1,6 @@
 # Forge core-split plan
 
-Status: **proposed, for the human's approval.** No code in this plan has started. It builds on `docs/forge_core_audit.md` (the read-only audit of `dev` at 0172fab, cited below as "audit §x"), `docs/forge_godot_reality_check.md` and the decisions in `docs/forge_bar.md`. Line numbers are from 0172fab and will drift.
+Status: **approved by the human on 2026-12-15**, with the answers in §7. Implementation starts once Codex's debugger fixes are on `dev`, because they touch the same files. It builds on `docs/forge_core_audit.md` (the read-only audit of `dev` at 0172fab, cited below as "audit §x"), `docs/forge_godot_reality_check.md` and the decisions in `docs/forge_bar.md`. Line numbers are from 0172fab and will drift.
 
 Decisions this plan takes as given (the human, 2026-12-15):
 - The QML frontend is frozen.
@@ -21,7 +21,7 @@ It is done in small steps. Each step leaves today's Forge working and passes the
 
 The text editor inside the new window would be CodeMirror 6, the editor used by many web IDEs. It runs inside a small embedded web view. CodeMirror already does multiple cursors and code folding, which the partner uses every day. This plan only decides where that editor plugs in and how it talks to the core; it doesn't build it.
 
-Rough size: about 6–9 weeks of focused agent work for the core (steps 0–5) before any GTK work. Codex does most of the implementing and Claude reviews, because most of the files involved are shared and risky.
+Rough size: about 7–10 weeks of focused agent work for the core (steps 0–5) before any GTK work. Codex does most of the implementing and Claude reviews, because most of the files involved are shared and risky.
 
 ---
 
@@ -64,7 +64,7 @@ So step 0 is a small ARCHITECT change: `scripts/build.sh` (:520-521) and `apps/h
 3. `forge_qml` and `forge_gtk` never import each other.
 4. Core objects aren't QObjects or GObjects. Frontends subscribe to core `Event`s.
 
-**Shared ARCHITECT modules stay where they are.** `huginn_build`, `huginn_godot`, `huginn_godot_link`, `huginn_godot_scene`, `huginn_code_game`, `huginn_vcs` and `huginn_ai` are imported by Games, Godot Manager and the shell's game tester too (AGENTS §4). The core imports their pure top halves. Step 2 moves each module-level `from PySide6 …` into the Qt class's own section, the way `huginn_godot_link` and `huginn_shader_preview` already do (audit §b). Moving these modules into `forge_core` is a later decision (open question 3).
+**The Godot modules Games also uses move into `forge_core`** (the human's answer to question 3). That means `huginn_build`, `huginn_godot`, `huginn_godot_link`, `huginn_godot_scene` and `huginn_code_game`, which Games and Godot Manager also import (AGENTS §4). Each move is one commit: the module moves, its Qt part goes to `forge_qml` (or stays with its Qt-only user), and every importer (`huginn_gametesting` for Games, `huginn_app.py` for Godot Manager and Forge, `huginn_budgets`, Forge's own files, and the tests that import them: `game_testing_test`, `godot_manager_test`, `ship_test`, `signin_test`, `included_test`, `tools_directory_update_test` and the `code_*` suites) changes in the same commit. Then `ci-smoke.py` with no arguments shows that Games and the rest still load. `huginn_vcs` and `huginn_ai` stay where they are for now: the core imports their pure top halves.
 
 ## 2. The loop and events (the seam everything hangs on)
 
@@ -92,7 +92,7 @@ What this replaces in today's code:
 
 **Threads.** Work that blocks (Git, file search, downloads) keeps using `threading.Thread`, and reports back only through `loop.post`. An audit item still open is that 32 `subprocess` calls in huginn_code.py aren't checked for running on the UI thread (audit §g, risk 7). Step 4 lists them, and moves any that block the UI thread onto a thread. GTK would freeze in the same places Qt does.
 
-**Windows.** Codex's Windows package for the partner runs the *QML* Forge. `QtLoop` works on Windows, but `HeadlessLoop`'s `watch_fd` on pipes doesn't (Windows `selectors` only takes sockets). `Process` therefore reads pipes on a small reader thread on Windows and posts lines back. One code path, decided in `process.py`, with a test on both.
+**Linux only.** The human's answer to question 4: Linux is the target. Core code may use Linux and Unix APIs freely (`fork`, `setsid`, `pwd`/`grp`, `/proc`, Linux paths). If Windows comes back one day, with Sunna OS and Qt/QML, clean-up is expected and accepted.
 
 ## 3. Moving out of the god object
 
@@ -190,7 +190,7 @@ Forge's keybindings are mapped onto CodeMirror commands in the page's keymap, ge
 
 **The bundle.**
 - CodeMirror 6 (MIT) and the few `@codemirror/*` packages needed, built once with esbuild into one JS file and one CSS file.
-- Stored as `apps/data/forge_editor/` (ARCHITECT), together with `package.json`, the lock file, a `build.sh` that rebuilds it, and the licences, in the way `apps/data/grammars/` keeps VS Code's.
+- Checked in as `apps/forge_gtk/vendor/codemirror/` (the human's answer to question 5). The built `*.js` sits beside its source (`package.json`, the lock file, `src/`). A `README.md` there gives the version, the build command, the SHA-256 of each built file and the MIT licence text. AGENTS.md lists the bundle as an exception: it is updated only through the documented build command, never by hand.
 - No Node at install time.
 - The look follows `tokens/tokens.json` through CSS variables set by Python at load.
 
@@ -209,14 +209,14 @@ The baseline failures are recorded per AGENTS §8.11.
 
 | Step | What | Who | Gate added | Rough size |
 |---|---|---|---|---|
-| **0** | Codex's debugger fixes and attach UI land first (in progress; huginn_debug.py and huginn_code.py change under them, so the split waits). build.sh and Software Update install the three packages. Empty `forge_core/` with `loop.py` and `loop_headless.py`, and the import-rule test | Codex implements; Claude reviews (ARCHITECT files) | `forge_core_imports_test` (rules 1–3) | 0.5 week after Codex's work |
+| **0** | Codex's debugger fixes and attach UI land first (huginn_debug.py and huginn_code.py change under them, so the split waits). build.sh and Software Update install the three packages, in a commit of its own, verified with a fresh image build. Empty `forge_core/` with `loop.py` and `loop_headless.py`, and the import-rule test | Codex implements; Claude reviews (ARCHITECT files) | `forge_core_imports_test` (rules 1–3) | 1.5 weeks after Codex's work (about a week of it is the build check) |
 | **1** | Split `huginn_code.py` into `forge_qml/` modules by section, with no logic change. `huginn_code.py` becomes a shim keeping every public name (the 42 `code_*` tests and `huginn_app.py:316-322, 438` import it) | Codex (mechanical); Claude reviews the shim | `code_names_test`: every name tests and huginn_app use still resolves | 1–1.5 weeks |
 | **2** | `forge_core.process` and the ports of `LspClient`, `DapClient`/`Debugger`, `Builder`, `Kernel` and `StudioSetup`. Guard the module-level Qt imports in huginn_build, huginn_godot, huginn_notebook, huginn_code_ai, huginn_code_game and huginn_code_studio. The Qt adapters wrap the core clients | Codex; Claude reviews the guards (Games imports huginn_code_game) | Core tests for each client on `HeadlessLoop`, against stand-ins **and** a real Godot 4.8 editor (the reality-check harness) | 2 weeks |
 | **3** | Sections 1–7 of §3 move into `Workspace`; `Code` becomes a façade for them. Command registry and settings become data. About 22 tests gain a core version (audit §f) | Codex, one section per commit; Claude reviews sections 4–6 | Each section's core test | 2–3 weeks |
 | **4** | `Document` without `qdoc`. `editor_api.TextSurface`, and `forge_qml.qt_editor` implementing it on QTextDocument (today's `_doc_edit`, `CodeStyler`, `u16`). Versioned `apply_edits`. The subprocess-on-UI-thread list from §2 | Claude designs the contract; Codex implements; Claude reviews (highest regression risk: undo blocks, lost edits) | A stand-in-surface test of the edit/version protocol, and a lost-edit race test (backlog 108) | 1.5–2 weeks |
 | **5** | Readiness for GTK, not GTK itself: a headless core smoke test (open the sample Godot project, complete, hover, breakpoint, run, all with no Qt), and the CI wiring for it | Codex; Claude reviews | `forge_core_smoke` in CI | 0.5 week |
 
-**Total: about 6–9 weeks** for steps 0–5. Steps 2 and 3 can overlap once step 1 lands, if two agents take disjoint sections. The audit's phases 1–4 estimate was 5.5–9 weeks; this adds the package step and the headless smoke test.
+**Total: about 7–10 weeks** for steps 0–5. Steps 2 and 3 can overlap once step 1 lands, if two agents take disjoint sections. The audit's phases 1–4 estimate was 5.5–9 weeks; this adds the package step, its build check and the headless smoke test.
 
 The **GTK frontend** (window, tree, tabs, the CodeMirror surface, debug and build panels, VTE terminal, Git panel, palette, portal file choosers, single instance) is the next plan, written after this one is approved and step 4 has landed. From the reality-check estimate for Path B it is about 5–8 weeks.
 
@@ -229,13 +229,18 @@ The **GTK frontend** (window, tree, tabs, the CodeMirror surface, debug and buil
 5. **New dependencies.** The core adds none. The GTK step will need `gir1.2-gtk-4.0`, `gir1.2-adw-1`, `gir1.2-webkit-6.0`, `gir1.2-vte-3.91` and the CodeMirror bundle. The exact package names on Ubuntu 24.04 and 26.04 are not checked. They need ARCHITECT approval and a package check before step 5's successor.
 6. **WebKit cost.** Memory and start-up time with one web view per tab versus one shared view are unmeasured. The GTK plan should start with a one-day spike measuring both on a 5,000-line GDScript file.
 
-## 7. Questions for the human, before step 0
+## 7. The human's answers (2026-12-15)
 
-1. **Approve real packages** (`apps/forge_core/` and the others, with build.sh and Software Update taught to copy them), rather than flat prefixed files?
-2. **Shim lifetime.** Keep `huginn_code.py` as a shim until the QML frontend is retired, so the old tests and `huginn_app.py` keep working?
-3. **Shared Godot modules.** Leave `huginn_build`, `huginn_godot*` and `huginn_code_game` where they are, with guarded imports (this plan)? Or move them into `forge_core` and have Games import them from there?
-4. **Windows.** The partner's Windows build is QML Forge. Should `forge_core` keep working on Windows as a rule, with a CI job, or only on a best-effort basis? The GTK frontend's target is Ubuntu (.deb).
-5. **CodeMirror bundle.** Check in the built bundle with its build script and lock file (this plan), or build it in CI?
+1. **Real packages: yes.** The build.sh and Software Update change that copies the package folders comes first, as a commit of its own. It is verified with a fresh Linux image build before the core split begins. That adds about a week to step 0.
+2. **`huginn_code.py` stays as a forwarder** until the QML Forge retires. It holds no logic, only re-exports. Functions change in `forge_core` or `forge_qml`, never in the forwarder. A test checks that it contains nothing but imports and re-exports.
+3. **The Godot modules Games uses move into `forge_core`.** Games' imports change in the same commit, with a test that Games loads afterwards (§1).
+4. **The core on Windows: not a rule.** Linux is the target; see §2.
+5. **The CodeMirror bundle is checked in**, at `apps/forge_gtk/vendor/codemirror/`, with its README and source, and the AGENTS.md exception (§4).
+
+Also decided:
+- Windows is deferred until Sunna OS reintegration resumes. The QML frontend stays frozen but not deleted, so that path stays open.
+- Partner testing uses WSLg, a Linux VM or a Linux machine.
+- Packaging is a .deb first with an AppImage fallback, Linux only.
 
 ## 8. Parallel read-only research (ChatGPT Deep Research)
 
