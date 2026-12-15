@@ -17,6 +17,7 @@ with TemporaryDirectory() as tmp:
     from PySide6.QtCore import QProcess, QUrl
     from PySide6.QtQml import QQmlComponent, QQmlEngine
     import huginn_code as code
+    from forge_qml import code_servers
 
     app = QGuiApplication([])
     first, second = Path(tmp) / "first", Path(tmp) / "second"
@@ -27,7 +28,7 @@ with TemporaryDirectory() as tmp:
         (root / "main.gd").write_text("extends Node\n")
     link = Path(tmp) / "alias"
     link.symlink_to(first, target_is_directory=True)
-    with patch.object(code, "which", return_value="/fake/server"), patch.object(code, "LspClient") as server, \
+    with patch.object(code_servers, "which", return_value="/fake/server"), patch.object(code_servers, "LspClient") as server, \
             patch("huginn_lsp_tcp.port_open", return_value=True), patch("huginn_lsp_tcp.listener_mine", return_value=True):
         server.side_effect = lambda argv, root, lang, parent: MagicMock(root=root)
         backend = code.Code(target=str(first))
