@@ -7,7 +7,7 @@ import threading
 from .loop import Event, Loop
 
 CHUNK_BYTES = 64 * 1024
-EXIT_POLL_MS = 25
+FALLBACK_POLL_MS = 25
 INHERITED_PIPE_MS = 500
 REAP_TIMEOUT_SECONDS = 0.1
 
@@ -35,7 +35,8 @@ class Process:
         self._closing = False
         self._deadline = None
         self._drain = None
-        self._poll = None
+        self._exit_watch = None
+        self._pidfd = None
 
     @property
     def pid(self):
@@ -55,8 +56,15 @@ class Process:
                 os.set_blocking(fd, False)
                 self._readers[name] = self.loop.watch_fd(fd, lambda stream=name: self._read(stream))
             # EOF alone is insufficient. A helper can close both outputs and carry on running.
-            self._poll = self.loop.every(EXIT_POLL_MS, self._check_exit)
+            try:
+                self._pidfd = os.pidfd_open(child.pid)
+            except (AttributeError, OSError):
+                # Older kernels or restricted environments may not provide pidfds.
+                self._exit_watch = self.loop.every(FALLBACK_POLL_MS, self._check_exit)
+            else:
+                self._exit_watch = self.loop.watch_fd(self._pidfd, self._check_exit)
         except Exception:
+            self._stop_watching_exit()
             for watch in self._readers.values():
                 watch.cancel()
             child.kill()
@@ -149,19 +157,28 @@ class Process:
             self._close_output(name)
         self._check_exit()
 
+    def _stop_watching_exit(self):
+        if self._exit_watch is not None:
+            self._exit_watch.cancel()
+            self._exit_watch = None
+        if self._pidfd is not None:
+            os.close(self._pidfd)
+            self._pidfd = None
+
     def _check_exit(self):
         if self.returncode is not None:
             return
         code = self._child.poll()  # Popen owns waitpid(WNOHANG) and caches the decoded status.
         if code is None:
             return
+        # An exited pidfd stays readable, including while we drain the last pipe bytes.
+        self._stop_watching_exit()
         self._discard_input()
         if self._readers:
             if self._drain is None:
                 self._drain = self.loop.later(INHERITED_PIPE_MS, self._end_drain)
             return
         self.returncode = code
-        self._poll.cancel()
         if self._deadline:
             self._deadline.cancel()
         if self._drain:
@@ -174,7 +191,8 @@ class Process:
         if child is None or self.returncode is not None:
             return
         self.kill(group=True)
-        for handle in (self._deadline, self._drain, self._poll):
+        self._stop_watching_exit()
+        for handle in (self._deadline, self._drain):
             if handle:
                 handle.cancel()
         self._discard_input()
