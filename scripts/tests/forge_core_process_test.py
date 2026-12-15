@@ -95,7 +95,16 @@ sys.exit(17)
         assert drive(lambda: p.returncode is not None, TIMEOUT)
         assert p.returncode == -signal.SIGKILL
         status = Path(f"/proc/{child}/stat")
-        assert drive(lambda: not status.exists() or status.read_text().split()[2] == "Z", TIMEOUT)
+
+        def child_exited():
+            # The runner can reap the child between opening its proc file and
+            # reading it. Linux reports ENOENT on open or ESRCH on read.
+            try:
+                return status.read_text().split()[2] == "Z"
+            except (FileNotFoundError, ProcessLookupError):
+                return True
+
+        assert drive(child_exited, TIMEOUT)
     finally:
         p.kill(group=True)
 
