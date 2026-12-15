@@ -219,3 +219,9 @@ forge_core_clone_test
 code_optional_qt_test
 forge_core_godot_launch_test
 forge_core_godot_objects_test
+forge_core_settings_test
+forge_core_git_test
+forge_core_project_test
+forge_core_run_test
+forge_core_languages_test
+forge_core_debug_commands_test
