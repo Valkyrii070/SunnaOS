@@ -21,15 +21,16 @@ import subprocess
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import Property, QObject, QProcess, QProcessEnvironment, Signal, Slot
+from PySide6.QtCore import Property, QObject, Signal, Slot
 
+from forge_core import clone as git_clone
+from forge_qml.qt_loop import QtLoop
 import huginn_budgets as hbud
 from forge_core import build as hb
 import huginn_remote_deck as rd
 
 URL = re.compile(r"^(?:https?://[^\s/]+/\S+|ssh://\S+|git://\S+|file:///\S+|[\w.-]+@[\w.-]+:\S+)$")
-AUTH = re.compile(r"Authentication failed|could not read Username|terminal prompts disabled|Permission denied \(publickey|Host key verification failed|"
-                  r"HTTP Basic: Access denied|returned error: 40[13]", re.I)
+AUTH = git_clone.AUTH
 LFS_TYPES = ("png", "jpg", "jpeg", "psd", "kra", "exr", "hdr", "tga", "webp", "wav", "ogg", "mp3", "flac", "glb", "gltf.bin", "fbx", "blend", "obj",
              "ttf", "otf", "mp4", "webm", "ogv")
 STEPS = ("engine", "git", "project", "deck", "budget")
@@ -177,6 +178,7 @@ class StudioSetup(QObject):
 
     def __init__(self, code, parent=None):
         super().__init__(parent)
+        self._loop = QtLoop(self)
         self._code = code
         self._found = {}                                    # what's here (looked for on a worker): godot, unreal, git name/email, lfs
         self._looking = False
@@ -358,40 +360,28 @@ class StudioSetup(QObject):
             base.mkdir(parents=True, exist_ok=True)
         except OSError as e:
             return f"Couldn't make {short(base)}: {e.strerror or e}"
-        proc = QProcess(self)
-        env = QProcessEnvironment.systemEnvironment()
-        env.insert("GIT_TERMINAL_PROMPT", "0")              # (a sign-in can't be typed here: the terminal does that)
-        env.insert("GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new")
-        proc.setProcessEnvironment(env)
-        proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        proc = git_clone.CloneProcess(self._loop)
+        self.destroyed.connect(proc.dispose)
         self._proc, self._clone = proc, {"url": url, "dest": str(dest), "progress": 0, "text": f"Cloning into {short(dest)}…", "failed": False, "auth": False, "out": ""}
-        proc.readyRead.connect(lambda: self._clone_read(proc))
-        proc.finished.connect(lambda code, _s: self._cloned(proc, code))
-        proc.errorOccurred.connect(lambda err: self._cloned(proc, 127) if err == QProcess.ProcessError.FailedToStart else None)
-        proc.start("git", ["clone", "--progress", url, str(dest)])
+        proc.progress.connect(self._progress)
+        proc.finished.connect(lambda code: self._cloned(proc, code))
+        try:
+            proc.clone(url, dest)
+        except OSError:
+            self._cloned(proc, 127)
+            return ""
         self.changed.emit()
         return ""
 
-    def _clone_read(self, proc) -> None:
-        if proc is not self._proc:
-            return
-        chunk = bytes(proc.readAll()).decode(errors="replace")
-        self._clone["out"] = (self._clone.get("out", "") + chunk)[-6000:]
-        got = re.findall(r"(Receiving objects|Resolving deltas|Filtering content|Updating files):\s+(\d+)%", chunk)
-        if got:
-            stage, pct = got[-1]
-            weight = {"Receiving objects": (0, 0.7), "Resolving deltas": (0.7, 0.1), "Filtering content": (0.8, 0.15), "Updating files": (0.95, 0.05)}[stage]
-            self._clone["progress"] = int(100 * (weight[0] + weight[1] * int(pct) / 100))
-            self._clone["text"] = {"Receiving objects": "Downloading", "Resolving deltas": "Unpacking", "Filtering content": "Fetching the large files (Git LFS)",
-                                   "Updating files": "Writing the files"}[stage] + f"… {self._clone['progress']}%"
-            self.changed.emit()
+    def _progress(self, label, percent):
+        self._clone.update(progress=percent, text=f"{label}… {percent}%")
+        self.changed.emit()
 
     def _cloned(self, proc, code: int) -> None:
         if proc is not self._proc:
             return
         self._proc = None
-        proc.deleteLater()
-        out = self._clone.get("out", "")
+        out = self._clone["out"] = proc.output
         dest = Path(self._clone["dest"])
         if code != 0:
             auth = bool(AUTH.search(out))
@@ -409,7 +399,7 @@ class StudioSetup(QObject):
     @Slot()
     def cancelClone(self) -> None:
         if self._proc is not None:
-            self._proc.kill()
+            self._proc.cancel()
 
     @Slot()
     def cloneInTerminal(self) -> None:
