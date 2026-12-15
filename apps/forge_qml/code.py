@@ -1,6 +1,5 @@
 """The Qt-facing Code object, signals, properties and lifetime."""
 import os
-import threading
 from pathlib import Path
 from PySide6.QtCore import Property, QFileSystemWatcher, QObject, QTimer, Signal
 from forge_core import build as hb
@@ -80,18 +79,11 @@ class Code(
         self._back.connect(lambda fn: fn())
         self._lang_done.connect(self._language_added)
         self._tools_done.connect(self._tools_added)
-        self._shell_class, self._settings, self._trash = shell_class, settings, trash
-        self._workspace = Workspace(QtLoop(self), demo, normalize_key)
-        self._launch_list = []
-        self._results, self._searching, self._query = [], False, ""
-        self._searched = {}                                      # {a file the search found: its stamp then, or None if it was changing}
-        self._asked = ()
-        self._rep = {"phase": "", "done": 0, "total": 0, "name": ""}      # Replace All: "looking", then (once agreed to) "working"
-        self._rep_plan, self._rep_thread, self._rep_stop, self._rep_told = None, None, threading.Event(), None
+        self._shell_class, self._settings = shell_class, settings
+        self._workspace = Workspace(QtLoop(self), demo, normalize_key, load_state=False)
         self._servers, self._server_note = {}, {}
         self._lsp_trust_wait = None
         self._terms, self._term_at, self._busy = [], 0, ""    # the terminals below (tabs), and which is in front
-        self._results_title = ""
         self._remote_poll = QTimer(self, interval=1000)
         self._remote_poll.timeout.connect(self._remote_check)
         self._box, self._box_cfg, self._box_tries, self._home_there = None, None, 0, {}
@@ -131,9 +123,7 @@ class Code(
         self._project = hca.ProjectAI(self)                      # Huginn AI across the project (the AI panel)
         self._workspace._vcs_done.connect(self._vcs_done.emit)
         self._workspace.vcsChanged.connect(self.vcsChanged.emit)
-        self._workspace._build_tree = self._build_tree
         self._workspace.reload = self.reload
-        self._workspace.remove = self.remove
         self._workspace.save = self.save
         self.changed.connect(self._tabs_stale)              # (and after: for anything that announces it without _changed)
         self.changed.connect(self.vcsChanged)
@@ -166,10 +156,11 @@ class Code(
         workspace.said.connect(self.said.emit)
         workspace.keysChanged.connect(self.keysChanged.emit)
         workspace.refreshRequested.connect(self._soon.start)
-        workspace.projectRequested.connect(self._read_project)
-        workspace.fileRequested.connect(self.openFile)
+        self._connect_project(workspace, trash)
         workspace.breakpoints = self._dbg.all_breakpoints
         workspace.debug_settings = self._dbg.saved
+        # Load only once the controllers and error listeners are connected.
+        workspace._load_state()
         if demo:
             self._demo_fill()
         elif target:
@@ -308,8 +299,7 @@ class Code(
     minimap = Property(bool, lambda self: self._minimap, notify=changed)
     resultsTitle = Property(str, lambda self: self._results_title, notify=searchDone)
     def _get_folders(self) -> list:
-        names = self._root_names()
-        return [{"path": str(r), "name": n, "active": r == self._root} for n, r in names.items()] if len(self._roots) > 1 else []
+        return self._workspace._get_folders()
     folders = Property("QVariantList", _get_folders, notify=changed)
     workspaceFile = Property(str, lambda self: self._space_file, notify=changed)
     def _get_remote(self) -> dict:

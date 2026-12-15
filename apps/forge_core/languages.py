@@ -1,5 +1,6 @@
 """Shared language catalog, including grammars contributed by extensions."""
 import os
+import re
 from pathlib import Path
 
 import huginn_code_more as more
@@ -95,3 +96,64 @@ def grammar_languages(reg) -> None:
         ends = tuple(dict.fromkeys([e.lower() for e in row["extensions"] if isinstance(e, str)] + [f for f in row["filenames"] if isinstance(f, str)]))
         LANGS[name] = (ends, line, block, "", lid, [])
         GRAMMAR_LANGS.add(name)
+
+
+SHEBANG = {"python": "Python", "bash": "Shell", "sh": "Shell", "zsh": "Shell", "node": "JavaScript", "godot": "GDScript"}
+
+
+def language_of(path: str, head: str = "") -> str:
+    return (vsc.associated(path, ASSOCIATIONS) if ASSOCIATIONS else "") or _language_of(path, head)
+
+
+def _language_of(path: str, head: str = "") -> str:
+    name = Path(path).name
+    suffix = Path(path).suffix.lower()
+    for lang, (ends, *_rest) in LANGS.items():
+        if lang == "Text":                                    # (last: a language a grammar brought, as .tex or .log, comes first)
+            continue
+        if name in ends or (suffix and suffix in ends) or (name.startswith(".") and name in ends):
+            return "C++" if lang == "C" and suffix == ".h" and cpp_header(path, head) else lang
+    if name in LANGS["Text"][0] or suffix in LANGS["Text"][0]:
+        return "Text"
+    if head.startswith("#!"):
+        first = head.split("\n", 1)[0]
+        for word, lang in SHEBANG.items():
+            if re.search(rf"\b{word}[0-9.]*\b", first):
+                return lang
+    return "Text"
+
+
+CPP_MARKS = re.compile(r"^\s*(class|namespace|template)\b|\b(UCLASS|USTRUCT|UENUM|UINTERFACE|GENERATED_BODY|constexpr|nullptr|public:|private:|protected:)|#include\s*<[a-z_]+>|std::|::", re.M)
+
+
+def cpp_header(path: str, head: str = "") -> bool:
+    """A .h file is C until it shows otherwise: C++ words in what's read of it, or a .cpp of the same name beside it
+    (or in the Private/ folder Unreal keeps its sources in)."""
+    if head and CPP_MARKS.search(head):
+        return True
+    p = Path(path)
+    try:
+        beside = [p.parent, p.parent.parent / "Private", p.parent.parent / "src", p.parent.parent / "Source"]
+        return any((d / (p.stem + ext)).is_file() for d in beside for ext in (".cpp", ".cc", ".cxx"))
+    except OSError:
+        return False
+
+
+def fuzzy(query: str, text: str) -> int:
+    """A score for `query` as a subsequence of `text` (higher is better), or -1 when it isn't one."""
+    q, t = query.lower(), text.lower()
+    if not q:
+        return 0
+    base = t.rsplit("/", 1)[-1]
+    score, at, last = 0, 0, -2
+    for ch in q:
+        found = t.find(ch, at)
+        if found < 0:
+            return -1
+        score += 6 if found == last + 1 else 1
+        if found == 0 or t[found - 1] in "/_-. ":
+            score += 4
+        last, at = found, found + 1
+    if q in base:
+        score += 25 + (15 if base.startswith(q) else 0)
+    return score - len(t) // 12

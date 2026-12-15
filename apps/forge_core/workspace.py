@@ -1,4 +1,9 @@
 """The editor session shared by Forge frontends."""
+import threading
+
+from .folders import FoldersMixin
+from .project import ProjectMixin
+from .search import SearchMixin
 from .commands import BY_ID
 from .git import GitMixin
 from .git_data import VCS_EMPTY
@@ -9,11 +14,11 @@ from .loop import Event, Loop
 from .settings import SettingsMixin
 
 
-class Workspace(SettingsMixin, GitMixin, HistoryMixin, VersionControlMixin):
+class Workspace(SettingsMixin, GitMixin, HistoryMixin, VersionControlMixin, ProjectMixin, FoldersMixin, SearchMixin):
     def git_async(self, operation, *args, callback):
         return git_async(self, operation, *args, callback=callback)
 
-    def __init__(self, loop: Loop, demo=False, normalize_key=str):
+    def __init__(self, loop: Loop, demo=False, normalize_key=str, *, load_state=True):
         self.loop = loop
         self._demo = demo
         self.normalize_key = normalize_key
@@ -21,7 +26,6 @@ class Workspace(SettingsMixin, GitMixin, HistoryMixin, VersionControlMixin):
         self.said = Event()
         self.keysChanged = Event()
         self.refreshRequested = Event()
-        self.projectRequested = Event()
         self.fileRequested = Event()
         self.commandRequested = Event()
         # Debugger state is supplied by the attached debugger when one is present.
@@ -40,7 +44,60 @@ class Workspace(SettingsMixin, GitMixin, HistoryMixin, VersionControlMixin):
         self._vcs_done = Event()
         self._vcs_done.connect(self._vcs_after)
         self.vcsChanged = Event()
-        self._load_state()
+        self._launch_list = []
+        self._results, self._searching, self._query = [], False, ""
+        self._searched = {}                                      # {a file the search found: its stamp then, or None if it was changing}
+        self._asked = ()
+        self._rep = {"phase": "", "done": 0, "total": 0, "name": ""}      # Replace All: "looking", then (once agreed to) "working"
+        self._rep_plan, self._rep_thread, self._rep_stop, self._rep_told = None, None, threading.Event(), None
+        self._results_title = ""
+        self.treeChanged = Event()
+        self.searchDone = Event()
+        self.replaceChanged = Event()
+        self.replaceReady = Event()
+        self.replaceDone = Event()
+        self.studioChanged = Event()
+        self.studioRefresh = Event()
+        self.restoreDebug = Event()
+        self.containerRequested = Event()
+        self.containerClosed = Event()
+        self.restoreTabs = Event()
+        self.fileClosing = Event()
+        self.fileOpened = Event()
+        self.configChanged = Event()
+        self.closing = Event()
+        self.notebookClosed = Event()
+        self.serversClosed = Event()
+        self.pathsChanged = Event()
+        self.checkWatches = Event()
+        self.rootChanged = Event()
+        self._trash = None
+        self._space = {}
+        if load_state:
+            self._load_state()
+
+    def running(self):
+        return False
+
+    def relocated(self, src, dst):
+        return 0, 0
+
+    def openFile(self, path, focus=True, line=-1, col=0):
+        self.fileRequested.emit(path, focus, line, col)
+
+    def select(self, index):
+        self._at = index
+
+    def close(self, index, force):
+        del self._docs[index]
+        self._at = min(self._at, len(self._docs) - 1)
+
+    def _edit_text(self, index, edits):
+        doc = self._docs[index]
+        for start, end, text in sorted(edits, reverse=True):
+            doc.text = doc.text[:start] + text + doc.text[end:]
+        doc.version += 1
+        self._changed()
 
     # The document controller supplies these operations when the workspace has live tabs.
     def save(self, index, ask):
@@ -48,15 +105,6 @@ class Workspace(SettingsMixin, GitMixin, HistoryMixin, VersionControlMixin):
 
     def reload(self, index):
         self.fileRequested.emit(self._docs[index].path, True)
-
-    def remove(self, path):
-        return "No trash service is attached."
-
-    def remove_async(self, path, callback):
-        self.loop.post(lambda: callback("No trash service is attached."))
-
-    def _build_tree(self):
-        self.refreshRequested.emit()
 
     def _changed(self):
         self.changed.emit()

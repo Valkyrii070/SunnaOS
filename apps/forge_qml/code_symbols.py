@@ -9,7 +9,7 @@ import huginn_code_more as more
 
 from .code_languages import language_of, rank_symbols
 from .code_document import Doc
-from .code_search_files import list_files
+from forge_core.search_files import list_files
 
 
 class SymbolsMixin:

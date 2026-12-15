@@ -3,32 +3,18 @@ import os
 import shlex
 from pathlib import Path
 from PySide6.QtCore import Slot
-import huginn_code_more as more
 import huginn_debug as hd
 import huginn_vscode as vsc
 
-from .code_languages import LANGS
 
 
 class LaunchMixin:
     # ---------------------------------------------------------------- what Visual Studio Code left in the project
     def _read_project(self) -> None:
-        """.vscode/settings.json (a .code-workspace file's settings under it), the project's snippets and its debug
-        configurations. Read when the folder opens and again when one of those files is saved."""
-        root = self._root
-        self._proj = dict(getattr(self, "_space", None) or {}, **vsc.settings(root)) if root else {}
-        self._apply_settings()
-        more.EXTRA_SNIPPETS.clear()
-        for layer in (self._ext_data()["snippets"], self._state.get("snippets") if isinstance(self._state.get("snippets"), dict) else {}, vsc.project_snippets(root, LANGS) if root else {}):
-            for lang, rows in layer.items():
-                if isinstance(rows, dict):
-                    more.EXTRA_SNIPPETS.setdefault(lang, {}).update({k: tuple(v) for k, v in rows.items() if isinstance(v, (list, tuple)) and len(v) == 2})
-        self._launch_list = vsc.launches(root, self._vs_vars()) if root else []
-        self._files_cache = None
+        return self._workspace._read_project()
 
     def _vs_vars(self) -> dict:
-        d = self._docs[self._at] if 0 <= self._at < len(self._docs) else None
-        return vsc.variables(self._root or Path.home(), d.path if d else "", 0)
+        return self._workspace._vs_vars()
 
 
     @Slot(str)

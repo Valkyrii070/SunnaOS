@@ -9,7 +9,7 @@ import huginn_code_more as more
 
 from .code_document import Doc
 from .code_expressions import lsp_edit_ok
-from .code_search_files import search_files
+from forge_core.search_files import search_files
 
 
 class EditsMixin:

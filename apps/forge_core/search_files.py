@@ -10,8 +10,9 @@ import huginn_code_more as more
 import huginn_store
 import huginn_vscode as vsc
 
-from .code_languages import HEAVY, LIST_LIMIT
-from .code_document import Doc
+from .background import background
+from .languages import HEAVY, LIST_LIMIT
+from .file_content import FileContent
 from forge_core.git_data import git
 
 
@@ -33,6 +34,14 @@ def list_files(root: Path) -> list:
             if len(found) >= LIST_LIMIT:
                 return found
     return found
+
+
+def list_files_async(loop, root, callback):
+    background(loop, lambda: list_files(root), callback)
+
+
+def search_files_async(loop, root, query, case, regex, word, callback, **options):
+    background(loop, lambda: search_files(root, query, case, regex, word, **options), callback)
 
 
 def _braces(p: str) -> list:
@@ -212,7 +221,7 @@ def replace_in_file(path: str, stamp: tuple, edits_of, write: bool) -> int:
     same()
     if os.lstat(path).st_nlink > 1:
         raise LeftAlone("It's a hard link: the same file under another name too. Open it to change it.")
-    d = Doc(path)
+    d = FileContent(path)
     d.load()
     if d.binary or d.read_only:
         raise LeftAlone(d.why)

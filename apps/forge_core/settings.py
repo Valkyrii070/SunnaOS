@@ -120,7 +120,7 @@ class SettingsMixin:
         self._ext = None
         self._tm = None                                       # (their grammars too)
         self._apply_settings()
-        self.projectRequested.emit()
+        self._read_project()
         self.keysChanged.emit()
         self._changed()
 
@@ -184,7 +184,7 @@ class SettingsMixin:
         self._state["snippets"] = {lang: {k: list(v) for k, v in rows.items()} for lang, rows in got["snippets"].items()}
         count = sum(len(rows) for rows in got["snippets"].values())
         self._apply_settings()
-        self.projectRequested.emit()
+        self._read_project()
         self._keep()
         self.keysChanged.emit()
         self._changed()
@@ -302,3 +302,12 @@ class SettingsMixin:
                 "brackets": bool(self.setting("editor.bracketPairColorization.enabled")), "lens": bool(self.setting("editor.codeLens")), "grammars": f"on{getattr(self, '_tm_gen', 0)}" if self.setting("huginn.editor.grammars") else "", "ligatures": bool(self.setting("editor.fontLigatures")), "semantic": bool(self.setting("editor.semanticHighlighting.enabled")), "rulers": self.setting("editor.rulers"),
                 "autoSave": self.setting("files.autoSave"), "history": bool(self.setting("huginn.localHistory")),
                 "keymap": self.setting("huginn.keymap"), "zenNoNumbers": bool(self.setting("zenMode.hideLineNumbers"))}
+
+    def toggle_minimap(self):
+        self.setMinimap(not self._minimap)
+
+    def toggle_wrap(self):
+        self.setWrap(not self._wrap)
+
+    def change_size(self, delta):
+        self.setSize(self._size + delta)
