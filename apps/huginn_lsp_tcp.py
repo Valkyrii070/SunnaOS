@@ -100,12 +100,17 @@ def listener_is(port: int, pid: int) -> bool:
     return False
 
 
-def _die_with_parent() -> None:
+def _die_with_parent(bridge_pid: int) -> None:
+    # The child inherits the bridge's Python signal handler until exec.
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
     try:                                                     # (PR_SET_PDEATHSIG: if this bridge is killed, so is the helper)
         import ctypes
         ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGTERM)
     except (OSError, AttributeError):
         pass
+    # The bridge can die between fork and prctl, before the kernel starts watching it.
+    if os.getppid() != bridge_pid:
+        os._exit(1)
 
 
 def start(port: int, cmd: list, wait: float = 300):
@@ -117,7 +122,9 @@ def start(port: int, cmd: list, wait: float = 300):
     except OSError:
         log = subprocess.DEVNULL
     try:
-        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, preexec_fn=_die_with_parent)
+        bridge_pid = os.getpid()
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
+                                preexec_fn=lambda: _die_with_parent(bridge_pid))
     except OSError as e:
         print(f"the helper didn't start ({e})", file=sys.stderr)
         return None, False
