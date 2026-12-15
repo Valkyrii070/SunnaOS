@@ -25,6 +25,8 @@ import signal
 import time
 from pathlib import Path
 
+from forge_core import APPS_DIR
+
 from PySide6.QtCore import QAbstractListModel, QByteArray, QModelIndex, QObject, QProcess, QProcessEnvironment, Qt, QTimer, Property, Signal, Slot
 
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "huginn" / "code-build.json"
@@ -352,7 +354,7 @@ def tasks(root: Path, cfg: dict = None, known: dict = None) -> list:
     # Windows builds, tested through Proton (huginn_protontest.py): Godot's Windows presets (exported first when they
     # haven't been), Unreal's staged and packaged builds, .exe files in the build folders
     import huginn_protontest
-    tester = f"python3 {q(str(Path(__file__).resolve().parent / 'huginn_protontest.py'))}"
+    tester = f"python3 {q(str(APPS_DIR / 'huginn_protontest.py'))}"
     first = ""
     for b in huginn_protontest.windows_builds(root)[:6]:
         rel = os.path.relpath(b["exe"], root) if b["exe"].startswith(str(root)) else b["exe"]
@@ -365,7 +367,7 @@ def tasks(root: Path, cfg: dict = None, known: dict = None) -> list:
                 out.append(_task(f"proton:{rel}", f"Export and Test in Proton: {b['name']}", f"{export} && {tester} run {q(b['exe'])}", "run",
                                  f"exports {rel}, then runs it through Proton"))
     # the same builds, and the game from its engine, as a Steam Deck shows them (huginn_deck.py)
-    deck = f"python3 {q(str(Path(__file__).resolve().parent / 'huginn_deck.py'))} run"
+    deck = f"python3 {q(str(APPS_DIR / 'huginn_deck.py'))} run"
     for b in [b for b in huginn_protontest.windows_builds(root)[:6] if b["ready"]]:
         rel = os.path.relpath(b["exe"], root) if b["exe"].startswith(str(root)) else b["exe"]
         out.append(_task(f"deck:{rel}", f"Run as a Steam Deck: {b['name']}", f"{deck} {q(b['exe'])}", "run", f"{rel} through Proton, at 1280×800 and 60 a second"))
@@ -388,7 +390,7 @@ def tasks(root: Path, cfg: dict = None, known: dict = None) -> list:
     shipcfg = huginn_ship.load_project(root)
     has = {k: bool((shipcfg.get(k) or {}).get("project" if k == "itch" else "app")) for k in ("itch", "steam")}
     if has["itch"] or has["steam"] or engine or first:
-        shipper = f"python3 {q(str(Path(__file__).resolve().parent / 'huginn_ship.py'))} push ."
+        shipper = f"python3 {q(str(APPS_DIR / 'huginn_ship.py'))} push ."
         if has["itch"]:
             out.append(_task("ship:itch", "Ship to itch.io", f"{shipper} --to itch", "package", f"butler: {shipcfg['itch']['project']}"))
         if has["steam"]:
@@ -428,7 +430,7 @@ def deck_tasks(root: Path, godot_cmd: str, windows: list) -> list:
     import huginn_remote_deck as rdeck
     q, out, deck = shlex.quote, [], rdeck.find()
     if deck:
-        remote = f"python3 {q(str(Path(__file__).resolve().parent / 'huginn_remote_deck.py'))} run --project ."
+        remote = f"python3 {q(str(APPS_DIR / 'huginn_remote_deck.py'))} run --project ."
         who = deck["name"]
         if godot_cmd and not godot_uses_dotnet(root) and not godot_cmd.startswith("flatpak "):
             out.append(_task("deckrun:godot", f"Run on the Steam Deck ({who})", f"{remote} -- {godot_cmd}", "run",
