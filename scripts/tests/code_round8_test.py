@@ -15,7 +15,7 @@ sys.path[:0] = [str(KIT / "apps"), str(KIT / "shell")]
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtGui import QGuiApplication
 app = QGuiApplication.instance() or QGuiApplication(sys.argv[:1])
-import huginn_build as hb
+from forge_core import build as hb
 import huginn_code as hc
 import huginn_code_more as more
 import huginn_vscode as vsc

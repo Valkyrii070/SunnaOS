@@ -9,7 +9,7 @@ import threading
 import time
 from pathlib import Path
 from PySide6.QtCore import QProcess, Slot
-import huginn_build as hb
+from forge_core import build as hb
 import huginn_budgets as hbud
 import huginn_crash as hcrash
 import huginn_code_tests as ct

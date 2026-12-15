@@ -607,7 +607,7 @@ check("the command: set, clear, and nonsense refused", sw.main(["set", "org.me.t
       and sw.main(["clear", "org.me.thing"]) == 0 and not sw.app_data_path(apps_home, "org.me.thing").exists()
       and sw.main(["set", "BAD ID"]) == 2 and sw.main(["set", "org.me.thing", "--nope"]) == 2 and sw.main([]) == 2)
 from types import SimpleNamespace as NS  # noqa: E402
-import huginn_build  # noqa: E402
+from forge_qml import build_qt as huginn_build  # noqa: E402
 import huginn_tempo  # noqa: E402
 huginn_build.Builder._tell_signin(NS(_stopped=False, _task={"name": "Build"}, _root=Path("/work/huginn-os")), 2, False)
 built = json.loads(sw.app_data_path(apps_home, "huginn.code.build").read_text())

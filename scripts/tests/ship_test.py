@@ -314,7 +314,7 @@ ok("…or the Steamworks SDK's", hs.find_steamcmd({"steamworksSdk": str(Path(hom
 srv.shutdown()
 
 # =============================================================================== Forge: the tasks and the sheet's side
-import huginn_build as hb  # noqa: E402
+from forge_core import build as hb  # noqa: E402
 names = [t["name"] for t in hb.tasks(proj, {"godot": "/usr/bin/true"})]
 ok("the Build panel: a task for each place, and Shipping…", all(n in names for n in ("Ship to itch.io", "Ship to Steam", "Ship Everywhere", "Check What Would Ship", "Shipping…")), names)
 bare = Path(home) / "Projects/Bare"

@@ -14,7 +14,7 @@ sys.path[:0] = [str(KIT / "apps")]
 from PySide6.QtCore import QCoreApplication
 app = QCoreApplication.instance() or QCoreApplication(sys.argv[:1])
 import huginn_debug as hd
-import huginn_build as hb
+from forge_core import build as hb
 
 ok = bad = 0
 def check(name, cond, extra=""):

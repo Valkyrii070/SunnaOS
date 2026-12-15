@@ -3,7 +3,7 @@ import shutil
 import threading
 from pathlib import Path
 from PySide6.QtCore import Slot
-import huginn_build as hb
+from forge_core import build as hb
 import huginn_container as hc
 import huginn_debug as hd
 

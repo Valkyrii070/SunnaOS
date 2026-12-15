@@ -431,7 +431,7 @@ if not UI:
                     return True
                 spin(60)
             return cond()
-        import huginn_build as hb
+        from forge_core import build as hb
         tasks = {t["id"]: t for t in hb.tasks(game)}
         dt = tasks.get("deckrun:godot", {})
         ok("Build › Run on the Steam Deck (standin), and Pair/Steam Deck…, and the Linux build", dt.get("name") == "Run on the Steam Deck (standin)"

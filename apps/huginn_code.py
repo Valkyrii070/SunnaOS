@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 from PySide6.QtCore import Property, QFileSystemWatcher, QKeyCombination, QObject, QProcess, QSizeF, QStandardPaths, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QColor, QFont, QImage, QKeySequence, QPainter, QSyntaxHighlighter, QTextCharFormat, QTextCursor, QTextLayout
 from PySide6.QtQuick import QQuickImageProvider
-import huginn_build as hb
+from forge_core import build as hb
 import huginn_code_ai as hca
 import huginn_code_game as hgame
 import huginn_shader_preview as hsp

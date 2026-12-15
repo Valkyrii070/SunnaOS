@@ -3,7 +3,7 @@ import json
 import re
 import shutil
 from pathlib import Path
-import huginn_build as hb
+from forge_core import build as hb
 import huginn_budgets as hbud
 import huginn_code_tests as ct
 

@@ -280,7 +280,7 @@ if os.access(GODOT, os.X_OK):
     be4.trustAnswer(False)
     be4.openFile(str(other / "b.gd"), True, -1, 0)
     ok("…said no: not asked again on the next file, and nothing started", len(asked4) == 1 and not helpers(be4, "GDScript"))
-    import huginn_build as hb2
+    from forge_qml import build_qt as hb2
     b = hb2.Builder(trust=lambda what, cmd, retry: asked4.append({"what": what, "command": cmd}) and False)
     b.set_root(other)
     b.refresh()

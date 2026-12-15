@@ -541,7 +541,7 @@ def godot_of(root: Path, given: str = "") -> list:
     if given:
         return shlex.split(given)
     try:
-        import huginn_build
+        from forge_core import build as huginn_build
         cmd = huginn_build.godot_command(root)
     except Exception:                                  # noqa: BLE001  (no Qt, say on a build machine: Godot from the PATH)
         cmd = ""

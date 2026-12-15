@@ -605,7 +605,7 @@ if not UI:
     ok("closing the last says so (the panel hides)", not t.terminals and first.stopped and lost == [1])
 
     # ---- C#'s helper
-    import huginn_build as hb
+    from forge_core import build as hb
     hb.install_pack = lambda pack, installed=None: ""        # (Ubuntu's .NET is there: what's left is the helper)
     c.addLanguage("C#")
     until(lambda: any("C# is ready" in s or "wasn't fetched" in s for s, _b in said), 20000)

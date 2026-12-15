@@ -24,7 +24,7 @@ from pathlib import Path
 from PySide6.QtCore import Property, QObject, QProcess, QProcessEnvironment, Signal, Slot
 
 import huginn_budgets as hbud
-import huginn_build as hb
+from forge_core import build as hb
 import huginn_remote_deck as rd
 
 URL = re.compile(r"^(?:https?://[^\s/]+/\S+|ssh://\S+|git://\S+|file:///\S+|[\w.-]+@[\w.-]+:\S+)$")

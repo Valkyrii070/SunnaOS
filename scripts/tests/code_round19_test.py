@@ -176,7 +176,7 @@ if not UI:
         (T / "data/huginn/code.json").read_text()).get("studio", {}).get("closed"))
     c.studio.reopen()
     ok("Studio Setup brings it back", c.studio.property("state")["showing"])
-    import huginn_build as hb
+    from forge_core import build as hb
     ok("a game project's Build has Studio Setup…", any(t["id"] == "setup:studio" for t in hb.tasks(game)))
     asked = []
     c.askStudio.connect(lambda: asked.append(1))

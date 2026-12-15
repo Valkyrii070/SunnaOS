@@ -514,7 +514,7 @@ cli = subprocess.run([sys.executable, SRC + "/apps/huginn_protontest.py", "every
 ok("in every Proton, from the command line", cli.returncode == 0 and "In each Proton:" in cli.stdout and "Proton-Stand-In: Passed" in cli.stdout, cli.stdout[-500:] + cli.stderr[-500:])
 
 # Forge's Build menu
-import huginn_build as hb  # noqa: E402
+from forge_core import build as hb  # noqa: E402
 tasks = {t["name"]: t for t in hb.tasks(proj, {"godot": "/usr/bin/true"})}
 cmd = tasks.get("Test in Proton: Windows Desktop", {}).get("command", "")
 ok("Forge: Test in Proton for the exported build", "huginn_protontest.py" in cmd and " run " in cmd and str(exe) in cmd, list(tasks))

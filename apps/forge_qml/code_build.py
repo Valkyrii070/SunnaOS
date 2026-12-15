@@ -1,7 +1,7 @@
 """Forge: build tools and editor styling."""
 import threading
 from PySide6.QtCore import QSizeF, Slot
-import huginn_build as hb
+from forge_core import build as hb
 
 from .code_languages import LANGS
 from .code_styling import CodeStyler

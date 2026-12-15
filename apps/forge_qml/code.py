@@ -3,7 +3,8 @@ import os
 import threading
 from pathlib import Path
 from PySide6.QtCore import Property, QFileSystemWatcher, QObject, QTimer, Signal
-import huginn_build as hb
+from forge_core import build as hb
+from forge_qml.build_qt import Builder
 import huginn_code_ai as hca
 import huginn_code_game as hgame
 import huginn_shader_preview as hsp
@@ -123,7 +124,7 @@ class Code(
             self._studio.refresh()
         self._look_tick = QTimer(self, interval=1500, singleShot=True)
         self._look_tick.timeout.connect(self._scenes.look)
-        self._build = hb.Builder(self, save_all=lambda: self._save_first(), trust=lambda what, cmd, retry: self._trusted(what, cmd, retry), env_path=EXTRA_BIN, known=lambda: self._vs_vars(), remote=lambda: self._place(),
+        self._build = Builder(self, save_all=lambda: self._save_first(), trust=lambda what, cmd, retry: self._trusted(what, cmd, retry), env_path=EXTRA_BIN, known=lambda: self._vs_vars(), remote=lambda: self._place(),
                                  decorate=lambda command: self._game.decorate(command))
         self._build.goTo.connect(lambda path, line, col: self.openFile(path, True, line, col))
         self._build.said.connect(self.said.emit)

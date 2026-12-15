@@ -7,7 +7,7 @@ import shlex
 import sys
 from pathlib import Path
 from PySide6.QtCore import QProcess, QTimer, Slot
-import huginn_build as hb
+from forge_core import build as hb
 
 from .code_languages import LANGS, LSP_RESTARTS, which
 from .code_document import Doc

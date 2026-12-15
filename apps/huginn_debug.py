@@ -209,7 +209,7 @@ def csharp_for(root: Path, program: str = "", godot: str = "") -> tuple:
     root = Path(root)
     if (root / "project.godot").is_file():
         if not godot:
-            import huginn_build as hb
+            from forge_core import build as hb
             godot = hb.godot_command(root)
         import shlex
         parts = shlex.split(godot) if godot else []
@@ -257,7 +257,7 @@ def godot_for(root: Path, scene: str = "main", port: int = GODOT_DAP_PORT, pytho
     """(adapter command, launch arguments, name) to debug a Godot 4 game. Godot's editor is the debug adapter itself:
     while the project is open in it, it answers on 127.0.0.1:6006, starts the game when asked and stops it at Code's
     breakpoints in GDScript (huginn_lsp_tcp.py carries the conversation; this computer only)."""
-    import huginn_build as hb
+    from forge_core import build as hb
     root = Path(root)
     if not (root / "project.godot").is_file():
         raise ValueError("This isn't a Godot project (it has no project.godot).")

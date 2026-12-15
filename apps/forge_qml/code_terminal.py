@@ -3,7 +3,7 @@ import hashlib
 import shlex
 from pathlib import Path
 from PySide6.QtCore import QTimer, Slot
-import huginn_build as hb
+from forge_core import build as hb
 
 from .code_languages import which
 from .code_commands import run_command

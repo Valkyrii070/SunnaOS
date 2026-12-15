@@ -2,7 +2,7 @@
 import json
 import shlex
 from pathlib import Path
-import huginn_build as hb
+from forge_core import build as hb
 
 from .code_languages import RUNNERS, built_program
 

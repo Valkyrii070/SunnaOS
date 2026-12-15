@@ -231,7 +231,7 @@ def model_checks():
     ok("Open: the editor on that project", started and started[-1] == [std43["bin"], "--editor", "--path", str(a)], started)
     m.forgetProject(str(a))
     ok("Take Off This List (the folder stays)", "Lantern" not in {r["name"] for r in m.projects} and a.is_dir())
-    import huginn_build as hb
+    from forge_core import build as hb
     import shlex
     ok("Code opens a Godot project with the same Godot (a C# one with .NET)", shlex.split(hb.godot_command(b)) == [net["bin"]]
        and shlex.split(hb.godot_command(a)) == [std43["bin"]], hb.godot_command(b))

@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from PySide6.QtCore import QStandardPaths, Slot
 from PySide6.QtGui import QTextCursor
-import huginn_build as hb
+from forge_core import build as hb
 import huginn_code_game as hgame
 import huginn_code_more as more
 import huginn_vscode as vsc
