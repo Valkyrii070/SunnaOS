@@ -85,12 +85,6 @@ class Code(
         self._remote_poll = QTimer(self, interval=1000)
         self._remote_poll.timeout.connect(self._remote_check)
         self._box, self._box_cfg, self._box_tries = None, None, 0
-        self._kernels = {}                                           # {a notebook's path: the Python running its cells}
-        self._nb_later = QTimer(self, interval=400, singleShot=True)
-        self._nb_later.timeout.connect(self._nb_flush_all)
-        self._nb_tell = QTimer(self, interval=60, singleShot=True)   # (a cell printing fast doesn't redraw the window per line)
-        self._nb_tell.timeout.connect(self._nb_told)
-        self._nb_dirty_tabs = set()
         self._box_poll = QTimer(self, interval=1500)
         self._box_poll.timeout.connect(self._box_check)
         self._auto_save = QTimer(self, interval=1000, singleShot=True)
@@ -145,6 +139,7 @@ class Code(
         workspace.keysChanged.connect(self.keysChanged.emit)
         workspace.refreshRequested.connect(self._soon.start)
         self._connect_project(workspace, trash)
+        self._connect_notebooks(workspace)
         self._connect_languages(workspace)
         self._connect_debugger(workspace)
         # Load only once the controllers and error listeners are connected.

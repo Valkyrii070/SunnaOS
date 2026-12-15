@@ -1,202 +1,96 @@
 """Forge: notebook cells and kernels."""
-from pathlib import Path
 from PySide6.QtCore import Slot
-import huginn_notebook as nbk
+from .kernel_qt import Kernel
+from .workspace_fields import workspace_field
 
 
 class NotebooksMixin:
+    _kernels = workspace_field("_kernels")
+
+    def _connect_notebooks(self, workspace):
+        workspace.make_kernel = lambda folder: Kernel(folder, parent=self)
+        workspace.release_kernel = lambda kernel: kernel.deleteLater()
+        workspace.notebook_edit = self.edit
+        workspace.nbChanged.connect(self.nbChanged.emit)
+
     # ---------------------------------------------------------------- notebooks (.ipynb): cells over the file's own text
     # The file's text stays what is saved, undone-to and compared; the cells are a way to see and change it. A change
     # to a cell is kept in the cells first and written into the text a moment later (and always before a save).
 
     def _nb(self, i: int) -> tuple:
-        """(the document, its cells) for a notebook tab; the cells are None when the text isn't a notebook."""
-        if not 0 <= i < len(self._docs) or not self._docs[i].path.lower().endswith(".ipynb"):
-            return None, None
-        d = self._docs[i]
-        if getattr(d, "nb_stale", False) or (getattr(d, "nb", None) is not None and getattr(d, "nb_text", None) == d.text):
-            return d, d.nb
-        try:
-            d.nb, d.nb_why = nbk.parse(d.text), ""
-        except ValueError as err:
-            d.nb, d.nb_why = None, str(err)
-        d.nb_text, d.nb_stale = d.text, False
-        return d, d.nb
+        return self._workspace._nb(i)
 
     def _nb_flush(self, d) -> None:
-        """Write the cells into the document's text, if they have changed since."""
-        if getattr(d, "nb_stale", False) and getattr(d, "nb", None) is not None and d in self._docs:
-            d.nb_stale = False
-            text = nbk.dump(d.nb)
-            d.nb_text = text
-            self.edit(self._docs.index(d), text)
-            d.nb_text = d.text
+        return self._workspace._nb_flush(d)
 
     def _nb_flush_all(self) -> None:
-        for d in list(self._docs):
-            self._nb_flush(d)
+        return self._workspace._nb_flush_all()
 
     def _nb_touch(self, d, tell: bool = True) -> None:
-        d.nb_stale = True
-        self._nb_later.start()
-        if tell:
-            self._nb_dirty_tabs.add(d.path)
-            self._nb_tell.start()
+        return self._workspace._nb_touch(d, tell)
 
     def _nb_told(self) -> None:
-        paths, self._nb_dirty_tabs = self._nb_dirty_tabs, set()
-        for i, d in enumerate(self._docs):
-            if d.path in paths:
-                self.nbChanged.emit(i)
+        return self._workspace._nb_told()
 
     def _nb_end(self, path: str) -> None:
-        k = self._kernels.pop(path, None)
-        if k is not None:
-            k.stop()
-            k.deleteLater()
+        return self._workspace._nb_end(path)
 
     def _nb_quit(self) -> None:
-        self._nb_flush_all()
-        for path in list(self._kernels):
-            self._nb_end(path)
+        return self._workspace._nb_quit()
 
     def _nb_cell(self, d, cell_id: str):
-        return next((c for c in d.nb["cells"] if c["id"] == cell_id), None) if getattr(d, "nb", None) else None
+        return self._workspace._nb_cell(d, cell_id)
 
     @Slot(int, result="QVariantMap")
     def notebook(self, i: int) -> dict:
-        """What the window draws for a notebook tab."""
-        d, nb = self._nb(i)
-        if d is None:
-            return {"ok": False, "why": "", "cells": []}
-        if nb is None:
-            return {"ok": False, "why": d.nb_why, "cells": []}
-        k = self._kernels.get(d.path)
-        running, queued = (k.running, k.queued) if k else ("", [])
-        return {"ok": True, "why": "", "busy": bool(running), "alive": bool(k and k.alive), "python": (k.about.get("python", "") if k else ""),
-                "cells": [{"id": c["id"], "kind": c["kind"], "source": c["source"], "count": c["count"] or 0, "outputs": nbk.shown(c["outputs"]),
-                           "state": "running" if c["id"] == running else "queued" if c["id"] in queued else ""} for c in nb["cells"]]}
+        return self._workspace.notebook(i)
 
     @Slot(int)
     def nbFlush(self, i: int) -> None:
-        if 0 <= i < len(self._docs):
-            self._nb_flush(self._docs[i])
+        return self._workspace.nbFlush(i)
 
     @Slot(int, str, str)
     def nbSetSource(self, i: int, cell_id: str, text: str) -> None:
-        d, nb = self._nb(i)
-        c = self._nb_cell(d, cell_id) if nb else None
-        if c is not None and c["source"] != text:
-            c["source"] = text.replace("\r\n", "\n").replace("\r", "\n")
-            self._nb_touch(d, tell=False)                          # (the window already shows what was typed)
+        return self._workspace.nbSetSource(i, cell_id, text)
 
     @Slot(int, int, str, result=str)
     def nbAdd(self, i: int, at: int, kind: str) -> str:
-        """A new cell at a place (past the end: last). Returns its id."""
-        d, nb = self._nb(i)
-        if not nb or d.read_only:
-            return ""
-        c = nbk.new_cell(kind)
-        nb["cells"].insert(max(0, min(at, len(nb["cells"]))), c)
-        self._nb_touch(d)
-        return c["id"]
+        return self._workspace.nbAdd(i, at, kind)
 
     @Slot(int, str)
     def nbRemove(self, i: int, cell_id: str) -> None:
-        d, nb = self._nb(i)
-        c = self._nb_cell(d, cell_id) if nb else None
-        if c is not None and not d.read_only:
-            nb["cells"].remove(c)
-            if not nb["cells"]:
-                nb["cells"].append(nbk.new_cell())
-            self._nb_touch(d)
+        return self._workspace.nbRemove(i, cell_id)
 
     @Slot(int, str, int)
     def nbMove(self, i: int, cell_id: str, by: int) -> None:
-        d, nb = self._nb(i)
-        c = self._nb_cell(d, cell_id) if nb else None
-        if c is not None and not d.read_only:
-            at = nb["cells"].index(c)
-            to = max(0, min(len(nb["cells"]) - 1, at + by))
-            if to != at:
-                nb["cells"].insert(to, nb["cells"].pop(at))
-                self._nb_touch(d)
+        return self._workspace.nbMove(i, cell_id, by)
 
     @Slot(int, str, str)
     def nbKind(self, i: int, cell_id: str, kind: str) -> None:
-        d, nb = self._nb(i)
-        c = self._nb_cell(d, cell_id) if nb else None
-        if c is not None and kind in nbk.KINDS and c["kind"] != kind and not d.read_only:
-            c.update(kind=kind, outputs=[], count=None)
-            self._nb_touch(d)
+        return self._workspace.nbKind(i, cell_id, kind)
 
     def _nb_kernel(self, d):
-        k = self._kernels.get(d.path)
-        if k is None:
-            folder = str(Path(d.path).parent) if not d.path.startswith("untitled:") else str(self._root or Path.home())
-            k = self._kernels[d.path] = nbk.Kernel(folder, parent=self)
-            k.said.connect(lambda msg, path=d.path: self._nb_said(path, msg))
-            k.idle.connect(lambda path=d.path: self._nb_dirty_tabs.add(path) or self._nb_tell.start())
-            k.gone.connect(lambda why, path=d.path: (self._nb_dirty_tabs.add(path), self._nb_tell.start(), self.said.emit(why, True) if why and "couldn't be started" in why else None))
-        return k
+        return self._workspace._nb_kernel(d)
 
     def _nb_said(self, path: str, msg: dict) -> None:
-        d = next((x for x in self._docs if x.path == path), None)
-        c = self._nb_cell(d, str(msg.get("id", ""))) if d is not None else None
-        if c is None:
-            return
-        if msg.get("type") == "done":
-            if msg.get("count"):
-                c["count"] = msg["count"]
-        else:
-            nbk.add_output(c, msg)
-        self._nb_touch(d)
+        return self._workspace._nb_said(path, msg)
 
     @Slot(int, str)
     def nbRun(self, i: int, cell_id: str) -> None:
-        """Run a cell: its old output goes, and what it prints, its last line's value and its figures come under it."""
-        d, nb = self._nb(i)
-        c = self._nb_cell(d, cell_id) if nb else None
-        if c is None or c["kind"] != "code" or self._demo:
-            return
-        k = self._nb_kernel(d)
-        if c["id"] == k.running or c["id"] in k.queued:
-            return
-        c["outputs"], c["count"] = [], None
-        why = nbk.not_python(c["source"])
-        if why:
-            nbk.add_output(c, {"type": "error", "ename": "NotPython", "evalue": why, "traceback": [why]})
-        elif c["source"].strip():
-            k.run(c["id"], c["source"])
-        self._nb_touch(d)
+        return self._workspace.nbRun(i, cell_id)
 
     @Slot(int)
     def nbRunAll(self, i: int) -> None:
-        d, nb = self._nb(i)
-        for c in (nb["cells"] if nb else []):
-            if c["kind"] == "code":
-                self.nbRun(i, c["id"])
+        return self._workspace.nbRunAll(i)
 
     @Slot(int)
     def nbInterrupt(self, i: int) -> None:
-        d, _nb = self._nb(i)
-        if d is not None and d.path in self._kernels:
-            self._kernels[d.path].interrupt()
-            self._nb_touch(d)
+        return self._workspace.nbInterrupt(i)
 
     @Slot(int)
     def nbRestart(self, i: int) -> None:
-        """End the notebook's Python: every name is forgotten; the outputs stay until cells are run again."""
-        d, _nb = self._nb(i)
-        if d is not None:
-            self._nb_end(d.path)
-            self._nb_dirty_tabs.add(d.path)
-            self._nb_tell.start()
+        return self._workspace.nbRestart(i)
 
     @Slot(int)
     def nbClear(self, i: int) -> None:
-        d, nb = self._nb(i)
-        if nb and not d.read_only:
-            for c in nb["cells"]:
-                c["outputs"], c["count"] = [], None
-            self._nb_touch(d)
+        return self._workspace.nbClear(i)

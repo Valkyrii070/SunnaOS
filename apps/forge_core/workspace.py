@@ -16,10 +16,11 @@ from .run import RunMixin
 from .language_tools import LanguageTools
 from .debug_commands import DebugCommands
 from .launch import LaunchMixin
+from .notebooks import Notebooks
 
 
 class Workspace(SettingsMixin, GitMixin, HistoryMixin, VersionControlMixin, ProjectMixin, FoldersMixin, SearchMixin, RunMixin,
-                LanguageTools, DebugCommands, LaunchMixin):
+                LanguageTools, DebugCommands, LaunchMixin, Notebooks):
     def git_async(self, operation, *args, callback):
         return git_async(self, operation, *args, callback=callback)
 
@@ -78,6 +79,7 @@ class Workspace(SettingsMixin, GitMixin, HistoryMixin, VersionControlMixin, Proj
         self._init_run(env_path)
         self._init_languages()
         self._init_debugger(debugger)
+        self._init_notebooks()
         if load_state:
             self._load_state()
 
