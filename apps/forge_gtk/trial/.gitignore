@@ -1,0 +1,4 @@
+trial-results.md
+trial-results.json
+trial-results.*.tmp
+node_modules/

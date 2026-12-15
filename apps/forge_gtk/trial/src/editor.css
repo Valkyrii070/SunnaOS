@@ -1,0 +1,17 @@
+html, body, main, .cm-editor { height: 100%; margin: 0 }
+html { color-scheme: light dark; color: CanvasText; background: Canvas }
+.cm-scroller { font: 14px/1.5 "JetBrains Mono", monospace !important }
+.cm-content { caret-color: CanvasText !important }
+.gd-key { font-weight: 600 }
+.gd-comment { font-style: italic }
+/* Forge colour classes from Code.qml, function colours(). */
+.gd-key { color: light-dark(#7C3AED, #C792EA) }
+.gd-comment { color: light-dark(#8A909C, #6B7385) }
+.gd-string { color: light-dark(#2E7D32, #A5D6A7) }
+.gd-number { color: light-dark(#C2410C, #F78C6C) }
+.gd-type { color: light-dark(#0F766E, #7FDBCA) }
+.gd-func { color: light-dark(#1D4ED8, #82AAFF) }
+.gd-deco { color: light-dark(#BE185D, #FF8FA3) }
+.gd-br0 { color: light-dark(#0431FA, #FFD700) }
+.gd-br1 { color: light-dark(#319331, #DA70D6) }
+.gd-br2 { color: light-dark(#7B3814, #179FFF) }

@@ -1,0 +1,3 @@
+# Keep the checked fixture and dist hashes stable on every checkout.
+* text eol=lf
+dist/* text eol=lf
