@@ -205,3 +205,8 @@ code_studio_version_test
 code_names_test
 code_games_handoff_test
 code_godot_cli_test
+forge_core_process_test
+forge_core_lsp_test
+forge_core_pidfd_test
+code_lsp_bridge_exit_test
+code_lsp_adapter_test
