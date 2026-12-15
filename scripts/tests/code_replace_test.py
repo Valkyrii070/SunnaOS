@@ -28,6 +28,7 @@ sys.path[:0] = [str(KIT / "apps"), str(KIT / "shell")]
 from PySide6.QtCore import QEventLoop, QMetaObject, QTimer, qInstallMessageHandler  # noqa: E402
 from PySide6.QtGui import QGuiApplication  # noqa: E402
 import huginn_code as hc  # noqa: E402
+from forge_qml import code_search
 import huginn_code_more as more  # noqa: E402
 import huginn_store  # noqa: E402
 
@@ -285,15 +286,15 @@ for d in c._docs:
 # the search of one folder still going when another opens: its answer isn't taken for the new folder's
 p, q = project("first", {f"one{n}.txt": "apple\n" for n in range(60)}), project("second", {"two.txt": "apple\n"})
 c.openFolder(str(p))
-real_search, hold = hc.search_files, threading.Event()
-hc.search_files = lambda root, *a, **k: (hold.wait(5) if str(root) == str(p) else None, real_search(root, *a, **k))[1]
+real_search, hold = code_search.search_files, threading.Event()
+code_search.search_files = lambda root, *a, **k: (hold.wait(5) if str(root) == str(p) else None, real_search(root, *a, **k))[1]
 c.search("apple", True, False, False)
 c.openFolder(str(q))
 c.search("apple", True, False, False)
 wait(lambda: not c.searching)
 hold.set()
 spin(600)
-hc.search_files = real_search
+code_search.search_files = real_search
 ok("a search of the folder open before, done late, isn't taken for this one's", [h["path"] for h in c.results] == ["two.txt"], c.results[:3])
 
 # a workspace of several folders: the same name in two of them is two files
