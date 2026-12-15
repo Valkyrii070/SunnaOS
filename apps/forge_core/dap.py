@@ -830,8 +830,16 @@ class DebuggerModel:
             self._early_exit = True
             return
         if name in ("process", "stopped"):
+            # When Godot replaces its kept-open server, it clears the DAP breakpoint
+            # IDs but leaves the game breakpoints armed. Without IDs a hit pauses
+            # the game silently. Restore the mapping once the new process exists.
+            restore = name == "process" and self._early_exit and self._configured
             self._launch_timer.stop()
             self._awaiting_game = self._early_exit = False
+            if restore:
+                self._bp_ids.clear()
+                for path in list(self._breakpoints):
+                    self._send_breakpoints(path)
         if name == "initialized":
             self._configure()
         elif name == "stopped":
