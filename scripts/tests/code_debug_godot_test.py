@@ -30,3 +30,14 @@ for mode in ("launch", "attach"):
     dbg.stop()
     assert dbg.console[-1]["text"].startswith("Stopped" if mode == "launch" else "Detached"), dbg.console
 print("Godot stop and detach waited for the editor's reply.")
+
+dbg = hd.Debugger()
+dbg._state = "running"
+dbg._awaiting_game = True
+dbg._event("exited", {"exitCode": 0})
+dbg._event("terminated", {})
+assert dbg.state == "running" and not dbg.console
+dbg._event("process", {"startMethod": "launch"})
+dbg._event("terminated", {})
+assert dbg.state == "idle"
+print("Only the new game's exit ends the session.")

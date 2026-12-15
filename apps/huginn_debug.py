@@ -829,6 +829,7 @@ class Debugger(QObject):
         self._console, self._frames, self._rows, self._open = (self._console if keep else []), [], [], set()
         self._caps, self._told, self._bp_ids, self._verified, self._temp, self._threads, self._exception = {}, set(), {}, {}, None, [], ""
         self._adapter, self._state, self._reason, self._configured = name, "starting", "", False
+        self._awaiting_game = name == "Godot" and request == "launch"
         self._launch = (argv, launch, name, cwd, request, what, None, tuple(after), paths)
         self._there, self._here = paths or ((lambda p: p), (lambda p: p))
         self._request, self._helper, self._after, self._joined = request, helper, list(after), False
@@ -860,6 +861,7 @@ class Debugger(QObject):
                 self._fail((f"Couldn't attach: {error}" + (". " + ptrace_note() if "ptrace" in str(error).lower() or "permitted" in str(error).lower() else "")) if attach
                            else f"The program didn't start: {error}")
                 return
+            self._awaiting_game = False
             for line in self._after:                                   # (GDB's own commands, at its prompt)
                 self._client.request("evaluate", {"expression": line, "context": "repl"}, lambda b, e: None)
         self._client.request(self._request, self._launch[1], started)
@@ -1049,6 +1051,12 @@ class Debugger(QObject):
 
     # -------------------------------------------------------------- what the program tells us
     def _event(self, name: str, body: dict) -> None:
+        # Godot can report the previous game exiting before announcing this one.
+        if getattr(self, "_awaiting_game", False):
+            if name in ("exited", "terminated"):
+                return
+            if name in ("process", "stopped"):
+                self._awaiting_game = False
         if name == "initialized":
             self._configure()
         elif name == "stopped":
