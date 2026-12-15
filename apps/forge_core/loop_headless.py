@@ -62,10 +62,11 @@ class HeadlessLoop:
         for fn in batch:
             fn()
 
-    def watch_fd(self, fd: int, fn: Callback) -> _Handle:
-        """One reader per descriptor. The caller owns the fd and cancels before closing it."""
+    def watch_fd(self, fd: int, fn: Callback, *, writable: bool = False) -> _Handle:
+        """One watcher per descriptor. The caller owns the fd and cancels before closing it."""
         handle = _Handle(fn, lambda: self._selector.unregister(fd))
-        self._selector.register(fd, selectors.EVENT_READ, handle)
+        mode = selectors.EVENT_WRITE if writable else selectors.EVENT_READ
+        self._selector.register(fd, mode, handle)
         return handle
 
     def watch_path(self, path: str | Path, fn: Callback) -> _Handle:

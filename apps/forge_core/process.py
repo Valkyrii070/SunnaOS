@@ -1,0 +1,214 @@
+"""Single-use Linux child processes. All callbacks, including exit, run on the owning loop."""
+import os
+import signal
+import subprocess
+import threading
+
+from .loop import Event, Loop
+
+CHUNK_BYTES = 64 * 1024
+EXIT_POLL_MS = 25
+INHERITED_PIPE_MS = 500
+REAP_TIMEOUT_SECONDS = 0.1
+
+
+class Process:
+    """Emit started(), stdout_bytes(data), line(stream, text), then finished(returncode).
+
+    Pass lines=False for framed protocols. Negative return codes name the signal.
+    start raises OSError on launch failure. Both pipes are drained even without listeners.
+    """
+
+    def __init__(self, loop: Loop, *, lines=True):
+        self.loop = loop
+        self.started = Event()
+        self.stdout_bytes = Event()
+        self.stderr_bytes = Event()
+        self.line = Event()
+        self.finished = Event()
+        self.returncode = None
+        self._child = None
+        self._readers = {}
+        self._partial = {"stdout": bytearray(), "stderr": bytearray()} if lines else {}
+        self._pending = bytearray()
+        self._writer = None
+        self._closing = False
+        self._deadline = None
+        self._drain = None
+        self._poll = None
+
+    @property
+    def pid(self):
+        return self._child.pid if self._child else None
+
+    def start(self, argv, *, cwd=None, env=None):
+        if self._child is not None:
+            raise RuntimeError("Use a new Process for each command.")
+        # A private session lets Stop reach a task's children without touching Forge's own group.
+        child = subprocess.Popen(argv, cwd=cwd, env=env, start_new_session=True, bufsize=0,
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self._child = child
+        try:
+            os.set_blocking(child.stdin.fileno(), False)
+            for name, pipe in (("stdout", child.stdout), ("stderr", child.stderr)):
+                fd = pipe.fileno()
+                os.set_blocking(fd, False)
+                self._readers[name] = self.loop.watch_fd(fd, lambda stream=name: self._read(stream))
+            # EOF alone is insufficient. A helper can close both outputs and carry on running.
+            self._poll = self.loop.every(EXIT_POLL_MS, self._check_exit)
+        except Exception:
+            for watch in self._readers.values():
+                watch.cancel()
+            child.kill()
+            self._reap_killed()
+            child.stdin.close()
+            child.stdout.close()
+            child.stderr.close()
+            raise
+        self.started.emit()
+
+    def write(self, data: bytes) -> bool:
+        if self._closing or self._child is None:
+            return False
+        self._pending.extend(data)
+        if self._writer is None and self._pending:
+            self._flush()
+        return True
+
+    def _flush(self):
+        # Never wait on a helper that is producing output or has stopped reading.
+        fd = self._child.stdin.fileno()
+        try:
+            sent = os.write(fd, self._pending[:CHUNK_BYTES])
+            del self._pending[:sent]
+        except BlockingIOError:
+            pass
+        except BrokenPipeError:
+            self._discard_input()
+            return
+        if self._pending:
+            if self._writer is None:
+                self._writer = self.loop.watch_fd(fd, self._flush, writable=True)
+        else:
+            if self._writer:
+                self._writer.cancel()
+                self._writer = None
+            if self._closing:
+                self._child.stdin.close()
+
+    def close_stdin(self):
+        """Deliver queued input before sending EOF."""
+        self._closing = True
+        if not self._pending:
+            self._child.stdin.close()
+
+    def _discard_input(self):
+        self._pending.clear()
+        if self._writer:
+            self._writer.cancel()
+            self._writer = None
+        self.close_stdin()
+
+    def _read(self, name):
+        # One chunk per turn leaves other descriptors and the UI time to run.
+        pipe = getattr(self._child, name)
+        try:
+            data = os.read(pipe.fileno(), CHUNK_BYTES)
+        except BlockingIOError:
+            return
+        if not data:
+            self._close_output(name)
+            self._check_exit()
+            return
+        if name == "stdout":
+            self.stdout_bytes.emit(data)
+        else:
+            self.stderr_bytes.emit(data)
+        if self._partial:
+            partial = self._partial[name]
+            pieces = data.split(b"\n")
+            partial.extend(pieces[0])
+            if len(pieces) > 1:
+                self._line(name, partial)
+                for piece in pieces[1:-1]:
+                    self._line(name, piece)
+                self._partial[name] = bytearray(pieces[-1])
+
+    def _line(self, name, data):
+        self.line.emit(name, data.removesuffix(b"\r").decode("utf-8", "replace"))
+
+    def _close_output(self, name):
+        self._readers.pop(name).cancel()
+        getattr(self._child, name).close()
+        if self._partial.get(name):
+            self._line(name, self._partial.pop(name))
+
+    def _end_drain(self):
+        # A detached grandchild can keep a pipe open indefinitely after our child exits.
+        for name in list(self._readers):
+            self._close_output(name)
+        self._check_exit()
+
+    def _check_exit(self):
+        if self.returncode is not None:
+            return
+        code = self._child.poll()  # Popen owns waitpid(WNOHANG) and caches the decoded status.
+        if code is None:
+            return
+        self._discard_input()
+        if self._readers:
+            if self._drain is None:
+                self._drain = self.loop.later(INHERITED_PIPE_MS, self._end_drain)
+            return
+        self.returncode = code
+        self._poll.cancel()
+        if self._deadline:
+            self._deadline.cancel()
+        if self._drain:
+            self._drain.cancel()
+        self.finished.emit(code)
+
+    def dispose(self):
+        """Last resort when the event loop itself is going away. No further callbacks."""
+        child = self._child
+        if child is None or self.returncode is not None:
+            return
+        self.kill(group=True)
+        for handle in (self._deadline, self._drain, self._poll):
+            if handle:
+                handle.cancel()
+        self._discard_input()
+        self._partial.clear()
+        for name in list(self._readers):
+            self._close_output(name)
+        self._reap_killed()
+
+    def _reap_killed(self):
+        try:
+            self.returncode = self._child.wait(timeout=REAP_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            # A task stuck in kernel I/O may take time even after SIGKILL.
+            threading.Thread(target=self._child.wait, daemon=True).start()
+
+    def _signal(self, sig, group):
+        child = self._child
+        if child is None or child.poll() is not None:
+            return
+        try:
+            if group:
+                os.killpg(child.pid, sig)
+            else:
+                child.send_signal(sig)
+        except ProcessLookupError:
+            pass  # Exited between the check and the signal.
+
+    def kill(self, *, group=False):
+        self._signal(signal.SIGKILL, group)
+
+    def terminate(self, *, group=False, grace_ms=None):
+        """Optionally escalate if the helper ignores the request to stop."""
+        self._signal(signal.SIGTERM, group)
+        if grace_ms is not None and self.returncode is None:
+            if self._deadline:
+                self._deadline.cancel()
+            self._deadline = self.loop.later(grace_ms, lambda: self.kill(group=group))
