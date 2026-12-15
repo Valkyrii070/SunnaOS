@@ -14,6 +14,7 @@ if os.geteuid() == 0:
 repo = Path(sys.argv[1]).resolve()
 sys.path[:0] = [str(repo / "apps"), str(repo / "shell")]
 import huginn_code as code
+from forge_qml import code_languages
 
 fixture = b"fake NuGet archive"
 digest = base64.b64encode(hashlib.sha512(fixture).digest()).decode("ascii")
@@ -32,7 +33,7 @@ def dotnet(argv, cwd, env, **kwargs):
 
 with TemporaryDirectory() as tmp:
     home = Path(tmp)
-    with patch.object(code, "CSHARP_LS_SHA512", digest):
+    with patch.object(code_languages, "CSHARP_LS_SHA512", digest):
         try:
             code._install_csharp_ls("dotnet", home, run=dotnet, fetch=lambda: b"wrong fixture")
         except OSError as err:

@@ -13,6 +13,7 @@ if os.geteuid() == 0:
 repo = Path(sys.argv[1]).resolve()
 sys.path[:0] = [str(repo / "apps"), str(repo / "shell")]
 import huginn_code as code
+from forge_qml import code_languages
 from huginn_osupdate import wanted_files
 
 data = json.loads(code.NPM_LOCK_PATH.read_text(encoding="utf-8"))
@@ -52,7 +53,7 @@ with TemporaryDirectory() as tmp:
     pkg["integrity"] = old[:7] + ("A" if old[7] != "A" else "B") + old[8:]
     changed.write_text(code.NPM_LOCK_PATH.read_text(encoding="utf-8").replace(old, pkg["integrity"], 1), encoding="utf-8")
     pkg["integrity"] = old
-    with patch.object(code, "NPM_LOCK_PATH", changed):
+    with patch.object(code_languages, "NPM_LOCK_PATH", changed):
         try:
             code._install_npm_tools("npm", home, "bash", run=stub_npm)
         except OSError as err:
