@@ -23,9 +23,17 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from forge_core.dap import GODOT_ATTACH_HELP as GODOT_ATTACH_HELP, GODOT_LAUNCH_GRACE_MS as GODOT_LAUNCH_GRACE_MS
-from forge_core.dap import OBJECT as OBJECT, ptrace_note as ptrace_note, s_is_big as s_is_big, shown as shown
-from forge_qml.dap_qt import DapClient as DapClient, Debugger as Debugger
+from forge_core.dap import GODOT_ATTACH_HELP, GODOT_LAUNCH_GRACE_MS, OBJECT, ptrace_note, s_is_big, shown
+from forge_qml.dap_qt import DapClient, Debugger
+
+# Keep the existing debugger API available to Forge while its implementation lives in two packages.
+__all__ = [
+    "DapClient", "Debugger", "GODOT_ATTACH_HELP", "GODOT_LAUNCH_GRACE_MS", "OBJECT", "ptrace_note", "s_is_big", "shown",
+    "COMPILED", "has_debugpy", "gdb_has_dap", "lldb_dap", "native_for", "adapter_for",
+    "netcoredbg", "NETCOREDBG_VERSION", "NETCOREDBG_URL", "netcoredbg_url", "get_netcoredbg", "guess_dll", "csharp_for",
+    "GODOT_DAP_PORT", "port_open", "godot_scene", "godot_for", "unreal_printers", "unreal_for", "godot_game",
+    "godot_server_setting", "processes", "attach_for", "saved_program", "guess_program",
+]
 
 COMPILED = {"C", "C++", "Rust", "Go", "Zig", "Fortran", "D", "Pascal"}
 
