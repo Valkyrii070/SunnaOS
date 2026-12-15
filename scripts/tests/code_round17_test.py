@@ -248,7 +248,7 @@ def near(px, want, tol=4):
 
 if not UI:
     import huginn_shader_preview as sp
-    import huginn_godot_scene as gs
+    from forge_core import godot_scene as gs
 
     # ================================================================ 4. the shader preview
     canvas = """shader_type canvas_item;

@@ -69,7 +69,7 @@ if not UI:
     import huginn_vscode as vsc
     import huginn_extensions as hx
     import huginn_godot_link as gl
-    import huginn_godot_scene as gs
+    from forge_core import godot_scene as gs
     import huginn_shader_preview as sp
     import huginn_remote_deck as rd
     import huginn_crash as hcrash

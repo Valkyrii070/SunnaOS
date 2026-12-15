@@ -17,7 +17,7 @@ from PySide6.QtCore import Property, QObject, QUrl, Signal, Slot
 
 import huginn_build as hb
 import huginn_godot_link as gl
-import huginn_godot_scene as gs
+from forge_core import godot_scene as gs
 import huginn_remote_deck as rd
 
 RESOURCES = {".gdshader", ".gdshaderinc", ".tres", ".tscn", ".res", ".material", ".theme"}     # reloaded in the game as files
