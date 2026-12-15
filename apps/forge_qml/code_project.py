@@ -87,13 +87,10 @@ class ProjectMixin:
         workspace.containerRequested.connect(self._box_found)
         workspace.containerClosed.connect(self._clear_box)
         workspace.restoreTabs.connect(self._bring_back)
-        workspace.fileClosing.connect(self._lsp_close)
-        workspace.fileOpened.connect(self._lsp_open)
         workspace.configChanged.connect(self._stamps.clear)
         workspace.closing.connect(self._nb_flush_all)
         workspace.closing.connect(self._stash_now)
         workspace.notebookClosed.connect(self._nb_end)
-        workspace.serversClosed.connect(self._close_servers)
         workspace.pathsChanged.connect(self._watch_paths)
         workspace.checkWatches.connect(self._check_watches)
         workspace.rootChanged.connect(self._game.set_root)
@@ -110,12 +107,6 @@ class ProjectMixin:
     def _restore_debug(self, saved, settings):
         self._dbg.set_all(saved)
         self._dbg.restore(settings)
-
-    def _close_servers(self):
-        for server in list(self._servers.values()):
-            if server:
-                server.stop()
-        self._servers = {}
 
     def _watch_paths(self, paths):
         old = set(self._watch.directories()) | set(self._watch.files())

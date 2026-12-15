@@ -1,5 +1,4 @@
 """Expose the core language client through Forge's existing Qt signals."""
-import re
 from pathlib import Path
 
 from PySide6.QtCore import QEventLoop, QObject, QProcess, QTimer, Signal
@@ -7,15 +6,6 @@ from PySide6.QtCore import QEventLoop, QObject, QProcess, QTimer, Signal
 from forge_core.lsp import LspSession
 from forge_core.process import Process
 from .qt_loop import QtLoop
-
-
-def doc_text(doc) -> str:
-    """A helper's documentation (plain text or Markdown) as plain text for beside a suggestion: code fences dropped,
-    blank lines kept to one, at most 1,500 characters."""
-    text = doc.get("value", "") if isinstance(doc, dict) else doc if isinstance(doc, str) else ""
-    text = re.sub(r"^```[^\n]*\n?", "", text, flags=re.M)
-    text = re.sub(r"\n{3,}", "\n\n", text).strip()
-    return text[:1500] + ("…" if len(text) > 1500 else "")
 
 
 class _Helper(Process):

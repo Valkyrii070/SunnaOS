@@ -149,6 +149,7 @@ class Code(
         workspace.keysChanged.connect(self.keysChanged.emit)
         workspace.refreshRequested.connect(self._soon.start)
         self._connect_project(workspace, trash)
+        self._connect_languages(workspace)
         workspace.breakpoints = self._dbg.all_breakpoints
         workspace.debug_settings = self._dbg.saved
         # Load only once the controllers and error listeners are connected.

@@ -7,7 +7,7 @@ from forge_core import build as hb
 import huginn_container as hc
 import huginn_debug as hd
 
-from .code_expressions import inline_values
+from forge_core.expressions import inline_values
 
 
 class DebugMixin:

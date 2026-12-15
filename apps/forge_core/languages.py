@@ -157,3 +157,6 @@ def fuzzy(query: str, text: str) -> int:
     if q in base:
         score += 25 + (15 if base.startswith(q) else 0)
     return score - len(t) // 12
+
+
+LSP_RESTARTS = 3   # Bound retries when a language helper repeatedly exits.

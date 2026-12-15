@@ -51,15 +51,16 @@ from forge_qml.code_languages import (
 )
 from forge_core.files import as_float, as_int, make_new
 from forge_qml.code_document import Doc, LONG_LINE, SHOWN_OF_LONG, cut_long, indent_of
-from forge_qml.code_styling import CodeStyler, SEM_KIND, _Formats, _rule_settings, decode_semantic
+from forge_qml.code_styling import CodeStyler, _Formats, _rule_settings
 from forge_core.lsp import LSP_MAX, LSP_WAIT_MS, SEM_MODS, SEM_TYPES, SERVER_SETTINGS
-from forge_qml.code_client import LspClient, doc_text
+from forge_qml.code_client import LspClient
+from forge_core.lsp_text import doc_text, SEM_KIND, decode_semantic
 from forge_core.git_data import VCS_EMPTY, ago, diff_rows, git, lane_graph, parse_blame, parse_hunks, parse_log, parse_status, show_rows
 from forge_qml.code_test_data import (
     _read, budget_results, junit_for, parse_cargo, parse_go, parse_junit, parse_pytest_collect, test_framework,
     test_frameworks, test_line, test_wants,
 )
-from forge_qml.code_expressions import DEBUG_EXPR, INLINE_FLOW, INLINE_HEAD, INLINE_OBJECT, INLINE_WORD, debug_expression, inline_values, lsp_edit_ok
+from forge_core.expressions import DEBUG_EXPR, INLINE_FLOW, INLINE_HEAD, INLINE_OBJECT, INLINE_WORD, debug_expression, inline_values, lsp_edit_ok
 from forge_core.run_command import run_command
 from forge_core.search_files import (
     CHANGED_SINCE, LeftAlone, _braces, file_stamp, in_scope, list_files, replace_in_file, same_case, scope_globs,

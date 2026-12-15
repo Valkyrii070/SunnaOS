@@ -108,8 +108,6 @@ class BuildMixin:
         workspace._place = self._place
         workspace.terminal_sender = self._terminal_sender
         workspace.decorate = self._game.decorate
-        workspace._lsp_open = self._lsp_open
-        workspace._lsp_root = self._lsp_root
         workspace.launchRequested.connect(self._launch)
         workspace.crashReported.connect(self.crashCheck)
         workspace.testsRequested.connect(self.discoverTests)

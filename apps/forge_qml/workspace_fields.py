@@ -9,4 +9,8 @@ def workspace_field(name):
     def write(code, value):
         setattr(code._workspace, name, value)
 
-    return property(read, write)
+    def remove(code):
+        # Dropping an instance override restores the original workspace method.
+        delattr(code._workspace, name)
+
+    return property(read, write, remove)

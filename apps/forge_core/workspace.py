@@ -13,9 +13,10 @@ from .git_jobs import git_async
 from .loop import Event, Loop
 from .settings import SettingsMixin
 from .run import RunMixin
+from .language_tools import LanguageTools
 
 
-class Workspace(SettingsMixin, GitMixin, HistoryMixin, VersionControlMixin, ProjectMixin, FoldersMixin, SearchMixin, RunMixin):
+class Workspace(SettingsMixin, GitMixin, HistoryMixin, VersionControlMixin, ProjectMixin, FoldersMixin, SearchMixin, RunMixin, LanguageTools):
     def git_async(self, operation, *args, callback):
         return git_async(self, operation, *args, callback=callback)
 
@@ -75,6 +76,7 @@ class Workspace(SettingsMixin, GitMixin, HistoryMixin, VersionControlMixin, Proj
         self._trash = None
         self._space = {}
         self._init_run(env_path)
+        self._init_languages()
         if load_state:
             self._load_state()
 

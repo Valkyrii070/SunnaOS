@@ -39,7 +39,7 @@ TYPES = {
 }
 HASH_LINES = ("C", "C++", "GLSL", "HLSL", "Godot Shader", "C#")          # a line starting with # is the preprocessor's
 SHEBANG = languages.SHEBANG
-LSP_RESTARTS = 3                                          # a helper that stopped is started again this many times a session
+LSP_RESTARTS = languages.LSP_RESTARTS
 from forge_core import run_command as runners
 
 RUNNERS = runners.RUNNERS

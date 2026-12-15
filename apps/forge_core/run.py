@@ -56,12 +56,6 @@ class RunMixin:
     def terminal_sender(self):
         return None
 
-    def _lsp_root(self, doc):
-        return self._root
-
-    def _lsp_open(self, doc):
-        self.fileOpened.emit(doc)
-
     def runCommand(self) -> str:
         d = self._docs[self._at] if 0 <= self._at < len(self._docs) else None
         tsx = self.which("tsx") if d and d.lang == "TypeScript" and not self._place()[1] else None
