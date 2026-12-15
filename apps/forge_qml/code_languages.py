@@ -39,24 +39,12 @@ TYPES = {
 }
 HASH_LINES = ("C", "C++", "GLSL", "HLSL", "Godot Shader", "C#")          # a line starting with # is the preprocessor's
 SHEBANG = languages.SHEBANG
-# {f} is the file and {out} a program built from it, both quoted for the shell when filled in (a file may be called
-# anything, $(…) and quotes included); what's built goes in a folder only you can read, never a shared /tmp name.
 LSP_RESTARTS = 3                                          # a helper that stopped is started again this many times a session
-RUNNERS = {"Python": "python3 {f}", "Shell": "bash {f}", "JavaScript": "node {f}", "TypeScript": "{tsx} {f}", "Go": "go run {f}",
-           "C": "cc {f} -o {out} && {out}", "C++": "c++ {f} -o {out} && {out}", "Lua": "lua {f}", "GLSL": "glslangValidator {f}", "Rust": "rustc {f} -o {out} && {out}"}
-BUILT = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "huginn" / "forge-run"
+from forge_core import run_command as runners
 
-
-def built_program(doc_path: str) -> str:
-    """Where Run puts what it builds from a file: a folder of your own (0700), one program per file name."""
-    try:
-        BUILT.mkdir(parents=True, exist_ok=True)
-        os.chmod(BUILT, 0o700)
-    except OSError:
-        pass
-    stem = re.sub(r"[^A-Za-z0-9_.-]", "_", Path(doc_path).stem)[:60] or "program"
-    return str(BUILT / stem)
-
+RUNNERS = runners.RUNNERS
+BUILT = runners.BUILT
+built_program = runners.built_program
 
 # Adding a language: what it takes, from Ubuntu's archive (apt, through the system's password prompt) and, for the
 # helpers Ubuntu doesn't package, from npm into the user's own folder (no password). "tools" are what Run and the

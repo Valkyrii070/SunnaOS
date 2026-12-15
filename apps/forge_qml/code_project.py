@@ -96,7 +96,6 @@ class ProjectMixin:
         workspace.serversClosed.connect(self._close_servers)
         workspace.pathsChanged.connect(self._watch_paths)
         workspace.checkWatches.connect(self._check_watches)
-        workspace.rootChanged.connect(self._build.set_root)
         workspace.rootChanged.connect(self._game.set_root)
         workspace.rootChanged.connect(lambda root: self._scenes.look())
         workspace.treeChanged.connect(self.treeChanged.emit)

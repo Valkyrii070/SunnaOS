@@ -12,13 +12,14 @@ from .vcs import VersionControlMixin
 from .git_jobs import git_async
 from .loop import Event, Loop
 from .settings import SettingsMixin
+from .run import RunMixin
 
 
-class Workspace(SettingsMixin, GitMixin, HistoryMixin, VersionControlMixin, ProjectMixin, FoldersMixin, SearchMixin):
+class Workspace(SettingsMixin, GitMixin, HistoryMixin, VersionControlMixin, ProjectMixin, FoldersMixin, SearchMixin, RunMixin):
     def git_async(self, operation, *args, callback):
         return git_async(self, operation, *args, callback=callback)
 
-    def __init__(self, loop: Loop, demo=False, normalize_key=str, *, load_state=True):
+    def __init__(self, loop: Loop, demo=False, normalize_key=str, *, load_state=True, env_path=()):
         self.loop = loop
         self._demo = demo
         self.normalize_key = normalize_key
@@ -73,11 +74,12 @@ class Workspace(SettingsMixin, GitMixin, HistoryMixin, VersionControlMixin, Proj
         self.rootChanged = Event()
         self._trash = None
         self._space = {}
+        self._init_run(env_path)
         if load_state:
             self._load_state()
 
     def running(self):
-        return False
+        return self._build.running
 
     def relocated(self, src, dst):
         return 0, 0

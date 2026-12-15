@@ -6,6 +6,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
+from forge_core.workspace import Workspace
 from PySide6.QtCore import QStandardPaths, Slot
 from PySide6.QtGui import QTextCursor
 from forge_core import build as hb
@@ -553,11 +554,7 @@ class DocumentsMixin:
 
     @staticmethod
     def _installed(package: str) -> bool:
-        try:
-            done = subprocess.run(["dpkg-query", "-W", "-f=${Status}", package], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
-            return "install ok installed" in done.stdout
-        except (OSError, subprocess.TimeoutExpired):
-            return False
+        return Workspace._installed(package)
 
     @Slot()
     def newUntitled(self) -> None:

@@ -1,9 +1,7 @@
 """Forge: build tools and editor styling."""
-import threading
 from PySide6.QtCore import QSizeF, Slot
-from forge_core import build as hb
 
-from .code_languages import LANGS
+from .code_languages import LANGS, which
 from .code_styling import CodeStyler
 
 
@@ -11,69 +9,17 @@ class BuildMixin:
     # ---------------------------------------------------------------- build tasks and the tools they need
 
     def _built(self, tid: str, code: int) -> None:
-        """A task finished: what it made may be new files, and a fresh compile_commands.json is what clangd reads."""
-        self._files_cache = None
-        self._soon.start()
-        if code != 0 and self._build.task_group() == "run" and not self._build.was_stopped():
-            self.crashCheck(self._build.output())             # the game crashed: a crash report, and Forge at its line
-        waiting, self._after_build = getattr(self, "_after_build", None), None
-        if waiting and waiting[0] == tid:
-            if code == 0:
-                self._launch(waiting[1])
-            else:
-                self.said.emit("The task before debugging failed, so the debugger wasn't started.", True)
-        if code == 0 and tid in ("ue:clangd", "cmake:configure", "cmake:build") and self._root:
-            made = next((p for p in (self._root / "compile_commands.json", self._root / "build" / "compile_commands.json") if p.is_file()), None)
-            link = self._root / "compile_commands.json"
-            if made and made != link and not link.exists():
-                try:
-                    link.symlink_to(made.relative_to(self._root))        # (clangd looks beside the sources)
-                except OSError:
-                    pass
-            for lang in ("C", "C++"):
-                c = self._servers.pop((self._root, lang), None)          # start clangd again so it reads the new list
-                if c and c.alive:
-                    c.proc.kill()
-            for d in self._docs:
-                if d.lang in ("C", "C++"):
-                    self._lsp_open(d)
+        return self._workspace._built(tid, code)
 
     def _tools_wanted(self, what: str) -> None:
-        if what == "unreal":
-            self.askUnreal.emit()
-        elif what == "ship":
-            self._get_ship().refresh()
-            self.askShip.emit()
-        elif what == "deck":
-            self._decks.checkAll()
-            self.askDeck.emit()
-        elif what == "studio":
-            self._studio.reopen()
-            self.askStudio.emit()
-        else:
-            self.addTools(what)
+        return self._workspace._tools_wanted(what)
 
     @Slot(str)
     def addTools(self, name: str) -> None:
-        """Put in one of the tool packs a game project needs (huginn_build.TOOL_PACKS)."""
-        pack = hb.TOOL_PACKS.get(name)
-        adding = getattr(self, "_adding", set())
-        if not pack or self._demo or name in adding:
-            return
-        self._adding = adding | {name}
-        self._changed()
-        self.said.emit(f"Adding {name}…" + (" The system may ask for your password." if pack.get("apt") else " This comes from Flathub and can take a few minutes."), False)
-
-        def work():
-            self._tools_done.emit(name, hb.install_pack(pack, self._installed))
-        threading.Thread(target=work, daemon=True).start()
+        return self._workspace.addTools(name)
 
     def _tools_added(self, name: str, why: str) -> None:
-        self._adding = getattr(self, "_adding", set()) - {name}
-        self._servers = {k: v for k, v in self._servers.items() if v is not None}        # helpers that weren't there may be now
-        self._build.refresh()
-        self._changed()
-        self.said.emit(why or f"{name} is ready.", bool(why))
+        return self._workspace._tools_added(name, why)
 
 
     @Slot(int, result="QVariantMap")
@@ -155,3 +101,23 @@ class BuildMixin:
         scope = self._tm_scope(lang)
         stylers[key] = CodeStyler(td, lang, colours, grammar=self._grammars().tokenizer(scope) if scope else None, rules=self._tm_rules())
         td.destroyed.connect(lambda *_a, k=key: stylers.pop(k, None))
+
+    def _connect_run(self, workspace):
+        workspace.which = which
+        workspace._save_first = self._save_first
+        workspace._place = self._place
+        workspace.terminal_sender = self._terminal_sender
+        workspace.decorate = self._game.decorate
+        workspace._lsp_open = self._lsp_open
+        workspace._lsp_root = self._lsp_root
+        workspace.launchRequested.connect(self._launch)
+        workspace.crashReported.connect(self.crashCheck)
+        workspace.testsRequested.connect(self.discoverTests)
+        workspace.shipRefresh.connect(lambda: self._get_ship().refresh())
+        workspace.deckRefresh.connect(self._decks.checkAll)
+        workspace.toolsDone.connect(self._tools_done.emit)
+        workspace.askTrust.connect(self.askTrust.emit)
+        workspace.askDeck.connect(self.askDeck.emit)
+        workspace.askShip.connect(self.askShip.emit)
+        workspace.askUnreal.connect(self.askUnreal.emit)
+        workspace.askStudio.connect(self.askStudio.emit)

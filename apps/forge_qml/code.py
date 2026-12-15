@@ -8,7 +8,7 @@ import huginn_code_ai as hca
 from forge_qml import game_qt as hgame
 import huginn_shader_preview as hsp
 import huginn_code_deck as hdeck
-import huginn_code_studio as hstudio
+from .studio_qt import StudioSetup
 import huginn_code_tests as ct
 import huginn_container as hc
 import huginn_debug as hd
@@ -78,11 +78,8 @@ class Code(
         super().__init__()
         self._back.connect(lambda fn: fn())
         self._lang_done.connect(self._language_added)
-        self._tools_done.connect(self._tools_added)
         self._shell_class, self._settings = shell_class, settings
-        self._workspace = Workspace(QtLoop(self), demo, normalize_key, load_state=False)
-        self._servers, self._server_note = {}, {}
-        self._lsp_trust_wait = None
+        self._workspace = Workspace(QtLoop(self), demo, normalize_key, load_state=False, env_path=EXTRA_BIN)
         self._terms, self._term_at, self._busy = [], 0, ""    # the terminals below (tabs), and which is in front
         self._remote_poll = QTimer(self, interval=1000)
         self._remote_poll.timeout.connect(self._remote_check)
@@ -104,20 +101,15 @@ class Code(
         self._scenes = hgame.SceneSide(self, self)            # Godot's scenes: changes in words, merges, paths
         self._decks = hdeck.DeckSide(self, self)              # Steam Decks on the network that games are sent to
         self._decks.said.connect(self.said)
-        self._studio = hstudio.StudioSetup(self, self)        # a studio's first day: engine, Git, project, Deck, frame budget
-        self._studio.said.connect(self.said)
+        self._studio = StudioSetup(self, self)        # a studio's first day: engine, Git, project, Deck, frame budget
         self._decks.changed.connect(self._studio.changed)
         self.testsChanged.connect(self._studio.changed)
         if not self._demo:
             self._studio.refresh()
         self._look_tick = QTimer(self, interval=1500, singleShot=True)
         self._look_tick.timeout.connect(self._scenes.look)
-        self._build = Builder(self, save_all=lambda: self._save_first(), trust=lambda what, cmd, retry: self._trusted(what, cmd, retry), env_path=EXTRA_BIN, known=lambda: self._vs_vars(), remote=lambda: self._place(),
-                                 decorate=lambda command: self._game.decorate(command))
-        self._build.goTo.connect(lambda path, line, col: self.openFile(path, True, line, col))
-        self._build.said.connect(self.said.emit)
-        self._build.finished.connect(self._built)
-        self._build.wantsTools.connect(self._tools_wanted)
+        self._build = Builder(self, model=self._workspace.build)
+        self._connect_run(self._workspace)
         self._dbg = hd.Debugger(self)
         self._dbg.hovered.connect(self._hovered)
         self._project = hca.ProjectAI(self)                      # Huginn AI across the project (the AI panel)

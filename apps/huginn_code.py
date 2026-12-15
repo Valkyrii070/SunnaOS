@@ -60,7 +60,7 @@ from forge_qml.code_test_data import (
     test_frameworks, test_line, test_wants,
 )
 from forge_qml.code_expressions import DEBUG_EXPR, INLINE_FLOW, INLINE_HEAD, INLINE_OBJECT, INLINE_WORD, debug_expression, inline_values, lsp_edit_ok
-from forge_qml.code_commands import run_command
+from forge_core.run_command import run_command
 from forge_core.search_files import (
     CHANGED_SINCE, LeftAlone, _braces, file_stamp, in_scope, list_files, replace_in_file, same_case, scope_globs,
     search_files, search_text,

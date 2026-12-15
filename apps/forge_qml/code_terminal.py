@@ -1,15 +1,26 @@
 """Forge: terminals, project trust and running commands."""
-import hashlib
 import shlex
 from pathlib import Path
 from PySide6.QtCore import QTimer, Slot
-from forge_core import build as hb
 
-from .code_languages import which
-from .code_commands import run_command
+from .workspace_fields import workspace_field
 
 
 class TerminalMixin:
+    _trust_wait = workspace_field("_trust_wait")
+    _lsp_trust_wait = workspace_field("_lsp_trust_wait")
+    _lsp_deferred = workspace_field("_lsp_deferred")
+    _godot_no = workspace_field("_godot_no")
+    _servers = workspace_field("_servers")
+    _server_note = workspace_field("_server_note")
+    _adding = workspace_field("_adding")
+    _after_build = workspace_field("_after_build")
+
+    def _terminal_sender(self):
+        term = self._get_term()
+        if term is not None:
+            return getattr(term, "type_when_ready", term._send)
+
     # ---------------------------------------------------------------- terminal and Run
 
 
@@ -64,127 +75,37 @@ class TerminalMixin:
 
     @Slot(result=str)
     def runCommand(self) -> str:
-        d = self._docs[self._at] if 0 <= self._at < len(self._docs) else None
-        tsx = which("tsx") if d and d.lang == "TypeScript" and not self._place()[1] else None
-        return run_command(self._root, d.path if d else "", d.lang if d else "", tsx=tsx or "tsx")
+        return self._workspace.runCommand()
 
     # ---- commands a project brings with it: shown, and allowed, before they first run
 
     def _cmd_key(self, command: str, root=None) -> str:
-        return hashlib.sha256(f"{root or self._root or ''}\0{command.strip()}".encode("utf-8", "surrogatepass")).hexdigest()[:32]
+        return self._workspace._cmd_key(command, root)
 
     def _trusted(self, what: str, command: str, retry, root=None) -> bool:
-        """A command the project itself supplies (its .huginn-run, its .vscode tasks and launch entries, its own
-        tasks file) or an extension's: like VS Code's workspace trust, a project someone else wrote can't run anything
-        unseen. Each such command is shown before it first runs here, and again whenever it changes; one you wrote
-        in Forge (Set the Run Command…) is yours already. True: go ahead. False: the window was asked (askTrust) and
-        retry() runs once it's allowed."""
-        if self._demo or not command.strip():
-            return True
-        root = root or self._root
-        if self._cmd_key(command, root) in self._state.get("allowed", []):
-            return True
-        if self._lsp_trust_wait or getattr(self, "_trust_wait", None):
-            self.said.emit("Answer or dismiss the open trust question, then try the command again.", True)
-            return False
-        self._trust_wait = (self._cmd_key(command, root), retry, root)
-        self.askTrust.emit({"what": what, "command": command.strip(), "folder": str(root or "")})
-        return False
+        return self._workspace._trusted(what, command, retry, root)
 
     def _allow(self, command: str) -> None:
-        got = [k for k in self._state.get("allowed", []) if isinstance(k, str)]
-        key = self._cmd_key(command)
-        if key not in got:
-            got.append(key)
-        self._state["allowed"] = got[-1000:]
-        self._keep()
+        return self._workspace._allow(command)
 
     @Slot()
     def dismissTrust(self) -> None:
-        if self._lsp_trust_wait:
-            self._lsp_deferred = getattr(self, "_lsp_deferred", set()) | {self._lsp_trust_wait}
-            self._lsp_trust_wait = None
-        key, _, root = getattr(self, "_trust_wait", None) or (None, None, None)
-        self._trust_wait = None
-        self._defer_godot(key, root)
+        return self._workspace.dismissTrust()
 
     def _defer_godot(self, key, root) -> None:
-        if key and root and key == self._cmd_key(hb.godot_trust_text(root), root):
-            self._godot_no = getattr(self, "_godot_no", set()) | {str(root)}
+        return self._workspace._defer_godot(key, root)
 
     @Slot()
     def changeLanguageTrust(self) -> None:
-        if not self._root:
-            self.said.emit("Open a folder first.", True)
-            return
-        if self._lsp_trust_wait or getattr(self, "_trust_wait", None):
-            self.said.emit("Dismiss the open trust question first.", True)
-            return
-        self._lsp_trust_wait = self._root.resolve()
-        self.askTrust.emit({"folder": str(self._lsp_trust_wait), "languageServers": True})
+        return self._workspace.changeLanguageTrust()
 
     @Slot(bool)
     def trustAnswer(self, yes: bool) -> None:
-        """The window's answer to askTrust: Run It (allowed from now on, as long as it reads the same) or Cancel."""
-        if self._lsp_trust_wait:
-            root, self._lsp_trust_wait = self._lsp_trust_wait, None
-            decisions = self._state.get("lsp_trust")
-            if not isinstance(decisions, dict):
-                decisions = self._state["lsp_trust"] = {}
-            decisions[str(root)] = yes
-            self._keep()
-            if not yes:
-                for key in list(self._servers):
-                    if key[0] == root:
-                        client = self._servers.pop(key)
-                        if client:
-                            client.stop()
-            existing = set(self._servers)
-            for d in list(self._docs):
-                if (self._lsp_root(d), d.lang) not in existing:
-                    self._lsp_open(d)
-            self._changed()
-            return
-        key, retry, root = getattr(self, "_trust_wait", None) or (None, None, None)
-        self._trust_wait = None
-        if not yes:
-            self._defer_godot(key, root)
-        if yes and key:
-            got = [k for k in self._state.get("allowed", []) if isinstance(k, str) and k != key] + [key]
-            self._state["allowed"] = got[-1000:]
-            self._keep()
-            retry()
-        for d in list(self._docs):
-            if (self._lsp_root(d), d.lang) not in self._servers:
-                self._lsp_open(d)
+        return self._workspace.trustAnswer(yes)
 
     @Slot(str)
     def run(self, command: str) -> None:
-        """Save everything, then type the command into the terminal below. With no command, what Run does here:
-        the project's own .huginn-run is allowed once before it runs (_trusted)."""
-        if not command.strip() and self._root and (self._root / ".huginn-run").is_file():
-            own = self.runCommand()
-            if own and not self._trusted("This project's Run command (.huginn-run)", own, lambda: self.run(own)):
-                return
-        command = command.strip() or self.runCommand()
-        if not command:
-            self.said.emit("Nothing to run here. Put the command in a file called .huginn-run in the project.", True)
-            return
-        if not self._save_first():
-            return
-        term = self._get_term()
-        if term is None:
-            self.said.emit(f"Would run: {command}", False)
-            return
-        send = getattr(term, "type_when_ready", term._send)     # (a terminal just opened isn't listening yet)
-        door, remote, mount = self._place()
-        if remote:                                              # the project is on another computer or in a container: so is what it runs
-            send((door.wrap(remote, command, tty=True, mount=mount) + "\r").encode("utf-8"))
-            return
-        command = self._game.decorate(command)
-        if self._root:
-            send(f"cd {shlex.quote(str(self._root))}\r".encode())
-        send((command + "\r").encode("utf-8"))
+        return self._workspace.run(command)
 
     @Slot(str)
     def terminalAt(self, path: str) -> None:
@@ -211,10 +132,4 @@ class TerminalMixin:
 
     @Slot(str)
     def setRun(self, command: str) -> None:
-        if self._root:
-            try:
-                import huginn_store
-                huginn_store.write_text(self._root / ".huginn-run", command.strip() + "\n", mode=None, preserve_mode=True)
-                self._allow(command)                         # (you wrote it: Run doesn't ask about it)
-            except OSError as e:
-                self.said.emit(f"Couldn't save it: {e.strerror or e}", True)
+        return self._workspace.setRun(command)
