@@ -13,7 +13,6 @@ import huginn_code_tests as ct
 import huginn_container as hc
 import huginn_debug as hd
 import huginn_extensions as hx
-import huginn_remote as hr
 import huginn_vscode as vsc
 
 from .code_languages import EXTRA_BIN, LANGS, LANG_PACKS, which
@@ -82,8 +81,6 @@ class Code(
         self._dbg = hd.Debugger(self)
         self._workspace = Workspace(QtLoop(self), demo, normalize_key, load_state=False, env_path=EXTRA_BIN, debugger=self._dbg)
         self._terms, self._term_at, self._busy = [], 0, ""    # the terminals below (tabs), and which is in front
-        self._remote_poll = QTimer(self, interval=1000)
-        self._remote_poll.timeout.connect(self._remote_check)
         self._box, self._box_cfg, self._box_tries = None, None, 0
         self._box_poll = QTimer(self, interval=1500)
         self._box_poll.timeout.connect(self._box_check)
@@ -287,13 +284,10 @@ class Code(
     folders = Property("QVariantList", _get_folders, notify=changed)
     workspaceFile = Property(str, lambda self: self._space_file, notify=changed)
     def _get_remote(self) -> dict:
-        remote, mount = self._remote_of()
-        return dict(remote, mount=mount, connected=hr.is_mounted(mount)) if remote else {}
+        return self._workspace._get_remote()
     remote = Property("QVariantMap", _get_remote, notify=changed)
     def _get_remote_hosts(self) -> list:
-        known = self._state.get("remotes") if isinstance(self._state.get("remotes"), dict) else {}
-        recent = [r["label"] for r in known.values() if isinstance(r, dict) and r.get("label")]
-        return recent[-8:][::-1] + [h for h in hr.config_hosts() if h not in recent]
+        return self._workspace._get_remote_hosts()
     remoteHosts = Property("QVariantList", _get_remote_hosts, notify=changed)
     nbChanged = Signal(int)
     def _get_container(self) -> dict:

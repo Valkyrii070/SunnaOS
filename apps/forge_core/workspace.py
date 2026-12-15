@@ -18,10 +18,11 @@ from .debug_commands import DebugCommands
 from .launch import LaunchMixin
 from .notebooks import Notebooks
 from .test_runner import TestRunner
+from .remote import RemoteFolders
 
 
 class Workspace(SettingsMixin, GitMixin, HistoryMixin, VersionControlMixin, ProjectMixin, FoldersMixin, SearchMixin, RunMixin,
-                LanguageTools, DebugCommands, LaunchMixin, Notebooks, TestRunner):
+                LanguageTools, DebugCommands, LaunchMixin, Notebooks, TestRunner, RemoteFolders):
     def git_async(self, operation, *args, callback):
         return git_async(self, operation, *args, callback=callback)
 
@@ -83,6 +84,7 @@ class Workspace(SettingsMixin, GitMixin, HistoryMixin, VersionControlMixin, Proj
         self._init_notebooks()
         self._project = None
         self._init_runner()
+        self._init_remote()
         if load_state:
             self._load_state()
 
