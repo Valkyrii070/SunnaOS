@@ -1,4 +1,5 @@
 """Run the same process contract on Linux selectors and Qt."""
+from importlib.util import find_spec
 import os
 import signal
 import sys
@@ -10,12 +11,9 @@ from pathlib import Path
 if os.geteuid() == 0:
     sys.exit("Run as a regular user.")
 sys.path.insert(0, str(Path(sys.argv[1]).resolve() / "apps"))
-from PySide6.QtCore import QCoreApplication
 from forge_core.loop_headless import HeadlessLoop
 from forge_core.process import Process
-from forge_qml.qt_loop import QtLoop
 
-app = QCoreApplication([])
 TIMEOUT = 8
 LARGE = 2 * 1024 * 1024
 
@@ -117,4 +115,13 @@ try:
     exercise(headless, headless.run_until)
 finally:
     headless.close()
-exercise(QtLoop(), drive_qt)
+# The system-Python job always exercises the selector loop. The regular
+# promotion suite also compares Qt when the window toolkit is installed.
+if find_spec("PySide6") is None:
+    print("Skipping the QtLoop comparison because PySide6 is not installed.")
+else:
+    from PySide6.QtCore import QCoreApplication
+    from forge_qml.qt_loop import QtLoop
+
+    app = QCoreApplication([])
+    exercise(QtLoop(), drive_qt)

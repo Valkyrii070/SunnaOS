@@ -168,6 +168,33 @@ jobs:
           done
           exit $status
 
+  forge-core:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check that system Python has no Qt
+        run: |
+          if python3 -c "import PySide6" 2>/dev/null; then
+            echo "::error::The headless Forge check needs a runner without PySide6"
+            exit 1
+          fi
+          echo "PySide6 is absent from system Python."
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
+      - name: Forge core suites
+        run: |
+          status=0
+          # The glob includes the end-to-end session. Give it a hard time limit.
+          for suite in scripts/tests/forge_core_*_test.py; do
+            t=$(basename "$suite" .py)
+            echo "::group::$t"
+            if [ "$t" = forge_core_smoke_test ]; then
+              timeout 30s python3 "$suite" . || { echo "::error::$t failed"; status=1; }
+            else
+              python3 "$suite" . || { echo "::error::$t failed"; status=1; }
+            fi
+            echo "::endgroup::"
+          done
+          exit "$status"
+
   packages:
     # stable is where the lists reach computers; elsewhere only when asked for
     if: (github.event_name == 'workflow_dispatch' && inputs.packages) || (github.event_name == 'push' && github.ref == 'refs/heads/stable')
