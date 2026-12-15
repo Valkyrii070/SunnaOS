@@ -91,6 +91,7 @@ What this replaces in today's code:
 - `QProcess` (in `LspClient`, `DapClient`, `Builder`, `Kernel`, `StudioSetup` and 12 places in `Code`) becomes `forge_core.process.Process`. That is `subprocess.Popen` with `O_NONBLOCK` pipes on `watch_fd`, exit seen through the pipe's EOF plus `waitpid(WNOHANG)`, and the same `started`/`line`/`finished` events.
 
 **Threads.** Work that blocks (Git, file search, downloads) keeps using `threading.Thread`, and reports back only through `loop.post`. An audit item still open is that 32 `subprocess` calls in huginn_code.py aren't checked for running on the UI thread (audit §g, risk 7). Step 4 lists them, and moves any that block the UI thread onto a thread. GTK would freeze in the same places Qt does.
+See [GTK blocking calls](forge_gtk_blocking_calls.md) for subprocess timeouts and the asynchronous entry points GTK should use.
 
 **Linux only.** The human's answer to question 4: Linux is the target. Core code may use Linux and Unix APIs freely (`fork`, `setsid`, `pwd`/`grp`, `/proc`, Linux paths). If Windows comes back one day, with Sunna OS and Qt/QML, clean-up is expected and accepted.
 
