@@ -25,7 +25,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Property, QObject, QProcess, Signal, Slot
+from PySide6.QtCore import Property, QObject, QProcess, QTimer, Signal, Slot
 
 COMPILED = {"C", "C++", "Rust", "Go", "Zig", "Fortran", "D", "Pascal"}
 OBJECT = re.compile(r"<(?:[\w.]+\.)?(\w+) (?:object|instance) at 0x[0-9a-fA-F]+>")
@@ -227,6 +227,7 @@ def csharp_for(root: Path, program: str = "", godot: str = "") -> tuple:
 
 # ---------------------------------------------------------------- games: Godot through its editor, Unreal under GDB
 GODOT_DAP_PORT = 6006           # Godot 4's editor: Editor Settings › Network › Debug Adapter › Remote Port
+GODOT_LAUNCH_GRACE_MS = 3000    # Allow a delayed process announcement after an ambiguous exit.
 
 
 def port_open(host: str, port: int, wait: float = 0.3) -> bool:
@@ -513,6 +514,9 @@ class Debugger(QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._client = None
+        self._awaiting_game = self._early_exit = False
+        self._launch_timer = QTimer(self, singleShot=True)
+        self._launch_timer.timeout.connect(self._game_missing)
         self._state, self._adapter, self._reason = "idle", "", ""
         self._there, self._here = (lambda p: p), (lambda p: p)
         self._frames, self._frame, self._thread = [], -1, 0
@@ -900,6 +904,8 @@ class Debugger(QObject):
                 self._fail((f"Couldn't attach: {error}" + (". " + ptrace_note() if "ptrace" in str(error).lower() or "permitted" in str(error).lower() else "")) if attach
                            else f"The program didn't start: {error}")
                 return
+            if self._awaiting_game and self._early_exit:
+                self._launch_timer.start(GODOT_LAUNCH_GRACE_MS)
             self._awaiting_game = False
             for line in self._after:                                   # (GDB's own commands, at its prompt)
                 self._client.request("evaluate", {"expression": line, "context": "repl"}, lambda b, e: None)
@@ -1058,6 +1064,8 @@ class Debugger(QObject):
         self._idle()
 
     def _idle(self) -> None:
+        self._launch_timer.stop()
+        self._awaiting_game = self._early_exit = False
         self._state, self._frames, self._rows, self._where, self._frame = "idle", [], [], ("", -1), -1
         self._threads, self._exception, self._hover, self._temp = [], "", ("", ""), None
         self._evaluate_watch()
@@ -1089,13 +1097,21 @@ class Debugger(QObject):
         self._idle()
 
     # -------------------------------------------------------------- what the program tells us
+    def _game_missing(self) -> None:
+        # A launch acknowledgement alone doesn't mean the game connected.
+        message = "The game seems to have exited before connecting. Check Godot’s output."
+        self._say(message, "error")
+        self.said.emit(message, True)
+        self._event("terminated", {})
+
     def _event(self, name: str, body: dict) -> None:
         # Godot can report the previous game exiting before announcing this one.
-        if getattr(self, "_awaiting_game", False):
-            if name in ("exited", "terminated"):
-                return
-            if name in ("process", "stopped"):
-                self._awaiting_game = False
+        if self._awaiting_game and name in ("exited", "terminated"):
+            self._early_exit = True
+            return
+        if name in ("process", "stopped"):
+            self._launch_timer.stop()
+            self._awaiting_game = self._early_exit = False
         if name == "initialized":
             self._configure()
         elif name == "stopped":
