@@ -66,9 +66,10 @@ from forge_qml.code_search_files import (
 )
 from forge_qml.code_minimap import MinimapProvider
 from forge_qml.code import Code
+from forge_qml.code import Code as Backend  # Legacy fallback in code_round9_test.
 
 __all__ = (
-    "ASSOCIATIONS", "BORROWED", "BUILT", "CHANGED_SINCE", "CPP_MARKS", "CSHARP_DIR", "CSHARP_LS_SHA512", "CSHARP_LS_URL",
+    "ASSOCIATIONS", "BORROWED", "BUILT", "Backend", "CHANGED_SINCE", "CPP_MARKS", "CSHARP_DIR", "CSHARP_LS_SHA512", "CSHARP_LS_URL",
     "CSHARP_LS_VERSION", "Code", "CodeStyler", "DEBUG_EXPR", "Doc", "EXTRA_BIN", "GRAMMAR_LANGS", "HASH_LINES", "HEAVY",
     "INLINE_FLOW", "INLINE_HEAD", "INLINE_OBJECT", "INLINE_WORD", "LANGS", "LANG_PACKS", "LIST_LIMIT", "LONG_LINE", "LSP_MAX",
     "LSP_RESTARTS", "LSP_WAIT_MS", "LeftAlone", "LspClient", "MinimapProvider", "NEW_NAMES", "NPM_GROUPS", "NPM_LOCK_DIR",
