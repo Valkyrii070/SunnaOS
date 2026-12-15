@@ -969,6 +969,8 @@ class DebuggerModel:
         holds is fetched and put under it, a level deeper."""
         rows = getattr(self, which)
         row = rows[at]
+        if row.get("loading"):
+            return
         put = lambda new: setattr(self, which, new)                   # noqa: E731
         if row.get("open"):                                          # close: drop everything deeper that follows
             end = at + 1
@@ -979,13 +981,21 @@ class DebuggerModel:
             self.changed.emit()
             return
         ref = row.get("ref", 0)
+        client = self._client
+        row["loading"] = True
 
         def got(body, error):
-            if error or self._client is None:
+            row.pop("loading", None)
+            if self._client is not client:
                 return
             current = getattr(self, which)
             i = next((k for k, r in enumerate(current) if r is row), -1)
             if i < 0:
+                return
+            if error:
+                if self._adapter == "Godot":
+                    name = row.get("name") or row.get("expr") or "this value"
+                    self.said.emit(f"Godot couldn't show the contents of {name}. Click it to try again.", True)
                 return
             kids = [{"ref": v.get("variablesReference", 0), "name": v.get("name", ""), "value": str(v.get("value", ""))[:300], "shown": shown(str(v.get("value", ""))[:300]), "type": v.get("type", ""),
                      "depth": row["depth"] + 1, "scope": False, "expandable": v.get("variablesReference", 0) > 0, "open": False, "parent": ref,
@@ -1001,7 +1011,24 @@ class DebuggerModel:
                         self._tree(which, i + offset)
                         break
             self.changed.emit()
-        self._client.request("variables", {"variablesReference": ref}, got)
+
+        def fetch():
+            client.request("variables", {"variablesReference": ref}, got)
+
+        # Godot 4.8 can time out on a member object until it has inspected the
+        # owning instance. Ask for self first, without opening its row or recursively
+        # fetching its children. Only inspect objects when the person asks to.
+        if self._adapter == "Godot" and row.get("type") == "Object":
+            owner = next((r for r in rows if r.get("name") == "self" and r.get("parent") == row.get("parent")
+                          and r.get("type") == "Object" and r.get("ref")), None)
+            if owner and owner["ref"] != ref and not owner.get("open"):
+                def inspected(_body, _error):
+                    # The frame may have changed while Godot inspected self.
+                    if self._client is client and any(r is row for r in getattr(self, which)):
+                        fetch()
+                client.request("variables", {"variablesReference": owner["ref"]}, inspected)
+                return
+        fetch()
 
     # -------------------------------------------------------------- stepping
     def _go(self, command: str) -> None:
