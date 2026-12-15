@@ -2,6 +2,7 @@
 import re
 import huginn_code_more as more
 
+from .editor_api import CHANGED, after_reports, submit
 from .expressions import debug_expression, lsp_edit_ok
 
 
@@ -77,7 +78,7 @@ class LanguageHistoryMixin:
         if rest and rest[1] == expr and value:
             self.hoverText.emit(rest[0], f"**{expr}**\n\n```\n{value}\n```")
 
-    def format(self, i: int, then=None) -> None:
+    def format(self, i: int, then=None, *, retry=True) -> None:
         if not 0 <= i < len(self._docs):
             return
         d = self._docs[i]
@@ -90,7 +91,23 @@ class LanguageHistoryMixin:
             return
         self._push_changes()
 
+        version = d.version
+
         def got(result, error):
+            after_reports([d], lambda: checked(result))
+
+        def stale(_version=None):
+            if retry and d in self._docs:
+                self.format(self._docs.index(d), then, retry=False)
+                return
+            self.said.emit(CHANGED, True)
+            if then:
+                then()
+
+        def checked(result):
+            if d not in self._docs or d.version != version:
+                stale()
+                return
             if not result:
                 if then:
                     then()
@@ -109,8 +126,17 @@ class LanguageHistoryMixin:
             def at(p):
                 row = min(p["line"], len(lines))
                 return len(d.text) if row >= len(lines) else offsets[row] + more.from16(lines[row], p["character"])
-            if d in self._docs:
-                self._edit_text(self._docs.index(d), [[at(e["range"]["start"]), max(at(e["range"]["start"]), at(e["range"]["end"])), e["newText"]] for e in result])
+            edits = [[at(e["range"]["start"]), max(at(e["range"]["start"]), at(e["range"]["end"])), e["newText"]] for e in result]
+            if getattr(d, "cut", False):
+                self.said.emit(CHANGED, True)
+                if then:
+                    then()
+                return
+            applied = submit(d, edits, retry=stale)
+            if applied is False:
+                return
+            if applied is None:
+                self._edit_text(self._docs.index(d), edits)
             if then:
                 then()
         c.request("textDocument/formatting", {"textDocument": {"uri": d.uri}, "options": {"tabSize": len(self._unit(d).replace("\t", " " * self._tab_width(d))), "insertSpaces": self._unit(d) != "\t"}}, got)

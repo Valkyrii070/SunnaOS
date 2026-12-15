@@ -96,11 +96,10 @@ if not WINDOW:
     from PySide6.QtGui import QTextCursor, QTextDocument  # noqa: E402
     q = QTextDocument()
     q.setPlainText(shown)
-    d.qdoc, d.unsynced = q, False
+    be._track(d, q)
     QTextCursor(q).insertText("Z")
-    be._doc_changed(d, 0, 0, 1)
     ok("nothing in the editor's cut text is taken as typing", d.text == ONE_LINE and not d.dirty)
-    d.qdoc = None
+    be._untrack(d)
 
     # the tab list: worked out once for many reads, again after a change
     calls = []

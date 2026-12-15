@@ -358,7 +358,7 @@ if WINDOW:
 
         def colours_of(name):
             d = next(x for x in be._docs if x.path.endswith(name))
-            out, b = [], d.qdoc.firstBlock() if d.qdoc is not None else None
+            out, b = [], d.editor.surface.document.firstBlock() if d.editor is not None else None
             while b is not None and b.isValid():
                 out.append({b.text()[r.start:r.start + r.length]: r.format.foreground().color().name() for r in b.layout().formats()})
                 b = b.next()

@@ -133,6 +133,10 @@ class Workspace(SettingsMixin, GitMixin, HistoryMixin, VersionControlMixin, Proj
 
     def _edit_text(self, index, edits):
         doc = self._docs[index]
+        from .editor_api import submit
+        result = submit(doc, edits)
+        if result is not None:
+            return result
         for start, end, text in sorted(edits, reverse=True):
             doc.text = doc.text[:start] + text + doc.text[end:]
         doc.version += 1

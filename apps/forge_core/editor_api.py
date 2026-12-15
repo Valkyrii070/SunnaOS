@@ -5,6 +5,7 @@ from typing import Protocol
 
 from .document import Document
 from .loop import Event
+from .text_units import u16
 
 Change = tuple[int, int, str]
 CHANGED = "The file changed while Forge was working. Nothing was replaced."
@@ -39,12 +40,14 @@ class Editor:
         self.attached = False
 
     def attach(self):
+        self.doc.editor = self
         self.attached = True
         self.surface.attach(self.id, self.doc.text, self.doc.version)
 
     def detach(self):
         if self.attached:
             self.attached = False
+            self.doc.editor = None
             self.surface.detach(self.id)
 
     def _current(self, doc_id):
@@ -96,6 +99,7 @@ class Editor:
     def apply(self, edits, base_version, *, retry=None, one_step=True):
         """A retry must compute fresh edits after pending typing has reached the copy."""
         if not self.attached or getattr(self.doc, "cut", False):
+            self.said.emit(CHANGED, True)
             return False
         if base_version == self.doc.version and self.surface.apply_edits(self.id, edits, base_version, one_step):
             return True
@@ -104,3 +108,31 @@ class Editor:
         else:
             self.said.emit(CHANGED, True)
         return False
+
+
+def submit(doc, edits, *, qt_offsets=False, join=False, retry=None):
+    """None means no surface. False means refusal and must never fall back to writing the copy."""
+    editor = getattr(doc, "editor", None)
+    if editor is None:
+        return None
+    if qt_offsets or not doc.astral:
+        changes = [(int(a), int(b), text) for a, b, text in edits]
+    else:
+        changes = [(u16(doc.text, a), u16(doc.text, b), text) for a, b, text in edits]
+    return editor.apply(changes, doc.version, retry=retry, one_step=not join)
+
+
+def after_reports(docs, then):
+    """Check a multi-file reply only after all affected editors have caught up."""
+    pending = {doc.editor for doc in docs if getattr(doc, "editor", None)}
+    if not pending:
+        then()
+        return
+
+    def ready(editor):
+        pending.remove(editor)
+        if not pending:
+            then()
+
+    for editor in list(pending):
+        editor.flush(lambda version, editor=editor: ready(editor))

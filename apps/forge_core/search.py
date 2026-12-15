@@ -7,6 +7,7 @@ from pathlib import Path
 import huginn_vscode as vsc
 
 from .background import background
+from .editor_api import CHANGED, submit
 from .languages import fuzzy
 from .folders import files_in
 from .search_files import LeftAlone, file_stamp, in_scope, replace_in_file, same_case, scope_globs, search_files, search_text
@@ -249,22 +250,42 @@ class SearchMixin:
             """Change an open file in its tab, on the window's own thread. False: stopped before it was done."""
             why, ready = ["It couldn't be changed in its tab."], threading.Event()
 
-            def edit():
+            def edit(retry=False):
+                waiting = False
                 if stop.is_set():                             # (only the window's thread sets it: never half way through this)
                     return
                 try:
                     i = next((n for n, d in enumerate(self._docs) if d is item["doc"]), -1)
-                    if i < 0 or self._docs[i].text != item["text"]:
+                    if i < 0 or (not retry and self._docs[i].text != item["text"]):
                         why[0] = "Its tab was closed." if i < 0 else "It changed in its tab meanwhile."
                     else:
-                        self._edit_text(i, item["edits"])
+                        doc = self._docs[i]
+                        edits = edits_of(doc.text) if retry else item["edits"]
+                        if not edits or getattr(doc, "cut", False):
+                            why[0] = CHANGED
+                            return
+                        # The preview still guards visible changes. Only a refusal
+                        # from the surface allows one fresh scan after pending typing.
+                        again = None if retry else lambda version: edit(True)
+                        applied = submit(doc, edits, retry=again)
+                        if applied is False:
+                            waiting = not retry
+                            if retry:
+                                why[0] = CHANGED
+                            return
+                        if applied is None:
+                            self._edit_text(i, edits)
+                        item["places"] = len(edits)
                         why.clear()
                 finally:
-                    ready.set()
+                    if not waiting:
+                        ready.set()
             self.loop.post(edit)
             while not ready.wait(0.05):
                 if stop.is_set() and not ready.is_set():
                     return False
+                if item["doc"] not in self._docs:
+                    raise LeftAlone("Its tab was closed.")
             if why:
                 raise LeftAlone(why[0])
             return True

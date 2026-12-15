@@ -6,12 +6,12 @@ import tempfile
 from pathlib import Path
 import huginn_code_more as more
 
-from forge_core.file_content import FileContent, LONG_LINE
+from forge_core.document import Document
+from forge_core.file_content import LONG_LINE
 from .code_languages import TEXT_LIMIT, UNSAVED
 
 
-class Doc(FileContent):
-    qdoc = None  # The Qt adapter keeps the editor handle until it attaches a surface.
+class Doc(Document):
 
     def save(self, force: bool = False) -> str:
         target = Path(os.path.realpath(self.path))

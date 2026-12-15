@@ -313,5 +313,5 @@ def advice(sky: Sky) -> str:
         d = self._docs[0]
         d.marks = {14: "mod", 15: "mod", 22: "add", 23: "add"}
         d.problems = [{"line": 17, "col": 11, "endLine": 17, "endCol": 15, "severity": 2, "message": "'base' could be negative when kp is below zero", "source": "demo"}]
-        d.text = d.text.replace("    s = score(sky)", "    s = score(sky)  # one number for the window")
+        self.edit(0, d.text.replace("    s = score(sky)", "    s = score(sky)  # one number for the window"))
         self._changed()

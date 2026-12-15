@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 import huginn_code_more as more
 
+from .editor_api import CHANGED, after_reports, submit
 from .expressions import lsp_edit_ok
 from forge_core.search_files import search_files, search_files_async
 from .lsp_text import local_path
@@ -111,7 +112,7 @@ class LanguageEditsMixin:
         self._results_title = f"{n} reference{'' if n == 1 else 's'} to “{name}”" + ("" if exact else " (by name)")
         self.searchDone.emit()
 
-    def renameSymbol(self, i: int, line: int, col: int, new: str) -> None:
+    def renameSymbol(self, i: int, line: int, col: int, new: str, *, retry=True) -> None:
         """F2: rename the thing under the cursor everywhere it's used (the language server knows where; without one,
         whole words in this file)."""
         new = new.strip()
@@ -128,22 +129,41 @@ class LanguageEditsMixin:
             n = self.rename_in_scenes(d.path, old, new) if d.lang == "GDScript" else 0
             return f" Also in {n} scene{'s' if n != 1 else ''} (their connections and values)." if n else ""
 
+        versions = [(tab, tab.version, tab.path) for tab in self._docs]
+
+        def stale(_version=None):
+            if retry and d in self._docs and self._word_at(d, line, col) == old:
+                self.renameSymbol(self._docs.index(d), line, col, new, retry=False)
+            else:
+                self.said.emit(CHANGED, True)
+
         def in_this_file():
+            if d not in self._docs or self._word_at(d, line, col) != old:
+                self.said.emit(CHANGED, True)
+                return
             text, n = re.subn(rf"\b{re.escape(old)}\b", new, d.text)
-            d.text = text
-            d.version += 1
-            self.textLoaded.emit(i)
-            self._changed()
+            edits = [(0, len(d.text), text)]
+            applied = submit(d, edits, retry=stale)
+            if applied is False:
+                return
+            if applied is None:
+                self._edit_text(self._docs.index(d), edits)
             self.said.emit(f"Renamed {n} use{'s' if n != 1 else ''} in this file (no language helper to look further)." + scenes_too(), False)
         if c and not c.up:
-            self._once_ready(c, lambda: self.renameSymbol(i, line, col, new), in_this_file)
+            self._once_ready(c, lambda: self.renameSymbol(i, line, col, new, retry=retry), in_this_file)
             return
         if not c or not c.caps.get("renameProvider"):
-            in_this_file()
+            after_reports([d], in_this_file)
             return
         self._push_changes()
 
         def got(result, error):
+            after_reports(self._docs, lambda: checked(result, error))
+
+        def checked(result, error):
+            if any(tab not in self._docs or tab.version != version or tab.path != path for tab, version, path in versions):
+                stale()
+                return
             if error or not result:
                 if error:
                     self.said.emit(f"Couldn't rename: {str(error)[:160]}", True)
@@ -156,8 +176,8 @@ class LanguageEditsMixin:
                     edits.setdefault(local_path(change["textDocument"]["uri"]), []).extend(change.get("edits", []))
             for uri, es in (result.get("changes") or {}).items():
                 edits.setdefault(local_path(uri), []).extend(es)
-            done = self.apply_edits(edits)
-            if not self._edits_all:                           # (apply_edits said what wasn't changed, and why)
+            done = self.apply_edits(edits, retry=stale)
+            if not done or not self._edits_all:                           # (apply_edits said what wasn't changed, and why)
                 return
             self.said.emit(f"Renamed “{old}” to “{new}” in {done} file{'s' if done != 1 else ''}. Open files are changed but not saved." + scenes_too(), False)
         c.request("textDocument/rename", {"textDocument": {"uri": d.uri}, "position": {"line": line, "character": col}, "newName": new}, got)
@@ -210,7 +230,7 @@ class LanguageEditsMixin:
         except OSError:
             return False                                      # (gone from disk: the tab is all there is)
 
-    def apply_edits(self, edits: dict, server: bool = False) -> int:
+    def apply_edits(self, edits: dict, server: bool = False, *, retry=None) -> int:
         """LSP text edits per file: open files change in their tabs (unsaved, one undo step); other files are written
         whole (or not at all), or with `server` (a helper asking on its own) opened as unsaved tabs instead, so nothing
         it sends reaches the disk until you save. Every file must be inside the open project (links and ".." can't
@@ -271,7 +291,19 @@ class LanguageEditsMixin:
                 for a, b, t in spans:
                     new = new[:a] + t + new[max(a, b):]
                 if doc is not None:
-                    if not self._doc_edit(doc, [[a, max(a, b), t] for a, b, t in spans]):
+                    changes = [[a, max(a, b), t] for a, b, t in spans]
+                    # Never replay a rename over files already changed by that rename.
+                    if retry and not done and getattr(doc, "editor", None):
+                        if not submit(doc, changes, retry=retry):
+                            return 0
+                        applied = True
+                    else:
+                        applied = self._doc_edit(doc, changes)
+                    if applied is False:
+                        refused.append(name)
+                        why.add("its tab changed meanwhile")
+                        continue
+                    if applied is None:
                         doc.text = new
                         doc.version += 1
                         self._pending = getattr(self, "_pending", set()) | {self._docs.index(doc)}

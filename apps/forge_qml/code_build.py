@@ -52,7 +52,7 @@ class BuildMixin:
         old = getattr(d, "styler", None)
         scope, rules = self._tm_scope(d.lang, d.path, d.text[:400]), self._tm_rules()
         look = (d.lang, scope, getattr(self, "_tm_gen", 0), id(rules), tuple(sorted((str(k), str(v)) for k, v in colours.items())))
-        if old is not None and getattr(d, "styled", None) == look and d.qdoc is qdoc:
+        if old is not None and getattr(d, "styled", None) == look and self._qdoc(i)[0] is qdoc:
             try:
                 if old.document() is not None:                # coloured so already: doing it again would lay a long file out again
                     return
@@ -61,7 +61,6 @@ class BuildMixin:
         if old is not None:
             old.setDocument(None)
         d.styled = look
-        d.qdoc_owner = doc_obj                                # (kept: Python's handle on the document lasts only as long as this one)
         # Colouring a line tells the document's layout, which then goes over every line after it: line by line through
         # a long file that's many seconds (20,000 lines: a minute). So the layout waits while all of it is coloured,
         # then lays the whole text out once. (Text set after this is coloured as it arrives, in one go.)
@@ -78,7 +77,7 @@ class BuildMixin:
         if paused:
             d.styler.rehighlight()
             qdoc.setPageSize(size)
-        self._track(d, qdoc)
+        self._track(d, qdoc, doc_obj)
 
     LAZY = 400_000                                            # characters (or 8,000 lines): coloured after it's shown, a slice at a time
 

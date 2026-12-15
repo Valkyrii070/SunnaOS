@@ -1,10 +1,9 @@
 """Forge: rename, references and workspace edits."""
 from PySide6.QtCore import Slot
-from PySide6.QtGui import QTextCursor
-import huginn_code_more as more
 
 from .code_document import Doc
 from forge_core.workspace import Workspace
+from forge_core.editor_api import submit
 
 
 class EditsMixin:
@@ -41,41 +40,18 @@ class EditsMixin:
         return self._workspace.apply_edits(edits, server)
 
     # ================================================================ round four
-    def _doc_edit(self, d: Doc, edits: list, qt_offsets: bool = False, join: bool = False) -> bool:
-        """Edits [[start, end, text]] made in an open tab's own document, all as one step of its undo. The editor
-        shows them at once and tells the rest of Code through its usual way (the text changed)."""
-        styler = getattr(d, "styler", None)
-        doc = styler.document() if styler is not None else None
-        if doc is None or getattr(d, "cut", False):           # (shown cut: its editor holds something else; the text is changed)
-            return False
-        base = d.text
-        cur = QTextCursor(doc)
-        if join:                                              # letters typed one after another: one undo step for the word
-            cur.joinPreviousEditBlock()
-        else:
-            cur.beginEditBlock()
-        for a, b, t in sorted(edits, key=lambda e: (e[0], e[1]), reverse=True):
-            a, b = (int(a), int(b)) if qt_offsets else (more.u16(base, int(a)), more.u16(base, int(b)))
-            cur.setPosition(max(0, a))
-            cur.setPosition(max(0, b), QTextCursor.KeepAnchor)
-            cur.insertText(t)
-        cur.endEditBlock()
-        if d in self._docs and d.qdoc is not doc:             # (the editor's document is followed: it has said so already)
-            self.edit(self._docs.index(d), self._doc_text(doc))
-        return True
+    def _doc_edit(self, d: Doc, edits: list, qt_offsets: bool = False, join: bool = False) -> bool | None:
+        return submit(d, edits, qt_offsets=qt_offsets, join=join)
 
-    def _edit_text(self, i: int, edits: list) -> None:
-        """Change tab i by offsets into its text: undoably in its editor, or (no editor yet) in the text itself."""
+    def _edit_text(self, i: int, edits: list):
         d = self._docs[i]
-        if self._doc_edit(d, edits):
-            return
+        result = self._doc_edit(d, edits)
+        if result is not None:
+            return result
         text = d.text
         for a, b, t in sorted(edits, key=lambda e: (e[0], e[1]), reverse=True):
             text = text[:a] + t + text[b:]
-        d.text = text
-        d.version += 1
-        self._pending = getattr(self, "_pending", set()) | {i}
-        self._lint.start()
+        self.edit(i, text)
         self.textLoaded.emit(i)
         self._changed()
 
@@ -92,5 +68,7 @@ class EditsMixin:
                 return
             if getattr(self._docs[i], "cut", False):           # (offsets into the cut text the editor shows: not the file's)
                 return
-            if not self._doc_edit(self._docs[i], edits, qt_offsets=True, join=join):
+            if self._doc_edit(self._docs[i], edits, qt_offsets=True, join=join) is None:
+                d = self._docs[i]
+                edits = [(d.python_index(int(a)), d.python_index(int(b)), t) for a, b, t in edits]
                 self._edit_text(i, edits)

@@ -59,12 +59,16 @@ class FileContent:
         self.crlf = pairs > 0 and pairs >= text.count("\n") - pairs     # the file's own line endings: what most of its lines have
         alone = text.count("\r") - pairs                               # a bare carriage return: the editor shows it as a line end too
         self.mixed = (pairs > 0 and pairs != text.count("\n")) or alone > 0   # (some of each: left as they are until something is changed)
-        self.text = self.saved = text.replace("\r\n", "\n").replace("\r", "\n") if (pairs or alone) else text
+        loaded = text.replace("\r\n", "\n").replace("\r", "\n") if (pairs or alone) else text
         # a line of tens of thousands of characters (a minified .json or .js) takes the editor seconds to lay out, and
         # as long again for each key typed in it: such a file is shown with its long lines cut, read-only, until asked
-        self.longest = max((len(x) for x in self.text.split("\n")), default=0) if len(self.text) > LONG_LINE else 0
+        self.longest = max((len(x) for x in loaded.split("\n")), default=0) if len(loaded) > LONG_LINE else 0
         self.cut = self.longest > LONG_LINE
+        self._loaded(loaded)
         self.mtime = p.stat().st_mtime
         self.lang = language_of(self.path, text[:200])
         if not os.access(p, os.W_OK):
             self.read_only, self.why = True, "You don't have permission to change this file."
+
+    def _loaded(self, text):
+        self.text = self.saved = text

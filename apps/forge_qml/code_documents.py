@@ -1,14 +1,14 @@
 """Forge: open tabs, document changes and saving."""
 import json
-import re
 import shutil
 import subprocess
 import threading
 import time
 from pathlib import Path
 from forge_core.workspace import Workspace
+from forge_core.editor_api import Editor, submit
+from .qt_editor import QtTextSurface, raw_text
 from PySide6.QtCore import QStandardPaths, Slot
-from PySide6.QtGui import QTextCursor
 from forge_core import build as hb
 from forge_core import godot_scene as gs
 import huginn_code_more as more
@@ -48,6 +48,7 @@ class DocumentsMixin:
         self._guard(d)                                         # checked in to Perforce, or a lockable LFS file
         self._stash_apply(d)
         self._docs.append(d)
+        self._observe(d)
         idx = len(self._docs) - 1
         if d.path not in self._watch.files():
             self._watch.addPath(d.path)
@@ -87,6 +88,7 @@ class DocumentsMixin:
         self._stash_drop(d)                                   # closed without saving: you said to let it go
         if not d.path.startswith("untitled:"):
             self._closed = [p for p in self._closed if p != d.path][-19:] + [d.path]
+        self._untrack(d)
         del self._docs[i]
         if not self._docs:
             self._at = -1
@@ -142,94 +144,48 @@ class DocumentsMixin:
             self._changed()
 
     # ---------------------------------------------------------------- the editor's document, followed as it changes
-    ASTRAL = re.compile("[\U00010000-\U0010FFFF]")
+    def _observe(self, d):
+        if not hasattr(d, "observer"):
+            d.observer = d.changed.connect(self._document_changed)
 
-    def _track(self, d: Doc, qdoc) -> None:
-        """From now on `d.text` follows the editor's own document by what changed in it: a letter typed costs a letter,
-        not a copy of the whole file passed from the window (and compared, and counted) for every key."""
-        if d.qdoc is qdoc:
+    def _track(self, d, qdoc, owner=None):
+        if d.editor and d.editor.surface.document is qdoc:
             return
-        if d.qdoc is not None:
-            try:
-                d.qdoc.contentsChange.disconnect(d.on_change)
-            except (RuntimeError, TypeError):
-                pass
-        d.qdoc = qdoc
-        d.on_change = lambda at, gone, came, d=d: self._doc_changed(d, at, gone, came)
-        qdoc.contentsChange.connect(d.on_change)
-        d.astral = bool(self.ASTRAL.search(d.text))
-        d.unsynced = True                                     # (the editor takes its text after this: until it has, nothing it says is typing)
+        self._untrack(d)
+        self._observe(d)
+        surface = QtTextSurface(qdoc, owner)
+        editor = surface.editor = Editor(d, surface)
+        editor.said.connect(self.said.emit)
+        editor.attach()
 
-    @staticmethod
-    def _doc_text(qdoc) -> str:
-        return qdoc.toRawText().replace("\u2029", "\n")       # (the document's own characters: a no-break space stays one)
+    def _untrack(self, d):
+        if d.editor:
+            d.editor.detach()
 
-    @staticmethod
-    def _span(old: str, new: str) -> tuple:
-        return Workspace._span(old, new)
+    _doc_text = staticmethod(raw_text)
+    _span = staticmethod(Workspace._span)
 
-    def _doc_changed(self, d: Doc, at: int, gone: int, came: int) -> None:
-        """The editor's document changed (typing, pasting, Undo, an edit Code made in it). Colouring doesn't come here:
-        only the text does."""
-        q = d.qdoc
-        if q is None or d not in self._docs or getattr(d, "cut", False):   # (shown cut, read-only: what it shows isn't the text)
+    def _took(self, d, new, at, was, seg):
+        self._observe(d)
+        if submit(d, [(at, at + len(was), seg)]) is None:
+            d.replace_snapshot(new, d.version + 1)
+
+    def _document_changed(self, d, version, changes):
+        if d not in self._docs:
             return
-        old = d.text
-        try:
-            if getattr(d, "unsynced", False):                 # the editor hasn't taken the text yet (or again): wait till it has
-                if self._doc_text(q) == old:
-                    d.unsynced = False
-                return
-            whole = d.astral or gone < 0 or gone + came > 20000 or (at == 0 and gone >= len(old))
-            if not whole:
-                cur = QTextCursor(q)
-                cur.setPosition(at)
-                cur.setPosition(min(at + came, q.characterCount() - 1), QTextCursor.MoveMode.KeepAnchor)
-                seg = cur.selectedText().replace("\u2029", "\n")
-                was = old[at:at + gone]
-                if seg == was:
-                    return
-                new = old[:at] + seg + old[at + gone:]
-                if len(new) != q.characterCount() - 1 or self.ASTRAL.search(seg):
-                    whole = True
-            if whole:
-                new = self._doc_text(q)
-                if new == old:
-                    return
-                d.astral = bool(self.ASTRAL.search(new))
-                at, was, seg = self._span(old, new)
-        except RuntimeError:                                  # (the editor has gone)
-            d.qdoc = None
-            return
-        self._took(d, new, at, was, seg)
-
-    def _took(self, d: Doc, new: str, at: int, was: str, seg: str) -> None:
-        """d's text is now `new`: `was` at `at` became `seg`."""
         i = self._docs.index(d)
         if self.setting("files.autoSave") == "afterDelay":
             self._auto_save.start()
-        delta = seg.count("\n") - was.count("\n")
         styler = getattr(d, "styler", None)
-        if delta and (self._dbg.lines_for(d.path) or (styler is not None and styler.sem)):
-            # breakpoints and the helper's colours below an added or removed line move with their code. Lines after
-            # the change's first line move; that line itself too when whole lines went in or out before it (Enter at
-            # its start, or lines cut from there): it used to stay put when Enter was pressed at the end of the line
-            # above it, and move when pressed in the middle of it
-            first = new.count("\n", 0, at)
-            col = at - (new.rfind("\n", 0, at) + 1)
-            at_line = first - 1 if col == 0 and (seg.endswith("\n") or was.endswith("\n")) else first
+        for at_line, delta in d.shifts:
             self._dbg.shift(d.path, at_line, delta)
             if styler is not None:
                 styler.shift(at_line, delta)
-        was_dirty = d.dirty
-        d.text = new
-        d.version += 1
-        d.changed_at = time.monotonic()
         self._pending = getattr(self, "_pending", set()) | {i}
         self._lint.start()
         self._live.start()
         self._stash.start()
-        if d.dirty != was_dirty:
+        if d.dirty != d.was_dirty:
             self._changed()
         if d.guard and not d.claiming:                        # a checked-in or lockable file: yours first
             self._claim_soon(d)
@@ -246,67 +202,42 @@ class DocumentsMixin:
         if text == d.text:
             return
         at, was, seg = self._span(d.text, text)
-        if d.qdoc is not None:
-            d.unsynced = True                                  # (the editor's document hasn't this yet: it takes the whole again, soon)
         self._took(d, text, at, was, seg)
 
-    # where things are, asked of the editor's document (no line list rebuilt from the whole text)
-    def _qdoc(self, i: int):
+    def _qdoc(self, i):
         d = self._docs[i] if 0 <= i < len(self._docs) else None
-        if d is None or d.qdoc is None:
-            return None, d
-        try:
-            d.qdoc.characterCount()
-        except RuntimeError:
-            d.qdoc = None
-        return d.qdoc, d
+        return (d.editor.surface.document if d and d.editor else None), d
 
     @Slot(int, int, result="QVariantList")
     def lineColOf(self, i: int, at: int) -> list:
-        """[line, column] of a place in tab i (as the editor counts)."""
-        q, d = self._qdoc(i)
-        if q is not None:
-            b = q.findBlock(max(0, min(at, q.characterCount() - 1)))
-            return [b.blockNumber(), at - b.position()]
-        t = d.text if d else ""
-        at = max(0, min(at, len(t)))
-        return [t.count("\n", 0, at), at - t.rfind("\n", 0, at) - 1]
+        if not 0 <= i < len(self._docs):
+            return [0, 0]
+        d = self._docs[i]
+        line, col = d.line_col(at)
+        # Qt clamps the block lookup but subtracts its start from the original position.
+        return [line, at - d.offset(line, 0) if d.editor else col]
 
     @Slot(int, int, int, result=int)
     def posOf(self, i: int, line: int, col: int) -> int:
-        """The place of a line and column in tab i (a column past the line's end runs on, as before)."""
-        q, d = self._qdoc(i)
-        if q is not None:
-            b = q.findBlockByNumber(max(0, min(line, q.blockCount() - 1)))
-            return max(0, min(q.characterCount() - 1, b.position() + col))
-        t = d.text if d else ""
-        starts = [0] + [m.end() for m in re.finditer("\n", t)]
-        return max(0, min(len(t), starts[max(0, min(line, len(starts) - 1))] + col))
+        if not 0 <= i < len(self._docs):
+            return 0
+        d = self._docs[i]
+        # Existing callers can run past a newline, unlike Document.offset.
+        return min(d.length16, max(0, d.offset(line, 0) + col))
 
     @Slot(int, int, result="QVariantList")
     def lineSpan(self, i: int, at: int) -> list:
-        """[start, end] of the line a place is on (the end before its line break)."""
-        q, d = self._qdoc(i)
-        if q is not None:
-            b = q.findBlock(max(0, min(at, q.characterCount() - 1)))
-            return [b.position(), b.position() + b.length() - 1]
-        t = d.text if d else ""
-        at = max(0, min(at, len(t)))
-        end = t.find("\n", at)
-        return [t.rfind("\n", 0, at) + 1, end if end >= 0 else len(t)]
+        return list(self._docs[i].line_span(at)) if 0 <= i < len(self._docs) else [0, 0]
 
     @Slot(int, result=bool)
     def inStep(self, i: int) -> bool:
-        """Whether tab i's editor already holds its text (so taking it again would only lay it out again)."""
-        q, d = self._qdoc(i)                                  # (compared, not assumed: the text may have just been replaced here)
-        return q is not None and not getattr(d, "unsynced", True) and self._doc_text(q) == d.text
+        q, d = self._qdoc(i)
+        return q is not None and not d.editor.surface.unsynced and raw_text(q) == d.text
 
     def _out_of_step(self, i: int) -> None:
-        """Tab i's text was replaced here (read again from disk, a replacement made in it, …): until its editor has
-        taken it, nothing the editor says is typing."""
         q, d = self._qdoc(i)
-        if q is not None and self._doc_text(q) != d.text:
-            d.unsynced = True
+        if q is not None and not self.inStep(i):
+            d.editor.surface.set_text(d.editor.id, d.text, d.version, False)
 
     @Slot(int, result=str)
     def textOf(self, i: int) -> str:
@@ -321,7 +252,7 @@ class DocumentsMixin:
         the editor a second or more)."""
         if 0 <= i < len(self._docs) and getattr(self._docs[i], "cut", False):
             d = self._docs[i]
-            d.cut, d.unsynced = False, True
+            d.cut = False
             self.textLoaded.emit(i)
             self._changed()
 
@@ -339,7 +270,12 @@ class DocumentsMixin:
         size = str(cfg.get("indent_size", ""))
         indent = "\t" if cfg.get("indent_style") == "tab" else int(size) if size.isdigit() and 0 < int(size) <= 8 else 2
         d.cut = False
-        self.edit(i, json.dumps(data, indent=indent, ensure_ascii=False) + "\n")
+        text = json.dumps(data, indent=indent, ensure_ascii=False) + "\n"
+        if d.editor:
+            d.editor.surface.set_text(d.editor.id, text, d.version + 1, False)
+            d.replace_snapshot(text, d.version + 1)
+        else:
+            self.edit(i, text)
         self.textLoaded.emit(i)
         self._changed()
         return ""
@@ -453,10 +389,11 @@ class DocumentsMixin:
                 more.history_keep(d.path, d.text)
             d.nb_stale = False                                     # (a notebook's cells are read again from what is on disk)
             try:
+                d.version += 1
                 d.load()
             except (OSError, RuntimeError):
+                d.version -= 1
                 return
-            d.version += 1
             self._pending = getattr(self, "_pending", set()) | {i}
             self._lint.start()
             self._marks(d)

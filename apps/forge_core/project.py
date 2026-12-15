@@ -106,6 +106,8 @@ class ProjectMixin:
         self.closing.emit()
         for d in self._docs:
             self.fileClosing.emit(d)
+            if getattr(d, "editor", None):
+                d.editor.detach()
             self.notebookClosed.emit(d.path)
         self._docs, self._at = [], -1
         self.serversClosed.emit()
@@ -400,6 +402,8 @@ class ProjectMixin:
             d = self._docs[i]
             if d.path == path or d.path.startswith(path + os.sep):
                 self.fileClosing.emit(d)
+                if getattr(d, "editor", None):
+                    d.editor.detach()
                 del self._docs[i]
         self._at = min(self._at, len(self._docs) - 1)
         self._files_cache = None

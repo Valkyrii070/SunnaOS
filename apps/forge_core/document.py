@@ -40,6 +40,7 @@ def _splice(index, start, end, inserted, delta):
 class Document(FileContent):
     def __init__(self, path):
         super().__init__(path)
+        self.editor = None
         self.changed = Event()
         self.shifts = []
         self.was_dirty = False
@@ -54,6 +55,12 @@ class Document(FileContent):
         self._text = text
         self._starts = None
         self.astral = not text.isascii() and bool(ASTRAL.search(text))
+
+    def _loaded(self, text):
+        if self.editor:
+            # Reload is a whole replacement. QML will take the text after restyle.
+            self.editor.surface.set_text(self.editor.id, text, self.version, False)
+        super()._loaded(text)
 
     def _index(self):
         if self._starts is None:
@@ -121,6 +128,7 @@ class Document(FileContent):
         return True
 
     def _apply(self, changes, version):
+        self._index()
         self.was_dirty = self.dirty
         self.shifts = []
         for start, end, inserted in changes:

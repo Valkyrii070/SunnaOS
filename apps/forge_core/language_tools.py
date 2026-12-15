@@ -65,8 +65,8 @@ class LanguageTools(
         return self.saved_line(index, line)
 
     def _doc_edit(self, doc, edits):
-        # Without an attached editor, apply_edits changes the text buffer directly.
-        return False
+        from .editor_api import submit
+        return submit(doc, edits)
 
     def _tab_width(self, doc):
         return self.setting("editor.tabSize", doc)
