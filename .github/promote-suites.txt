@@ -225,3 +225,11 @@ forge_core_project_test
 forge_core_run_test
 forge_core_languages_test
 forge_core_debug_commands_test
+forge_core_notebooks_test
+forge_core_project_ai_test
+code_ai_diff_test
+forge_core_test_runner_test
+forge_core_remote_test
+forge_core_containers_test
+forge_core_deck_test
+forge_core_shipping_test
