@@ -200,3 +200,5 @@ search_projects_test
 clips_launch_test
 files_thumbs_safe_test
 easel_ora_save_test
+code_debug_godot_test
+code_studio_version_test
