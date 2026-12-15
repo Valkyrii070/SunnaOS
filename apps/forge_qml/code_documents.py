@@ -282,12 +282,44 @@ class DocumentsMixin:
 
     @Slot(int, bool, result=str)
     def save(self, i: int, force: bool = False) -> str:
-        """"" saved, "changed" (the file changed on disk since: ask, then force), "failed"."""
+        """Only an empty result lets the window close the tab as saved."""
         if not 0 <= i < len(self._docs):
             return "failed"
-        d = self._docs[i]
-        self._stamps.clear()                                  # (saving follows the .editorconfig as it is this moment)
+        return self._request_save(self._docs[i], force)
+
+    def _after_flush(self, d, action):
+        # The Qt signal arrives synchronously. A deferred surface must neither
+        # block the window nor let Close or Run treat the old copy as saved.
+        path = d.path
+        result = "pending"
+        returned = False
+
+        def ready(version):
+            nonlocal result
+            if d not in self._docs or d.path != path or version != d.version:
+                result = "failed"
+                return
+            result = action()
+            if returned and result == "changed":
+                self.said.emit(f"{Path(path).name} changed on disk: save again to replace it.", True)
+
+        d.flush(ready)
+        returned = True
+        return result
+
+    def _request_save(self, d, force=False, *, dirty_only=False, formatted=False):
         self._nb_flush(d)
+
+        def prepare():
+            if dirty_only and not d.dirty:
+                return "unchanged"
+            return self._prepare_save(d, force, formatted)
+
+        return self._after_flush(d, prepare)
+
+    def _prepare_save(self, d, force, formatted):
+        i = self._docs.index(d)
+        self._stamps.clear()                                  # (saving follows the .editorconfig as it is this moment)
         if d.guard and not d.read_only:                       # checked in, or lockable: checked out or locked before it's written
             why = self._claim_now(d)
             if why:
@@ -296,20 +328,31 @@ class DocumentsMixin:
         if d.read_only:
             self.said.emit(d.why or "This file is read only.", True)
             return "failed"
-        if self._config(d).get("format_on_save") == "true" and not getattr(self, "_formatting", False):
+        if not formatted and self._config(d).get("format_on_save") == "true":
             c = self._client_for(d, start=False)
-            if c and c.up and c.caps.get("documentFormattingProvider"):   # formatted first, then saved (when the formatter answers)
-                self._formatting = True
+            if c and c.up and c.caps.get("documentFormattingProvider"):
+                path = d.path
+                result = "pending"
+                returned = False
 
                 def after():
-                    try:
-                        if d in self._docs and self.save(self._docs.index(d), force) == "changed":
-                            self.said.emit(f"{Path(d.path).name} changed on disk: save again to replace it.", True)
-                    finally:
-                        self._formatting = False
+                    nonlocal result
+                    if d not in self._docs or d.path != path:
+                        result = "failed"
+                        return
+                    result = self._request_save(d, force, formatted=True)
+                    if returned and result == "changed":
+                        self.said.emit(f"{Path(path).name} changed on disk: save again to replace it.", True)
+
                 self.format(i, then=after)
-                return ""
-        self._tidy_before_save(i)
+                returned = True
+                return result
+        if self._tidy_before_save(i):
+            # Trimming and adding a newline are editor edits with their own reports.
+            return self._after_flush(d, lambda: self._write_tab(d, force))
+        return self._write_tab(d, force)
+
+    def _write_tab(self, d, force):
         keep = self.setting("huginn.localHistory") and not self._demo and not d.path.startswith("untitled:")
         if keep and d.saved and d.saved != d.text and not more.history_list(d.path):
             more.history_keep(d.path, d.saved, time.time() - 1)     # (what the file held before Code first changed it)
@@ -352,19 +395,22 @@ class DocumentsMixin:
         mode = self.setting("files.autoSave")
         if self._demo or not ((why == "delay" and mode == "afterDelay") or (why == "focus" and mode in ("onFocusChange", "afterDelay"))):
             return
-        for i, d in enumerate(self._docs):
-            if d.dirty and not d.read_only and not d.path.startswith("untitled:"):
+        for d in self._docs:
+            if (d.dirty or d.editor) and not d.read_only and not d.path.startswith("untitled:"):
                 try:
-                    if Path(d.path).is_file() and abs(Path(d.path).stat().st_mtime - (d.mtime or 0)) > 0.001:
+                    if d.dirty and Path(d.path).is_file() and abs(Path(d.path).stat().st_mtime - (d.mtime or 0)) > 0.001:
                         continue                                    # changed on disk: that question is asked when you save
                 except OSError:
                     continue
-                self.save(i, False)
+                self._request_save(d, dirty_only=True)
 
     @Slot(result=int)
     def _save_first(self) -> bool:
         """Before Run, Debug, a build or tests: everything saved, or say what wasn't (so what runs is what's on screen)."""
-        self.saveAll()
+        _, pending = self._save_tabs()
+        if pending:
+            self.said.emit("Still saving. Try again when the files have been saved.", True)
+            return False
         left = [Path(d.path).name for d in self._docs if d.dirty and not d.path.startswith("untitled:")]
         if left:
             self.said.emit(f"Not started: {', '.join(left[:3])}{'…' if len(left) > 3 else ''} couldn't be saved "
@@ -373,11 +419,21 @@ class DocumentsMixin:
         return True
 
     def saveAll(self) -> int:
-        n = 0
-        for i, d in enumerate(self._docs):
-            if d.dirty and self.save(i, False) == "":
-                n += 1
-        return n
+        count, _ = self._save_tabs()
+        return count
+
+    def _save_tabs(self):
+        count = 0
+        pending = False
+        for d in list(self._docs):
+            # Even a clean copy can have a keystroke in flight.
+            if d.dirty or d.editor or getattr(d, "nb_stale", False):
+                result = self._request_save(d, dirty_only=True)
+                if result == "":
+                    count += 1
+                elif result == "pending":
+                    pending = True
+        return count, pending
 
     @Slot(int)
     def reload(self, i: int) -> None:

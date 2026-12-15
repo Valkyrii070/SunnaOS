@@ -87,7 +87,7 @@ class FormattingMixin:
             return 4
 
     # ---------------------------------------------------------------- tidy when saving
-    def _tidy_before_save(self, i: int) -> None:
+    def _tidy_before_save(self, i: int) -> bool:
         d = self._docs[i]
         cfg = self._config(d)
         trim, final = cfg.get("trim_trailing_whitespace") == "true", cfg.get("insert_final_newline") == "true"
@@ -107,6 +107,8 @@ class FormattingMixin:
                 elif len(new) < len(old):
                     edits.append([starts[len(new)] - 1, len(d.text), ""])
                 self._edit_text(i, edits)
+                return True
+        return False
 
     @Slot(str, bool)
     def setOption(self, key: str, on: bool) -> None:

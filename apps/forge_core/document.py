@@ -61,6 +61,14 @@ class Document(FileContent):
             # Reload is a whole replacement. QML will take the text after restyle.
             self.editor.surface.set_text(self.editor.id, text, self.version, False)
         super()._loaded(text)
+        self.saved_version = self.version
+
+    def flush(self, then):
+        """Run the continuation only once all earlier editor changes are in the copy."""
+        if self.editor:
+            self.editor.flush(then)
+        else:
+            then(self.version)
 
     def _index(self):
         if self._starts is None:

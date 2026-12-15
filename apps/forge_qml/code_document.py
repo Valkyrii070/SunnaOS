@@ -19,9 +19,11 @@ class Doc(Document):
             return "changed"
         if (self.text == self.saved and getattr(self, "mixed", False) and target.exists()
                 and self.mtime and abs(target.stat().st_mtime - self.mtime) <= 0.001):
+            self.saved_version = self.version
             return ""                                         # nothing was changed: its mixed line endings stay exactly as they were
         self.mixed = False
-        text = self.text.replace("\n", "\r\n") if self.crlf else self.text
+        source, version = self.text, self.version
+        text = source.replace("\n", "\r\n") if self.crlf else source
         try:
             data = (self.wide or (b"\xef\xbb\xbf" if self.bom else b"")) + text.encode(self.encoding)
         except UnicodeEncodeError:
@@ -32,7 +34,7 @@ class Doc(Document):
             huginn_store.write_bytes(target, data, mode=None, preserve_mode=True)
         except PermissionError:                               # a file you may change in a folder you may not: written in place
             self._in_place(target, data)
-        self.saved = self.text
+        self.saved, self.saved_version = source, version
         try:
             self.mtime = target.stat().st_mtime
         except OSError:
