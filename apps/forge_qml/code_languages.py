@@ -89,12 +89,9 @@ TYPES = {
                "int8 int16 int32 int64 uint8 uint16 uint32 uint64".split()),                # (the last eight are Unreal's)
 }
 HASH_LINES = ("C", "C++", "GLSL", "HLSL", "Godot Shader", "C#")          # a line starting with # is the preprocessor's
-SERVER_SETTINGS = {"pylsp": {"plugins": {"pycodestyle": {"enabled": False}, "mccabe": {"enabled": False}, "pyflakes": {"enabled": True}}}}
 SHEBANG = {"python": "Python", "bash": "Shell", "sh": "Shell", "zsh": "Shell", "node": "JavaScript", "godot": "GDScript"}
 # {f} is the file and {out} a program built from it, both quoted for the shell when filled in (a file may be called
 # anything, $(…) and quotes included); what's built goes in a folder only you can read, never a shared /tmp name.
-LSP_MAX = 64 * 1024 * 1024                                # the most one language-server message may be
-LSP_WAIT_MS = 30_000                                      # how long one question to a helper may go unanswered
 LSP_RESTARTS = 3                                          # a helper that stopped is started again this many times a session
 RUNNERS = {"Python": "python3 {f}", "Shell": "bash {f}", "JavaScript": "node {f}", "TypeScript": "{tsx} {f}", "Go": "go run {f}",
            "C": "cc {f} -o {out} && {out}", "C++": "c++ {f} -o {out} && {out}", "Lua": "lua {f}", "GLSL": "glslangValidator {f}", "Rust": "rustc {f} -o {out} && {out}"}

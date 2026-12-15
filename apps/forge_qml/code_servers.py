@@ -123,8 +123,9 @@ class ServersMixin:
         """GDScript's helper went: the editor was closed (looked for again on the next file), or the Godot Forge
         started never answered (not started again this session; the editor still is, when it's opened)."""
         key = (client.root, "GDScript")
-        if self._servers.get(key) is client:
-            self._servers.pop(key, None)
+        if self._servers.get(key) is not client:
+            return  # A new project can already have a replacement while the old bridge closes.
+        self._servers.pop(key, None)
         note = ""
         if quiet and not getattr(client, "answered", False) and not getattr(client, "_planned", False):
             self._quiet_failed = getattr(self, "_quiet_failed", set()) | {str(client.root)}

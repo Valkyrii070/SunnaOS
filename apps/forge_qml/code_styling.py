@@ -12,9 +12,6 @@ from .code_document import LONG_LINE
 # ============================================================================================ colouring
 # The language helper's semantic tokens (what each name is: a parameter, a property, a type…) as the styler's kinds.
 # Comments, strings, numbers, key words and operators are left to the styler's own reading of the line.
-SEM_TYPES = ["namespace", "type", "class", "enum", "interface", "struct", "typeParameter", "parameter", "variable", "property", "enumMember", "event",
-             "function", "method", "macro", "keyword", "modifier", "comment", "string", "number", "regexp", "operator", "decorator", "label"]
-SEM_MODS = ["declaration", "definition", "readonly", "static", "deprecated", "abstract", "async", "modification", "documentation", "defaultLibrary"]
 SEM_KIND = {"namespace": "ns", "type": "type", "class": "type", "enum": "type", "interface": "type", "struct": "type", "typeParameter": "type",
             "concept": "type", "parameter": "param", "property": "prop", "field": "prop", "enumMember": "enumm", "event": "prop", "function": "func",
             "method": "func", "member": "func", "macro": "deco", "decorator": "deco", "attribute": "deco", "label": "deco", "variable": "plain"}

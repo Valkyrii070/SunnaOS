@@ -43,15 +43,16 @@ import huginn_vscode as vsc
 
 from forge_qml.code_languages import (
     ASSOCIATIONS, BORROWED, BUILT, CPP_MARKS, CSHARP_DIR, CSHARP_LS_SHA512, CSHARP_LS_URL, CSHARP_LS_VERSION, EXTRA_BIN,
-    GRAMMAR_LANGS, HASH_LINES, HEAVY, LANGS, LANG_PACKS, LIST_LIMIT, LSP_MAX, LSP_RESTARTS, LSP_WAIT_MS, NEW_NAMES,
-    NPM_GROUPS, NPM_LOCK_DIR, NPM_LOCK_PATH, NPM_LOCK_SHA256, NPM_REGISTRY, RUNNERS, SERVER_SETTINGS, SHEBANG,
+    GRAMMAR_LANGS, HASH_LINES, HEAVY, LANGS, LANG_PACKS, LIST_LIMIT, LSP_RESTARTS, NEW_NAMES,
+    NPM_GROUPS, NPM_LOCK_DIR, NPM_LOCK_PATH, NPM_LOCK_SHA256, NPM_REGISTRY, RUNNERS, SHEBANG,
     STASH_LIMIT, STATE, TEMPLATES, TEXT_LIMIT, TOOLS_HOME, TYPES, TYPESCRIPT_DIR, UNSAVED, _NuGetRedirect, _VEC,
     _fetch_csharp_ls, _install_csharp_ls, _install_npm_tools, _install_tool_snapshot, _language_of, _run_tool_install,
     built_program, cpp_header, fuzzy, grammar_languages, language_of, rank_symbols, which,
 )
 from forge_qml.code_files import as_float, as_int, make_new
 from forge_qml.code_document import Doc, LONG_LINE, SHOWN_OF_LONG, cut_long, indent_of
-from forge_qml.code_styling import CodeStyler, SEM_KIND, SEM_MODS, SEM_TYPES, _Formats, _rule_settings, decode_semantic
+from forge_qml.code_styling import CodeStyler, SEM_KIND, _Formats, _rule_settings, decode_semantic
+from forge_core.lsp import LSP_MAX, LSP_WAIT_MS, SEM_MODS, SEM_TYPES, SERVER_SETTINGS
 from forge_qml.code_client import LspClient, doc_text
 from forge_qml.code_git_data import VCS_EMPTY, ago, diff_rows, git, lane_graph, parse_blame, parse_hunks, parse_log, parse_status, show_rows
 from forge_qml.code_test_data import (
