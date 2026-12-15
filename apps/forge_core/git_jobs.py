@@ -31,7 +31,6 @@ class _Job(GitMixin, HistoryMixin, VersionControlMixin):
         self._docs = []
         for tab in workspace._docs:
             doc = copy.copy(tab)
-            doc.qdoc = None
             self._docs.append(doc)
         self.messages = []
         self.reloads = []

@@ -18,7 +18,6 @@ class FileContent:
         self.head = None                                      # its text at the last commit (None: not committed, or not asked yet)
         self.stashed = None                                   # the unsaved text last put by in UNSAVED
         self.found = (None, [])                               # what differs from `head`, for the text it was worked out from
-        self.qdoc = None                                      # the editor's own document, once it has one: `text` follows it
         self.astral = False                                   # characters past U+FFFF in it (Qt counts those as two)
 
     @property

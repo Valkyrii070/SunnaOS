@@ -11,6 +11,8 @@ from .code_languages import TEXT_LIMIT, UNSAVED
 
 
 class Doc(FileContent):
+    qdoc = None  # The Qt adapter keeps the editor handle until it attaches a surface.
+
     def save(self, force: bool = False) -> str:
         target = Path(os.path.realpath(self.path))
         if not force and target.exists() and self.mtime and abs(target.stat().st_mtime - self.mtime) > 0.001:
