@@ -316,7 +316,7 @@ def main() -> int:
         import huginn_code
         bug = args.page[4:] if args.page.startswith("bug:") else ""
         if bug and not target:                                     # (a bug report alone: its game's project, if Forge has had it open)
-            import huginn_code_game
+            from forge_core import game as huginn_code_game
             target = huginn_code_game.project_for_report(bug) or target
         from huginn_app_terminal import Shell
         backend = huginn_code.Code(args.demo, str(target or ""), shell_class=Shell, settings=settings, trash=move_to_trash)

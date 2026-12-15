@@ -3,7 +3,7 @@ import os
 import subprocess
 from pathlib import Path
 from PySide6.QtCore import QProcess, Slot
-import huginn_code_game as hgame
+from forge_core import godot_scene as gs
 import huginn_code_more as more
 import huginn_vscode as vsc
 
@@ -336,7 +336,7 @@ class ProjectMixin:
         except OSError as e:
             return f"Couldn't {how} it: {e.strerror or e}"
         if dst.is_file():                                     # what Godot keeps beside a file (its .uid, its .import) goes with it
-            for side in hgame.gs.sidecars(src):
+            for side in gs.sidecars(src):
                 there = dst.with_name(dst.name + side.name[len(src.name):])
                 if there.exists():                            # (one already there is never written over)
                     self.said.emit(f"{there.name} was there already, so {side.name} stayed where it was.", True)

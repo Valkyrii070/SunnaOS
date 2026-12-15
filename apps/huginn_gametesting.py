@@ -281,7 +281,7 @@ class Testing(QObject):
         if self._demo:
             self.said.emit(f"Would open {Path(folder).name} in Forge", False)
             return
-        import huginn_code_game as hcg
+        from forge_core import game as hcg
         project = hcg.project_for_report(folder)
         subprocess.Popen([sys.executable, str(Path(__file__).resolve().with_name("huginn_app.py")), "code"] + ([project] if project else []) + ["--page", f"bug:{folder}"],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)

@@ -9,7 +9,7 @@ from pathlib import Path
 from PySide6.QtCore import QStandardPaths, Slot
 from PySide6.QtGui import QTextCursor
 from forge_core import build as hb
-import huginn_code_game as hgame
+from forge_core import godot_scene as gs
 import huginn_code_more as more
 import huginn_vscode as vsc
 
@@ -413,7 +413,7 @@ class DocumentsMixin:
         """A file has just been saved: a copy for its history, and the project's own rules read again if it is one."""
         p = Path(d.path)
         self._game.saved(d.path)                              # (the running game picks it up)
-        if p.suffix in hgame.gs.TEXT_SUFFIXES or p.name == "project.godot":
+        if p.suffix in gs.TEXT_SUFFIXES or p.name == "project.godot":
             self._look_tick.start()                           # (a res:// path may have been fixed, or broken)
         if self.setting("huginn.localHistory") and not self._demo:
             more.history_keep(d.path, d.text)

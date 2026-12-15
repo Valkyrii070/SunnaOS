@@ -6,7 +6,7 @@ from PySide6.QtCore import Property, QFileSystemWatcher, QObject, QTimer, Signal
 from forge_core import build as hb
 from forge_qml.build_qt import Builder
 import huginn_code_ai as hca
-import huginn_code_game as hgame
+from forge_qml import game_qt as hgame
 import huginn_shader_preview as hsp
 import huginn_code_deck as hdeck
 import huginn_code_studio as hstudio

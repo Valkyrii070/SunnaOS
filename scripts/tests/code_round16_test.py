@@ -123,7 +123,7 @@ put(other / "report.json", json.dumps({"app": "Hollow Fjord", "when": 1764842400
 
 if not UI:
     from forge_core import godot_link as gl
-    import huginn_code_game as hg
+    from forge_core import game as hg
     import huginn_bugcapture as bc
 
     # ---- Godot's encoding, both ways

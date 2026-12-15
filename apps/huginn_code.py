@@ -22,7 +22,7 @@ from PySide6.QtGui import QColor, QFont, QImage, QKeySequence, QPainter, QSyntax
 from PySide6.QtQuick import QQuickImageProvider
 from forge_core import build as hb
 import huginn_code_ai as hca
-import huginn_code_game as hgame
+from forge_core import game as hgame
 import huginn_shader_preview as hsp
 import huginn_code_deck as hdeck
 import huginn_code_studio as hstudio
