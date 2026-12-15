@@ -79,11 +79,12 @@ class Code(
         self._back.connect(lambda fn: fn())
         self._lang_done.connect(self._language_added)
         self._shell_class, self._settings = shell_class, settings
-        self._workspace = Workspace(QtLoop(self), demo, normalize_key, load_state=False, env_path=EXTRA_BIN)
+        self._dbg = hd.Debugger(self)
+        self._workspace = Workspace(QtLoop(self), demo, normalize_key, load_state=False, env_path=EXTRA_BIN, debugger=self._dbg)
         self._terms, self._term_at, self._busy = [], 0, ""    # the terminals below (tabs), and which is in front
         self._remote_poll = QTimer(self, interval=1000)
         self._remote_poll.timeout.connect(self._remote_check)
-        self._box, self._box_cfg, self._box_tries, self._home_there = None, None, 0, {}
+        self._box, self._box_cfg, self._box_tries = None, None, 0
         self._kernels = {}                                           # {a notebook's path: the Python running its cells}
         self._nb_later = QTimer(self, interval=400, singleShot=True)
         self._nb_later.timeout.connect(self._nb_flush_all)
@@ -110,8 +111,6 @@ class Code(
         self._look_tick.timeout.connect(self._scenes.look)
         self._build = Builder(self, model=self._workspace.build)
         self._connect_run(self._workspace)
-        self._dbg = hd.Debugger(self)
-        self._dbg.hovered.connect(self._hovered)
         self._project = hca.ProjectAI(self)                      # Huginn AI across the project (the AI panel)
         self._workspace._vcs_done.connect(self._vcs_done.emit)
         self._workspace.vcsChanged.connect(self.vcsChanged.emit)
@@ -119,9 +118,6 @@ class Code(
         self._workspace.save = self.save
         self.changed.connect(self._tabs_stale)              # (and after: for anything that announces it without _changed)
         self.changed.connect(self.vcsChanged)
-        self._dbg.landed.connect(self._landed)
-        self._dbg.said.connect(self.said.emit)
-        self._dbg.changed.connect(self._dbg_changed)
         self._watch = QFileSystemWatcher(self)
         self._watch.directoryChanged.connect(lambda _p: self._soon.start())
         self._watch.fileChanged.connect(lambda _p: self._soon.start())         # an open file changed on disk
@@ -150,8 +146,7 @@ class Code(
         workspace.refreshRequested.connect(self._soon.start)
         self._connect_project(workspace, trash)
         self._connect_languages(workspace)
-        workspace.breakpoints = self._dbg.all_breakpoints
-        workspace.debug_settings = self._dbg.saved
+        self._connect_debugger(workspace)
         # Load only once the controllers and error listeners are connected.
         workspace._load_state()
         if demo:
@@ -330,9 +325,7 @@ class Code(
         return dict(self._box_seen[1], running=bool(self._box and self._box.get("root") == str(root)), starting=self._box_poll.isActive())
     container = Property("QVariantMap", _get_container, notify=changed)
     def _get_launches(self) -> list:
-        chosen = (self._state.get("launch") or {}).get(str(self._root), "") if self._root else ""
-        first = next((c["name"] for c in self._launch_list if c["name"] == chosen and c["kind"]), "") or next((c["name"] for c in self._launch_list if c["kind"]), "")
-        return [{"name": c["name"], "ok": bool(c["kind"]), "why": c["why"], "chosen": c["name"] == first} for c in self._launch_list]
+        return self._workspace._get_launches()
     launches = Property("QVariantList", _get_launches, notify=changed)
     askAttach = Signal(str)                              # the window shows the list of running programs (for this launch.json entry, or "")
     attachNote = Property(str, lambda self: hd.ptrace_note(), constant=True)
@@ -379,8 +372,7 @@ class Code(
     options = Property("QVariantMap", lambda self: self._workspace.options(), notify=changed)
     @Property("QVariantList", notify=changed)
     def breakpointList(self) -> list:
-        """Every breakpoint for the Debug panel's list: [{path, rel, line, kind, condition, hit, log, on, verified}]."""
-        return [dict(b, rel=self._name_of(b["path"])) for b in self._dbg.every()]
+        return self._workspace.breakpointList()
     askNetcoredbg = Signal()                             # the window offers to fetch the C# debugger
     @Property("QVariantMap", notify=changed)
     def gameDebug(self):

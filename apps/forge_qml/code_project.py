@@ -74,7 +74,6 @@ class ProjectMixin:
     def _connect_project(self, workspace, trash):
         # These controllers still belong to the window until their sections move.
         workspace._trash = trash
-        workspace.running = lambda: self._dbg.active or self._build.running
         workspace.relocated = self._scenes.relocated
         workspace.fileRequested.connect(self.openFile)
         workspace.select = self.select
@@ -83,7 +82,6 @@ class ProjectMixin:
         workspace.search_files = search_project
         workspace.studioChanged.connect(self._studio.changed.emit)
         workspace.studioRefresh.connect(self._studio.refresh)
-        workspace.restoreDebug.connect(self._restore_debug)
         workspace.containerRequested.connect(self._box_found)
         workspace.containerClosed.connect(self._clear_box)
         workspace.restoreTabs.connect(self._bring_back)
@@ -103,10 +101,6 @@ class ProjectMixin:
 
     def _clear_box(self):
         self._box = None
-
-    def _restore_debug(self, saved, settings):
-        self._dbg.set_all(saved)
-        self._dbg.restore(settings)
 
     def _watch_paths(self, paths):
         old = set(self._watch.directories()) | set(self._watch.files())

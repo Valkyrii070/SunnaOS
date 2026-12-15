@@ -24,7 +24,19 @@ import tempfile
 from pathlib import Path
 
 from forge_core.dap import GODOT_ATTACH_HELP, GODOT_LAUNCH_GRACE_MS, OBJECT, ptrace_note, s_is_big, shown
-from forge_qml.dap_qt import DapClient, Debugger
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from forge_qml.dap_qt import DapClient, Debugger
+
+
+def __getattr__(name):
+    # Adapter discovery also runs without a window. Load Qt only for legacy Qt callers.
+    if name in ("DapClient", "Debugger"):
+        from forge_qml import dap_qt
+        return getattr(dap_qt, name)
+    raise AttributeError(name)
+
 
 # Keep the existing debugger API available to Forge while its implementation lives in two packages.
 __all__ = [

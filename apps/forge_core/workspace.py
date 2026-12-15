@@ -14,13 +14,16 @@ from .loop import Event, Loop
 from .settings import SettingsMixin
 from .run import RunMixin
 from .language_tools import LanguageTools
+from .debug_commands import DebugCommands
+from .launch import LaunchMixin
 
 
-class Workspace(SettingsMixin, GitMixin, HistoryMixin, VersionControlMixin, ProjectMixin, FoldersMixin, SearchMixin, RunMixin, LanguageTools):
+class Workspace(SettingsMixin, GitMixin, HistoryMixin, VersionControlMixin, ProjectMixin, FoldersMixin, SearchMixin, RunMixin,
+                LanguageTools, DebugCommands, LaunchMixin):
     def git_async(self, operation, *args, callback):
         return git_async(self, operation, *args, callback=callback)
 
-    def __init__(self, loop: Loop, demo=False, normalize_key=str, *, load_state=True, env_path=()):
+    def __init__(self, loop: Loop, demo=False, normalize_key=str, *, load_state=True, env_path=(), debugger=None):
         self.loop = loop
         self._demo = demo
         self.normalize_key = normalize_key
@@ -30,9 +33,6 @@ class Workspace(SettingsMixin, GitMixin, HistoryMixin, VersionControlMixin, Proj
         self.refreshRequested = Event()
         self.fileRequested = Event()
         self.commandRequested = Event()
-        # Debugger state is supplied by the attached debugger when one is present.
-        self.breakpoints = dict
-        self.debug_settings = dict
         self._root, self._docs, self._at = None, [], -1
         self._open_dirs, self._tree, self._files_cache = set(), [], None
         self._recent, self._size, self._wrap = [], 14, False
@@ -77,11 +77,12 @@ class Workspace(SettingsMixin, GitMixin, HistoryMixin, VersionControlMixin, Proj
         self._space = {}
         self._init_run(env_path)
         self._init_languages()
+        self._init_debugger(debugger)
         if load_state:
             self._load_state()
 
     def running(self):
-        return self._build.running
+        return self._dbg.active or self._build.running
 
     def relocated(self, src, dst):
         return 0, 0

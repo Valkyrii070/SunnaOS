@@ -17,29 +17,7 @@ class ContainersMixin:
         return None, None, None
 
     def _place_paths(self) -> tuple:
-        """Two functions for the debugger: a file's path here as it is there, and back."""
-        door, what, mount = self._place()
-        if not what:
-            return None
-        home = ""
-        if door is hr and not hr.remote_root(what).startswith("/"):  # the folder there is named from the home folder: ask once where that is
-            key = what["spec"]
-            if key not in self._home_there:
-                code, out = hr.probe(what, "pwd")
-                self._home_there[key] = out.splitlines()[-1] if code == 0 and out.startswith("/") else ""
-            home = self._home_there[key]
-
-        def there(path: str) -> str:
-            p = door.to_remote(what, mount, path)
-            if home and p != path and not p.startswith("/"):
-                return home if p == "." else f"{home}/{p}"
-            return p
-
-        def here(path: str) -> str:
-            if home and (path == home or path.startswith(home + "/")):
-                return door.to_local(what, mount, path[len(home) + 1:]) if path != home else mount
-            return door.to_local(what, mount, path)
-        return there, here
+        return self._workspace._place_paths()
 
 
     def _box_found(self) -> None:

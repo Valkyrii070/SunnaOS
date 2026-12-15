@@ -18,7 +18,6 @@ class LanguageTools(
         LanguageNavigationMixin):
     def _init_languages(self):
         self._checks = set()
-        self._dbg = None
         self.fileClosing.connect(self._lsp_close)
         self.fileOpened.connect(self._lsp_open)
         self.serversClosed.connect(self._close_servers)

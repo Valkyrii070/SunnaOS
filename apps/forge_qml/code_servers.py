@@ -78,7 +78,6 @@ class ServersMixin:
         workspace.has_styler = lambda doc: getattr(doc, "styler", None) is not None
         workspace.semanticTokens.connect(self._semantic_tokens)
         workspace.lintRequested.connect(self._lint.start)
-        workspace._dbg = self._dbg
         self.destroyed.connect(workspace.dispose_checks)
         workspace.completionInfo.connect(self.completionInfo.emit)
         workspace.completions.connect(self.completions.emit)
