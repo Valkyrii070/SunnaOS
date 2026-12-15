@@ -21,7 +21,7 @@ It is done in small steps. Each step leaves today's Forge working and passes the
 
 The text editor inside the new window would be CodeMirror 6, the editor used by many web IDEs. It runs inside a small embedded web view. CodeMirror already does multiple cursors and code folding, which the partner uses every day. This plan only decides where that editor plugs in and how it talks to the core; it doesn't build it.
 
-Rough size: about 7–10 weeks of focused agent work for the core (steps 0–5) before any GTK work. Codex does most of the implementing and Claude reviews, because most of the files involved are shared and risky.
+Rough size: about 6–9 weeks of focused agent work for the core (steps 0–5) before any GTK work. Codex does most of the implementing and Claude reviews, because most of the files involved are shared and risky.
 
 ---
 
@@ -209,14 +209,14 @@ The baseline failures are recorded per AGENTS §8.11.
 
 | Step | What | Who | Gate added | Rough size |
 |---|---|---|---|---|
-| **0** | Codex's debugger fixes and attach UI land first (huginn_debug.py and huginn_code.py change under them, so the split waits). build.sh and Software Update install the three packages, in a commit of its own, verified with a fresh image build. Empty `forge_core/` with `loop.py` and `loop_headless.py`, and the import-rule test | Codex implements; Claude reviews (ARCHITECT files) | `forge_core_imports_test` (rules 1–3) | 1.5 weeks after Codex's work (about a week of it is the build check) |
+| **0** | Codex's debugger fixes and attach UI land first (huginn_debug.py and huginn_code.py change under them, so the split waits). build.sh and Software Update install the three packages, in a commit of its own, checked with unit tests and a copy into a fake root (the ISO build is deferred: backlog 175). Empty `forge_core/` with `loop.py` and `loop_headless.py`, and the import-rule test | Codex implements; Claude reviews (ARCHITECT files) | `forge_core_imports_test` (rules 1–3) | 0.5 week after Codex's work (done 2026-12-15) |
 | **1** | Split `huginn_code.py` into `forge_qml/` modules by section, with no logic change. `huginn_code.py` becomes a shim keeping every public name (the 42 `code_*` tests and `huginn_app.py:316-322, 438` import it) | Codex (mechanical); Claude reviews the shim | `code_names_test`: every name tests and huginn_app use still resolves | 1–1.5 weeks |
 | **2** | `forge_core.process` and the ports of `LspClient`, `DapClient`/`Debugger`, `Builder`, `Kernel` and `StudioSetup`. Guard the module-level Qt imports in huginn_build, huginn_godot, huginn_notebook, huginn_code_ai, huginn_code_game and huginn_code_studio. The Qt adapters wrap the core clients | Codex; Claude reviews the guards (Games imports huginn_code_game) | Core tests for each client on `HeadlessLoop`, against stand-ins **and** a real Godot 4.8 editor (the reality-check harness) | 2 weeks |
 | **3** | Sections 1–7 of §3 move into `Workspace`; `Code` becomes a façade for them. Command registry and settings become data. About 22 tests gain a core version (audit §f) | Codex, one section per commit; Claude reviews sections 4–6 | Each section's core test | 2–3 weeks |
 | **4** | `Document` without `qdoc`. `editor_api.TextSurface`, and `forge_qml.qt_editor` implementing it on QTextDocument (today's `_doc_edit`, `CodeStyler`, `u16`). Versioned `apply_edits`. The subprocess-on-UI-thread list from §2 | Claude designs the contract; Codex implements; Claude reviews (highest regression risk: undo blocks, lost edits) | A stand-in-surface test of the edit/version protocol, and a lost-edit race test (backlog 108) | 1.5–2 weeks |
 | **5** | Readiness for GTK, not GTK itself: a headless core smoke test (open the sample Godot project, complete, hover, breakpoint, run, all with no Qt), and the CI wiring for it | Codex; Claude reviews | `forge_core_smoke` in CI | 0.5 week |
 
-**Total: about 7–10 weeks** for steps 0–5. Steps 2 and 3 can overlap once step 1 lands, if two agents take disjoint sections. The audit's phases 1–4 estimate was 5.5–9 weeks; this adds the package step, its build check and the headless smoke test.
+**Total: about 6–9 weeks** for steps 0–5. Steps 2 and 3 can overlap once step 1 lands, if two agents take disjoint sections. The audit's phases 1–4 estimate was 5.5–9 weeks; this adds the package step and the headless smoke test.
 
 The **GTK frontend** (window, tree, tabs, the CodeMirror surface, debug and build panels, VTE terminal, Git panel, palette, portal file choosers, single instance) is the next plan, written after this one is approved and step 4 has landed. From the reality-check estimate for Path B it is about 5–8 weeks.
 
@@ -231,7 +231,18 @@ The **GTK frontend** (window, tree, tabs, the CodeMirror surface, debug and buil
 
 ## 7. The human's answers (2026-12-15)
 
-1. **Real packages: yes.** The build.sh and Software Update change that copies the package folders comes first, as a commit of its own. It is verified with a fresh Linux image build before the core split begins. That adds about a week to step 0.
+1. **Real packages: yes.** The build.sh and Software Update change that copies the package folders comes first, as a commit of its own.
+   - **How step 0 is checked (revised by the human, 2026-12-15).** Sunna OS is on hold, and Forge's target is Ubuntu/Debian + GNOME on the test bench, run from source or as a .deb, not a Sunna ISO. So the check is three things:
+     - the unit tests: copying, nested folders, links, `..` paths, removal, rollback
+     - the build script's copy step run into a small fake root
+     - Forge run from source on the test bench once the core split lands
+   - The first two passed on 2026-12-15, so step 1 may start.
+   - **Deferred gate (backlog item 175):** full ISO build of folder-copy change deferred to Sunna OS revival. Step-0 verification: unit tests + minimal copy check + run from source on test bench. The full ISO must be built and booted before any future Sunna OS update is promoted.
+   - When Sunna OS revives, item 175 must be done first:
+     - build the ISO from that commit
+     - boot it on the bench or in a VM
+     - check that the package folders ship
+     - check that Software Update copies them, including on a system from before the change: its first update runs the old updater, which doesn't copy them
 2. **`huginn_code.py` stays as a forwarder** until the QML Forge retires. It holds no logic, only re-exports. Functions change in `forge_core` or `forge_qml`, never in the forwarder. A test checks that it contains nothing but imports and re-exports.
 3. **The Godot modules Games uses move into `forge_core`.** Games' imports change in the same commit, with a test that Games loads afterwards (§1).
 4. **The core on Windows: not a rule.** Linux is the target; see §2.
