@@ -97,6 +97,7 @@ class Code(
         self._look_tick = QTimer(self, interval=1500, singleShot=True)
         self._look_tick.timeout.connect(self._scenes.look)
         self._build = Builder(self, model=self._workspace.build)
+        self._workspace.make_shipping = self._make_shipping
         self._connect_run(self._workspace)
         self._project = self._workspace._project = ProjectAI(self)                      # Huginn AI across the project (the AI panel)
         self._workspace._vcs_done.connect(self._vcs_done.emit)
@@ -258,12 +259,12 @@ class Code(
     shader = Property(QObject, lambda self: self._shader, constant=True)
     scenes = Property(QObject, lambda self: self._scenes, constant=True)
 
+    def _make_shipping(self):
+        import huginn_shipping
+        return huginn_shipping.Shipping(lambda: self._root, self._demo, self)
+
     def _get_ship(self):
-        """Shipping (huginn_shipping.py): the Ship sheet's side, made the first time it's opened."""
-        if getattr(self, "_ship", None) is None:
-            import huginn_shipping
-            self._ship = huginn_shipping.Shipping(lambda: str(self._root) if self._root else "", self._demo, self)
-        return self._ship
+        return self._workspace.ship
 
     ship = Property(QObject, _get_ship, constant=True)
     project = Property(QObject, lambda self: self._workspace.project, constant=True)

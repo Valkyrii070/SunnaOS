@@ -85,6 +85,8 @@ class Workspace(SettingsMixin, GitMixin, HistoryMixin, VersionControlMixin, Proj
         self._init_notebooks()
         self._project = None
         self._decks = None
+        self._ship = None
+        self.shipRefresh.connect(lambda: self.ship.refresh())
         self.deckRefresh.connect(lambda: self.decks.checkAll())
         self._init_runner()
         self._init_remote()
@@ -170,3 +172,13 @@ class Workspace(SettingsMixin, GitMixin, HistoryMixin, VersionControlMixin, Proj
             self._decks = DeckSide(self.loop, self)
             self._decks.said.connect(self.said.emit)
         return self._decks
+
+    def make_shipping(self):
+        from .shipping import Shipping
+        return Shipping(self.loop, lambda: self._root, self._demo)
+
+    @property
+    def ship(self):
+        if self._ship is None:
+            self._ship = self.make_shipping()
+        return self._ship
