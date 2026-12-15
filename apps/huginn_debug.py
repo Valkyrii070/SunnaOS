@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QProcess, Signal, Slot
@@ -442,6 +443,20 @@ class DapClient(QObject):
             self.gone.emit()
         except RuntimeError:                                          # (stopped and let go of already)
             pass
+
+    def disconnect_godot(self, terminate: bool) -> bool:
+        # Flushing the pipe only reaches our bridge. Killing it before the editor
+        # replies can strand the game. Drain replies without re-entering the UI.
+        self.event.disconnect()
+        self._waiting.clear()
+        replies = []
+        self.request("disconnect", {"terminateDebuggee": terminate}, lambda body, error: replies.append(error))
+        deadline = time.monotonic() + 1
+        while not replies:
+            remaining = int((deadline - time.monotonic()) * 1000)
+            if remaining <= 0 or not self.proc.waitForReadyRead(remaining):
+                break
+        return replies == [None]
 
     def stop(self) -> None:
         for sig in (self.proc.finished, self.proc.errorOccurred, self.proc.readyReadStandardOutput):
@@ -981,15 +996,23 @@ class Debugger(QObject):
         if self._client is not None:
             client, self._client = self._client, None
             client.gone.disconnect()
+            terminate = self._request != "attach"
+            confirmed = False
             try:
-                client.request("disconnect", {"terminateDebuggee": getattr(self, "_request", "launch") != "attach"})      # (a program you joined is left running)
-                client.proc.waitForBytesWritten(300)
+                if self._adapter == "Godot":
+                    confirmed = client.disconnect_godot(terminate)
+                else:
+                    client.request("disconnect", {"terminateDebuggee": terminate})
+                    client.proc.waitForBytesWritten(300)
+                    confirmed = True
             except RuntimeError:
                 pass
             client.stop()
             client.deleteLater()
-            if not quiet:
-                self._say("Detached: the program is still running." if getattr(self, "_request", "launch") == "attach" else "Stopped.", "info")
+            if not quiet and not confirmed:
+                self._say("The debugger didn't confirm disconnecting. Check the game in the editor.", "error")
+            elif not quiet:
+                self._say("Stopped." if terminate else "Detached: the program is still running.", "info")
         self._end_helper()
         self._idle()
 
