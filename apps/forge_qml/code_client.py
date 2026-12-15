@@ -32,6 +32,7 @@ class _Helper(Process):
         return self.pid is not None
 
     def waitForFinished(self, timeout):
+        """For tests only. App code must use finished because this nested loop allows re-entry."""
         if self.state() == QProcess.NotRunning:
             return True
         wait = QEventLoop()
