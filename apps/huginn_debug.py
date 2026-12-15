@@ -14,7 +14,6 @@ beside the code, and lets you step over, into and out, run to a line, carry on, 
 the stopped program. What the program prints shows in the Debug console.
 """
 import io
-import json
 import os
 import platform
 import re
@@ -22,10 +21,11 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
-import time
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QProcess, QTimer, Signal, Slot
+
+from forge_qml.dap_qt import DapClient
 
 COMPILED = {"C", "C++", "Rust", "Go", "Zig", "Fortran", "D", "Pascal"}
 OBJECT = re.compile(r"<(?:[\w.]+\.)?(\w+) (?:object|instance) at 0x[0-9a-fA-F]+>")
@@ -414,93 +414,6 @@ def attach_for(kind: str, pid: int = 0, host: str = "", port: int = 0, program: 
     if program:
         args["program"] = program
     return (["gdb", "-q", "-i", "dap"], args, "GDB")
-
-
-class DapClient(QObject):
-    """One debug adapter, spoken to over its standard input and output, messages framed as in LSP."""
-    event = Signal(str, "QVariantMap")
-    gone = Signal()
-
-    def __init__(self, argv: list, cwd: str, parent=None):
-        super().__init__(parent)
-        self.proc = QProcess(self)
-        self.proc.setWorkingDirectory(cwd)
-        self.proc.readyReadStandardOutput.connect(self._read)
-        self.proc.finished.connect(lambda *_: self._went())
-        self.proc.errorOccurred.connect(lambda e: self._went() if e == QProcess.ProcessError.FailedToStart else None)
-        self._buf, self._seq, self._waiting = b"", 1, {}
-        self.proc.start(argv[0], argv[1:])
-
-    def request(self, command: str, args: dict = None, then=None) -> int:
-        seq = self._seq
-        self._seq += 1
-        msg = {"seq": seq, "type": "request", "command": command}
-        if args is not None:
-            msg["arguments"] = args
-        if then:
-            self._waiting[seq] = then
-        body = json.dumps(msg).encode("utf-8")
-        self.proc.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
-        return seq
-
-    def _read(self) -> None:
-        self._buf += bytes(self.proc.readAllStandardOutput())
-        while True:
-            head, sep, rest = self._buf.partition(b"\r\n\r\n")
-            if not sep:
-                return
-            length = next((int(l.split(b":", 1)[1]) for l in head.split(b"\r\n") if l.lower().startswith(b"content-length")), None)
-            if length is None or len(rest) < length:
-                return
-            body, self._buf = rest[:length], rest[length:]
-            try:
-                msg = json.loads(body)
-            except ValueError:
-                continue
-            if msg.get("type") == "response":
-                then = self._waiting.pop(msg.get("request_seq"), None)
-                if then:
-                    then(msg.get("body") or {}, None if msg.get("success") else (msg.get("message") or "failed"))
-            elif msg.get("type") == "event":
-                self.event.emit(msg.get("event", ""), msg.get("body") or {})
-            elif msg.get("type") == "request" and msg.get("command") == "runInTerminal":
-                self._reply(msg, {})                                  # we always ask for the internal console
-
-    def _reply(self, req: dict, body: dict) -> None:
-        msg = {"seq": self._seq, "type": "response", "request_seq": req.get("seq"), "success": True, "command": req.get("command"), "body": body}
-        self._seq += 1
-        data = json.dumps(msg).encode("utf-8")
-        self.proc.write(b"Content-Length: %d\r\n\r\n" % len(data) + data)
-
-    def _went(self) -> None:
-        try:
-            self.gone.emit()
-        except RuntimeError:                                          # (stopped and let go of already)
-            pass
-
-    def disconnect_godot(self, terminate: bool) -> bool:
-        # Flushing the pipe only reaches our bridge. Killing it before the editor
-        # replies can strand the game. Drain replies without re-entering the UI.
-        self.event.disconnect()
-        self._waiting.clear()
-        replies = []
-        self.request("disconnect", {"terminateDebuggee": terminate}, lambda body, error: replies.append(error))
-        deadline = time.monotonic() + 1
-        while not replies:
-            remaining = int((deadline - time.monotonic()) * 1000)
-            if remaining <= 0 or not self.proc.waitForReadyRead(remaining):
-                break
-        return replies == [None]
-
-    def stop(self) -> None:
-        for sig in (self.proc.finished, self.proc.errorOccurred, self.proc.readyReadStandardOutput):
-            try:
-                sig.disconnect()
-            except (RuntimeError, TypeError):
-                pass
-        if self.proc.state() != QProcess.ProcessState.NotRunning:
-            self.proc.kill()
-            self.proc.waitForFinished(1500)
 
 
 class Debugger(QObject):
@@ -1046,12 +959,7 @@ class Debugger(QObject):
             terminate = self._request != "attach"
             confirmed = False
             try:
-                if self._adapter == "Godot":
-                    confirmed = client.disconnect_godot(terminate)
-                else:
-                    client.request("disconnect", {"terminateDebuggee": terminate})
-                    client.proc.waitForBytesWritten(300)
-                    confirmed = True
+                confirmed = client.disconnect_adapter(terminate, godot=self._adapter == "Godot")
             except RuntimeError:
                 pass
             client.stop()

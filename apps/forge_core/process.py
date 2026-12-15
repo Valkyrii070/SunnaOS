@@ -1,8 +1,10 @@
 """Single-use Linux child processes. All callbacks, including exit, run on the owning loop."""
 import os
+import select
 import signal
 import subprocess
 import threading
+import time
 
 from .loop import Event, Loop
 
@@ -109,6 +111,35 @@ class Process:
         self._closing = True
         if not self._pending:
             self._child.stdin.close()
+
+    @property
+    def pending_input(self):
+        return bool(self._pending)
+
+    def drain_until(self, done, timeout: float):
+        """Bounded shutdown only. Drive this child's pipes without dispatching unrelated UI events."""
+        deadline = time.monotonic() + timeout
+        while not done() and self.returncode is None and self._child is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            poller = select.poll()
+            streams = {}
+            for name in self._readers:
+                fd = getattr(self._child, name).fileno()
+                streams[fd] = name
+                poller.register(fd, select.POLLIN)
+            if self._writer:
+                poller.register(self._child.stdin.fileno(), select.POLLOUT)
+            if not streams and not self._writer:
+                break
+            for fd, _ in poller.poll(int(remaining * 1000) + 1):
+                if fd in streams:
+                    self._read(streams[fd])
+                elif self._writer:
+                    self._flush()
+                if done() or self.returncode is not None:
+                    break
 
     def _discard_input(self):
         self._pending.clear()
