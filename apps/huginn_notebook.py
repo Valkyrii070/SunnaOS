@@ -11,6 +11,7 @@ parse() and dump() are plain functions; Kernel is the running Python behind one 
 """
 from __future__ import annotations
 
+from importlib.util import find_spec
 import json
 import re
 import uuid
@@ -164,12 +165,8 @@ def not_python(source: str) -> str:
 
 
 # Reading and writing notebooks must also work on a system without Qt.
-try:
+if find_spec("PySide6") is not None:
     from PySide6.QtCore import QObject, Signal
-except ModuleNotFoundError as error:
-    if error.name not in ("PySide6", "PySide6.QtCore"):
-        raise
-else:
     from forge_qml.qt_loop import QtLoop
 
     class Kernel(kernel.KernelSession, QObject):
