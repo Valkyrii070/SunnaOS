@@ -518,6 +518,16 @@ stage_customise() {
     install -m 644 "$ROOT/tokens/tokens.json" "$CHROOT/usr/share/huginn-os/tokens.json"
     install -d "$CHROOT/usr/share/huginn-apps/qml"
     install -m 755 "$ROOT"/apps/*.py "$CHROOT/usr/share/huginn-apps/"
+    # Keep Forge's package allowlist and recursive file selection identical to Software Update.
+    python3 -IB - "$ROOT" "$CHROOT" <<'PY'
+import sys
+from pathlib import Path
+
+kit, root = map(Path, sys.argv[1:])
+sys.path.insert(0, str(kit / "apps"))
+import huginn_osupdate
+huginn_osupdate.install_forge(kit, root)
+PY
     install -m 644 "$ROOT"/apps/qml/*.qml "$ROOT"/apps/qml/*.png "$CHROOT/usr/share/huginn-apps/qml/"
     # Help's guides, and data the apps carry (Characters' emoji list, with its licence).
     install -d "$CHROOT/usr/share/huginn-apps/help" "$CHROOT/usr/share/huginn-apps/data"

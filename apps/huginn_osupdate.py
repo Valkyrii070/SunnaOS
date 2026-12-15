@@ -260,6 +260,50 @@ def unpack(data: bytes, dest: Path) -> None:
             os.chmod(target, 0o755 if m.mode & 0o111 else 0o644)
 
 
+APP_DIR = "usr/share/huginn-apps"
+FORGE_PACKAGES = ("forge_core", "forge_qml", "forge_gtk")
+FORGE_DESTINATIONS = tuple(f"{APP_DIR}/{name}/" for name in FORGE_PACKAGES)
+
+
+def _checked_path(root: Path, rel: str) -> Path:
+    """Staged trees and installed files are root-owned. Recheck saved paths on apply and rollback."""
+    path = Path(rel)
+    if path.is_absolute() or ".." in path.parts:
+        raise Problem(f"Unsafe update path: {rel}")
+    if str(path) in ("apps", APP_DIR) or str(path).startswith(("apps/", *FORGE_DESTINATIONS)):
+        here = root
+        for part in path.parts:
+            here /= part
+            if here.is_symlink():
+                raise Problem(f"An app path is a symbolic link: {rel}")
+    return root / path
+
+
+def forge_files(root: Path, folder: str):
+    """Only regular Python sources in the three packages, relative to the apps directory."""
+    base = _checked_path(root, folder)
+    for package in FORGE_PACKAGES:
+        start = base / package
+        if start.is_symlink() or not start.is_dir():
+            continue
+        pending = [start]
+        while pending:
+            for entry in pending.pop().iterdir():
+                if entry.name == "__pycache__" or entry.is_symlink():
+                    continue
+                if entry.is_dir():
+                    pending.append(entry)
+                elif entry.name.endswith(".py") and entry.is_file():
+                    yield entry.relative_to(base)
+
+
+def install_forge(kit: Path, root: Path) -> None:
+    """The image and Software Update must agree on both layout and permissions."""
+    for rel in forge_files(kit, "apps"):
+        dest = _checked_path(root, f"{APP_DIR}/{rel}")
+        _store().write_bytes(dest, (kit / "apps" / rel).read_bytes(), mode=0o755)
+
+
 def check_kit(kit: Path) -> list:
     """What is wrong with a tree, as sentences ([] when it can be installed): its pieces, its Python, its numbers."""
     kit, bad = Path(kit), []
@@ -268,12 +312,15 @@ def check_kit(kit: Path) -> list:
             bad.append(f"it has no {rel}")
     if bad:
         return bad
+    sources = []
     for folder in ("apps", "shell", "tokens"):
-        for py in sorted((kit / folder).glob("*.py")):
-            try:
-                compile(py.read_bytes(), str(py), "exec", dont_inherit=True)
-            except (SyntaxError, ValueError) as err:
-                bad.append(f"{folder}/{py.name} doesn't compile ({getattr(err, 'msg', err)}, line {getattr(err, 'lineno', '?')})")
+        sources.extend((kit / folder).glob("*.py"))
+    sources.extend(kit / "apps" / rel for rel in forge_files(kit, "apps"))
+    for py in sorted(sources):
+        try:
+            compile(py.read_bytes(), str(py), "exec", dont_inherit=True)
+        except (SyntaxError, ValueError) as err:
+            bad.append(f"{py.relative_to(kit)} doesn't compile ({getattr(err, 'msg', err)}, line {getattr(err, 'lineno', '?')})")
     try:
         if not isinstance(json.loads((kit / "tokens/tokens.json").read_text(encoding="utf-8")), dict):
             bad.append("tokens/tokens.json isn't what the look is made from")
@@ -438,6 +485,8 @@ def wanted_files(kit: Path, theme: Path = None) -> dict:
                                  ("shell/layershell-fallback/org/huginn/layershell/qmldir", "usr/share/huginn-shell/layershell-fallback/org/huginn/layershell", 0o644)):
         for f in kit.glob(pattern):
             out[f"{where}/{f.name}"] = (f, mode)
+    for rel in forge_files(kit, "apps"):
+        out[f"{APP_DIR}/{rel}"] = (kit / "apps" / rel, 0o755)
     data = kit / "apps/data"
     for f in data.rglob("*") if data.is_dir() else []:
         if f.is_file():
@@ -646,7 +695,7 @@ def plan(kit: Path, root, theme: Path = None) -> dict:
         old = {}
     write, kept = {}, []
     for rel, (src, mode) in sorted(want.items()):
-        dest = root / rel
+        dest = _checked_path(root, rel)
         new_hash = sha256(src)
         if dest.is_file() and not dest.is_symlink():
             now = sha256(dest)
@@ -659,6 +708,10 @@ def plan(kit: Path, root, theme: Path = None) -> dict:
             continue                                               # (something else is there: not ours to replace)
         write[rel] = (src, mode)
     remove = []
+    for module in sorted(forge_files(root, APP_DIR)):
+        rel = f"{APP_DIR}/{module}"
+        if rel not in want:
+            remove.append(rel)
     for folder, endings in (("usr/share/huginn-shell", (".py",)), ("usr/share/huginn-shell/qml", (".qml", ".js")), ("usr/share/huginn-apps", (".py",)),
                             ("usr/share/huginn-apps/qml", (".qml", ".png")), ("usr/share/huginn-apps/help", (".md",))):
         here = root / folder
@@ -671,7 +724,7 @@ def plan(kit: Path, root, theme: Path = None) -> dict:
     looks = ("usr/share/color-schemes/", "usr/share/huginn-os/gtk/", "usr/lib/x86_64-linux-gnu/qt6/qml/org/huginn/tokens/", "usr/share/huginn-os/qt/")
     held = {rel: was for rel, was in old.items() if rel.startswith(looks)} if theme is None else {}       # the look couldn't be made: its files stay
     for rel, was in old.items():                                   # a system file this version no longer ships, still as it was put
-        if rel not in want and rel not in held and rel.startswith("usr/") and rel not in remove and (root / rel).is_file() and sha256(root / rel) == was:
+        if rel not in want and rel not in held and rel.startswith("usr/") and rel not in remove and _checked_path(root, rel).is_file() and sha256(root / rel) == was:
             remove.append(rel)
     binary, note = compositor_ready(kit)
     here = root / "usr/bin/huginn-compositor"
@@ -681,7 +734,7 @@ def plan(kit: Path, root, theme: Path = None) -> dict:
     qt = {rel: data for rel, data in qt.items() if not ((root / rel).is_file() and hashlib.sha256(data).hexdigest() == sha256(root / rel))}
     gtk, gtk_note = gtk_ready(kit, root)
     gtk = {rel: data for rel, data in gtk.items() if not ((root / rel).is_file() and hashlib.sha256(data).hexdigest() == sha256(root / rel))}
-    return {"write": write, "remove": remove, "kept": kept, "compositor": binary, "note": note, "qt": qt, "qt_note": qt_note,
+    return {"kit": Path(kit), "write": write, "remove": remove, "kept": kept, "compositor": binary, "note": note, "qt": qt, "qt_note": qt_note,
             "gtk": gtk, "gtk_note": gtk_note, "want": want, "held": held}
 
 
@@ -711,7 +764,7 @@ def apply_plan(p: dict, root, keep: Path) -> dict:
     for rel, data in list((p.get("qt") or {}).items()) + list((p.get("gtk") or {}).items()):
         work[rel] = (data, 0o644)
     for rel in list(work) + list(p["remove"]):
-        dest = root / rel
+        dest = _checked_path(root, rel)
         if dest.is_file():
             (keep / "files" / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(dest, keep / "files" / rel)
@@ -727,14 +780,17 @@ def apply_plan(p: dict, root, keep: Path) -> dict:
             made.append(extra)
     _put(json.dumps({"made": made, "touched": touched}).encode(), keep / "undo.json", 0o644)
     for rel, (src, mode) in work.items():
-        _put(src, root / rel, mode)
+        if rel.startswith(FORGE_DESTINATIONS):
+            # Recheck the staged source and use the store's exclusive temporary file.
+            src = _checked_path(p["kit"], str(src.relative_to(p["kit"]))).read_bytes()
+        _put(src, _checked_path(root, rel), mode)
     for rel in p["remove"]:
         try:
-            (root / rel).unlink()
+            _checked_path(root, rel).unlink()
         except OSError:
             pass
     manifest = dict(p.get("held") or {})
-    manifest.update({rel: sha256(root / rel) for rel in p["want"] if (root / rel).is_file() and rel not in p["kept"]})
+    manifest.update({rel: sha256(root / rel) for rel in p["want"] if _checked_path(root, rel).is_file() and rel not in p["kept"]})
     _put(json.dumps(manifest, indent=0, sort_keys=True).encode(), root / MANIFEST, 0o644)
     return {"written": sorted(work), "removed": list(p["remove"]), "made": made}
 
@@ -748,12 +804,13 @@ def undo(root, keep: Path) -> int:
         raise Problem("There's no earlier version kept to go back to.") from err
     n = 0
     for rel in note.get("touched", []):
-        src = keep / "files" / rel
-        if src.is_file() and ".." not in Path(rel).parts:
-            _put(src, root / rel, src.stat().st_mode & 0o777)
+        src = _checked_path(keep / "files", rel)
+        if src.is_file():
+            data = src.read_bytes() if rel.startswith(FORGE_DESTINATIONS) else src
+            _put(data, _checked_path(root, rel), src.stat().st_mode & 0o777)
             n += 1
     for rel in note.get("made", []):
-        if ".." not in Path(rel).parts and (root / rel).is_file():
+        if _checked_path(root, rel).is_file():
             (root / rel).unlink()
             n += 1
     return n
@@ -972,7 +1029,7 @@ def record(kit, root, commit: str = "", date: str = "", theme: Path = None) -> i
     if have["repo"] and have["branch"]:
         write_source(root, have["repo"], have["branch"], commit if re.fullmatch(r"[0-9a-f]{40}", commit or "") else "", date[:10])
     want = wanted_files(kit, theme)
-    manifest = {rel: sha256(root / rel) for rel in want if (root / rel).is_file() and not (root / rel).is_symlink()}
+    manifest = {rel: sha256(root / rel) for rel in want if _checked_path(root, rel).is_file() and not (root / rel).is_symlink()}
     _put(json.dumps(manifest, indent=0, sort_keys=True).encode(), root / MANIFEST, 0o644)
     return len(manifest)
 
