@@ -39,7 +39,7 @@ class Response(io.BytesIO):
 with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, XDG_DATA_HOME=tmp, XDG_CONFIG_HOME=tmp, XDG_CACHE_HOME=tmp):
     import huginn_debug as debug
     import huginn_games as games
-    import huginn_godot as godot
+    from forge_core import godot
     import huginn_ship as ship
     import huginn_store as store
 

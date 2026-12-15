@@ -51,7 +51,7 @@ def godot_found(root: Path = None) -> dict:
     where = "Flathub" if cmd.startswith("flatpak ") else "this computer"
     version = ""
     try:
-        import huginn_godot
+        from forge_core import godot as huginn_godot
         have = huginn_godot.installed()
         mine = next((v for v in have if v["bin"] in cmd), None)
         if mine:

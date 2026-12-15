@@ -247,7 +247,7 @@ UNSURE_HITS: dict[str, list[tuple[str, str]]] = {
     "apps/huginn_games.py": [
         ('"User-Agent": "Huginn-Games"', "HTTP User-Agent header"),
     ],
-    "apps/huginn_godot.py": [
+    "apps/forge_core/godot.py": [
         ('"User-Agent": "Huginn-Godot-Manager"', "HTTP User-Agent header"),
     ],
     "apps/huginn_storefront.py": [

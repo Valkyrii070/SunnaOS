@@ -101,7 +101,7 @@ def plan_steps(tasks: dict) -> list:
         except (KeyError, ImportError):
             home = f"/home/{owner}"
         steps.append(("godot-here" if tasks["godot"] == "here" else "godot", "Adding Godot",
-                      [["runuser", "-u", owner, "--", "env", f"HOME={home}", "python3", "-I", "/usr/share/huginn-apps/huginn_godot.py", "--fetch-newest"]]))
+                      [["runuser", "-u", owner, "--", "env", f"HOME={home}", "python3", "-I", "/usr/share/huginn-apps/forge_core/godot.py", "--fetch-newest"]]))
     win = tasks.get("windows")
     if win:
         if win.get("how") == "link":

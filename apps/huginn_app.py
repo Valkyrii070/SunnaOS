@@ -292,7 +292,7 @@ def main() -> int:
         import huginn_chars
         backend = huginn_chars.Characters(args.demo)
     elif args.app == "godot":
-        import huginn_godot
+        from forge_qml import godot_qt as huginn_godot
         backend = huginn_godot.GodotManager(args.demo)
     elif args.app == "gamemode":
         import huginn_gamemode

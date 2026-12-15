@@ -9,7 +9,7 @@ if os.geteuid() == 0:
     sys.exit("Run as a regular user.")
 sys.path.insert(0, str(Path(sys.argv[1]).resolve() / "apps"))
 import huginn_code_studio as studio
-import huginn_godot as godot
+from forge_core import godot
 
 versions = [dict(id=name, name=name, bin="/opt/godot-" + name, major=4, minor=minor, edition="standard", stable=True)
             for minor, name in [(7, "4.7.2"), (8, "4.8")]]

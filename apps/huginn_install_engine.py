@@ -1130,7 +1130,7 @@ class Engine:
         try:
             os.chown(stage, 65534, 65534)
             r = subprocess.run(["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", "--", sys.executable, "-I",
-                                str(Path(__file__).resolve().parent / "huginn_godot.py"), "--fetch-newest", "--into", str(stage)],
+                                str(Path(__file__).resolve().parent / "forge_core" / "godot.py"), "--fetch-newest", "--into", str(stage)],
                                env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": str(stage), "LC_ALL": "C.UTF-8", "QT_QPA_PLATFORM": "offscreen"},
                                capture_output=True, text=True, timeout=1800)
             self.log(((r.stdout or "") + (r.stderr or "")).strip()[-1000:] or "Godot: fetched")

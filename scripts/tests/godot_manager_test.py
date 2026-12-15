@@ -120,7 +120,8 @@ def fake_get(url, timeout=30):
 
 
 def model_checks():
-    import huginn_godot as g
+    from forge_core import godot as g
+    from forge_qml.godot_qt import GodotManager
     ok("tags read: 4.3-stable, 4.4.1-stable, 4.5-rc2, 4.5-dev3", g.version_name("4.3-stable") == "4.3" and g.version_name("4.4.1-stable") == "4.4.1"
        and g.version_name("4.5-rc2") == "4.5 RC 2" and g.version_name("4.5-dev3") == "4.5 dev 3" and g.parse_tag("x") is None)
     rel = g.parse_releases(GITHUB, "x86_64")
@@ -134,7 +135,7 @@ def model_checks():
     ok("…and an ARM computer gets ARM builds (or none)", [r["tag"] for r in arm] == ["4.3-stable"] and arm[0]["editions"]["standard"]["file"].endswith("arm64.zip")
        and "dotnet" not in arm[0]["editions"])
 
-    m = g.GodotManager(get=fake_get)
+    m = GodotManager(get=fake_get)
     for _ in range(30):
         settle(50)
         if not m.listing:

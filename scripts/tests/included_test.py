@@ -218,7 +218,8 @@ ok("GLib keeps a ; inside a password as itself, and the edges' spaces are escape
 
 # ================================================================================ Godot: fetched while installing, or at the first start
 import hashlib, io, urllib.error, zipfile, socket  # noqa: E401,E402
-import huginn_godot as hg  # noqa: E402
+from forge_core import godot as hg  # noqa: E402
+from forge_qml.godot_qt import GodotManager  # noqa: E402
 blob = io.BytesIO()
 with zipfile.ZipFile(blob, "w") as z:
     z.writestr("Godot_v4.4.1-stable_linux.x86_64", b"#!/bin/sh\necho godot\n")
@@ -253,7 +254,7 @@ def offline_get(url, timeout=30):
 ok("offline in plain words", hg.net_words(urllib.error.URLError(socket.gaierror(-3, "Temporary failure in name resolution"))) == (True, "This computer isn't online.")
    and hg.net_words(urllib.error.HTTPError("u", 403, "rate limited", {}, None))[0] is False and "limiting" in hg.net_words(urllib.error.HTTPError("u", 403, "x", {}, None))[1])
 os.environ["XDG_DATA_HOME"] = str(home / "g2")
-r = __import__("subprocess").run([sys.executable, "-c", "import sys, urllib.error, socket; sys.path[:0]=[sys.argv[1]]; import huginn_godot as hg;"
+r = __import__("subprocess").run([sys.executable, "-c", "import sys, urllib.error, socket; sys.path[:0]=[sys.argv[1]]; from forge_core import godot as hg;"
                                   "hg._get=lambda *a, **k: (_ for _ in ()).throw(urllib.error.URLError(socket.gaierror(-3, 'x')));"
                                   "sys.exit(hg.fetch_main([]))", str(KIT / "apps")], capture_output=True, text=True)
 ok("…the first start's fetch says it plainly and asks to be tried again (75)", r.returncode == 75 and "isn't online" in r.stderr, (r.returncode, r.stderr))
@@ -261,7 +262,7 @@ ok("…the first start's fetch says it plainly and asks to be tried again (75)",
 from PySide6.QtCore import QCoreApplication  # noqa: E402
 from PySide6.QtGui import QGuiApplication  # noqa: E402
 app = QGuiApplication.instance() or QGuiApplication([])
-gm = hg.GodotManager(False, get=offline_get)
+gm = GodotManager(False, get=offline_get)
 import time  # noqa: E402
 until = time.time() + 10
 while gm.listing and time.time() < until:

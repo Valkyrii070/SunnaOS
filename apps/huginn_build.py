@@ -143,7 +143,7 @@ def godot_command(root: Path = None, cfg: dict = None) -> str:
     major = godot_major(root) if root else 4
     dotnet = bool(root) and godot_uses_dotnet(root)
     try:                                                  # a version Godot Manager put in: the one this project was made with
-        import huginn_godot
+        from forge_core import godot as huginn_godot
         minor = huginn_godot.read_project(root).get("minor") if root else None
         v = huginn_godot.pick_for(major, dotnet, minor)
         if v:
