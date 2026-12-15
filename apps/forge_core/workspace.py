@@ -84,6 +84,8 @@ class Workspace(SettingsMixin, GitMixin, HistoryMixin, VersionControlMixin, Proj
         self._init_debugger(debugger)
         self._init_notebooks()
         self._project = None
+        self._decks = None
+        self.deckRefresh.connect(lambda: self.decks.checkAll())
         self._init_runner()
         self._init_remote()
         self._init_containers()
@@ -160,3 +162,11 @@ class Workspace(SettingsMixin, GitMixin, HistoryMixin, VersionControlMixin, Proj
             from .project_ai import ProjectAI
             self._project = ProjectAI(self.loop, self)
         return self._project
+
+    @property
+    def decks(self):
+        if self._decks is None:
+            from .deck import DeckSide
+            self._decks = DeckSide(self.loop, self)
+            self._decks.said.connect(self.said.emit)
+        return self._decks

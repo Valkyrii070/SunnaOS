@@ -87,7 +87,7 @@ class Code(
         self._bugs = hgame.BugReports(self, self)             # Documents › Bug Reports, beside the code
         self._shader = hsp.ShaderPreview(self, self)          # a Godot shader drawn beside its code
         self._scenes = hgame.SceneSide(self, self)            # Godot's scenes: changes in words, merges, paths
-        self._decks = hdeck.DeckSide(self, self)              # Steam Decks on the network that games are sent to
+        self._decks = self._workspace._decks = hdeck.DeckSide(self._workspace, self)              # Steam Decks on the network that games are sent to
         self._decks.said.connect(self.said)
         self._studio = StudioSetup(self, self)        # a studio's first day: engine, Git, project, Deck, frame budget
         self._decks.changed.connect(self._studio.changed)
