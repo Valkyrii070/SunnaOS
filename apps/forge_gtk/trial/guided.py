@@ -2,6 +2,7 @@
 from results import ROOT, record
 from window import FILES
 
+TAB_ROUTE = "With editor focus, the page keymap sends Ctrl+Tab to Adw.TabView. Its built-in shortcuts are disabled."
 KEYS = (
     ("Ctrl+Shift+P", "palette", "Look for Command palette opened."),
     ("Ctrl+D", "add-cursor", "Look for two selected occurrences of health."),
@@ -44,7 +45,7 @@ def shortcuts(d, report):
     layout = ""
     while not layout:
         layout = input("T7 — Active keyboard layout, including any variant: ").strip()
-    notes = ["Layout " + layout]
+    notes = ["Layout " + layout, TAB_ROUTE]
     original = (ROOT / FILES[0]).read_text()
     d.attach(FILES[1], (ROOT / FILES[1]).read_text(), False)
     for key, action, hint in KEYS:

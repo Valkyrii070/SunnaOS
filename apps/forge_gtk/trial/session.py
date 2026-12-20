@@ -3,7 +3,7 @@ import sys
 import time
 
 from driver import Driver
-from guided import guided
+from guided import TAB_ROUTE, guided
 from typing_trial import typing_test
 from measurements import FILES, colours, completions, memory, script, startups, switches
 from results import record, write
@@ -39,7 +39,8 @@ def run(report):
                 if not guided(d, report):
                     return
             else:
-                for key in ("T7", "T8", "T9"):
+                record(report, "T7", None, "No operator at the terminal.", details=[TAB_ROUTE])
+                for key in ("T8", "T9"):
                     record(report, key, None, "No operator at the terminal.")
             report.pop("stop")
         except Exception as exc:
