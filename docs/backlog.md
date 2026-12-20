@@ -210,7 +210,7 @@ F47–F76, not queued yet. Some may already be partly fixed by later work, so ch
 
 | # | What's wrong (plain English) | How I'll know it works | Status |
 |---|---|---|---|
-| 108 | F47: Office and Forge check whether another program changed a file, then save a moment later; a change made in between is still overwritten. | The check happens as part of the save. | open |
+| 108 | F47: Office and Forge check whether another program changed a file, then save a moment later; a change made in between is still overwritten. | The check happens as part of the save. | Forge done (35421fd): the file is checked again right before it is replaced, and a change, a swap or a deletion in between gives "changed on disk" instead of an overwrite; a tiny gap remains between that check and the rename. Office's half: paused — Sunna OS DE on backburner |
 | 109 | F48: frequent automatic saves (Office, Clips, Flipbook, Notes, Tempo and others) run where you type, so large files can stutter. | Automatic saves run in the background, in order; Notes keeps a recovery copy if saving keeps failing. | paused — Sunna OS DE on backburner (2026-12-15); was: open |
 | 110 | F49: exporting over an earlier export destroys the good copy before the new one is finished. | The new export replaces the old one only when it's complete. | done (76d6458, 3175169) |
 | 111 | F50: damaged alarms, dock preferences, calculator history or recent files read as empty, and the emptiness is then saved. | The damaged file is kept and reported, and nothing is wiped. | done (e009872). 24 checks, offscreen. Clock, Calculator and Settings don't show the message on screen yet: it goes to the log. |
