@@ -219,6 +219,8 @@ New blocking calls found while building GTK go into the doc in the same commit.
 | T9 | Screen reader (Orca) | By hand (§4.1) | Orca reads the current line when moving up and down, and the character when moving left and right |
 | T10 | GDScript colouring (§4.2) | The kit compares colour classes on the sample file | No differences from today's Forge, apart from the Godot 4 gaps listed in the results |
 
+**The kit** is `apps/forge_gtk/trial/` (reviewed and on `dev` 2026-12-20). WSLg runs of it are development only: WSLg draws in software, so its T4–T6 numbers say nothing about the bench. T4's verdict is the summed RSS, as written above; the results always show PSS beside it, because summed RSS counts libraries shared between the processes more than once.
+
 **If T7 or T8 fails, the trial stops there** and the Path A decision goes to the human at once.
 
 **For any other failure:** if it can't be fixed within the trial, switch to Path A (GtkSourceView 5, `gir1.2-gtksource-5`, 5.12 on Ubuntu 24.04). The human decides, from the written measurements.
