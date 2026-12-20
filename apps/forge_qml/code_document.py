@@ -1,4 +1,5 @@
 """Forge: open documents and long lines."""
+import errno
 import os
 import re
 import shutil
@@ -13,35 +14,79 @@ from .code_languages import TEXT_LIMIT, UNSAVED
 
 class Doc(Document):
 
-    def save(self, force: bool = False) -> str:
-        target = Path(os.path.realpath(self.path))
-        if not force and target.exists() and self.mtime and abs(target.stat().st_mtime - self.mtime) > 0.001:
-            return "changed"
-        if (self.text == self.saved and getattr(self, "mixed", False) and target.exists()
-                and self.mtime and abs(target.stat().st_mtime - self.mtime) <= 0.001):
-            self.saved_version = self.version
-            return ""                                         # nothing was changed: its mixed line endings stay exactly as they were
-        self.mixed = False
-        source, version = self.text, self.version
-        text = source.replace("\n", "\r\n") if self.crlf else source
+    def __init__(self, path: str):
+        super().__init__(path)
+        self._disk_state = None
+
+    def load(self) -> None:
+        self._disk_state = None
+        super().load()
+        if self.mtime:
+            self._record_state(Path(os.path.realpath(self.path)))
+
+    def _record_state(self, target: Path) -> None:
+        import huginn_store
         try:
-            data = (self.wide or (b"\xef\xbb\xbf" if self.bom else b"")) + text.encode(self.encoding)
-        except UnicodeEncodeError:
-            self.encoding, self.wide = "utf-8", b""
-            data = text.encode("utf-8")
-        try:
-            import huginn_store
-            huginn_store.write_bytes(target, data, mode=None, preserve_mode=True)
-        except PermissionError:                               # a file you may change in a folder you may not: written in place
-            self._in_place(target, data)
-        self.saved, self.saved_version = source, version
-        try:
-            self.mtime = target.stat().st_mtime
+            st = os.lstat(target)
         except OSError:
             self.mtime = 0.0
+            self._disk_state = None
+            return
+        self.mtime = st.st_mtime
+        self._disk_state = huginn_store.FileState.from_stat(st)
+
+    def _changed_on_disk(self, target: Path) -> bool:
+        import huginn_store
+        if self.mtime < 0:                                    # recovery marked it diverged from what was stashed
+            return True
+        if self._disk_state is not None:
+            try:
+                st = os.lstat(target)
+            except FileNotFoundError:
+                return self._disk_state != huginn_store.MISSING
+            except OSError:
+                return False                                  # let the write path report the real I/O error
+            if not self._disk_state.matches(st):
+                return True
+            return bool(self.mtime) and abs(st.st_mtime - self.mtime) > 0.001
+        return bool(self.mtime and target.exists() and abs(target.stat().st_mtime - self.mtime) > 0.001)
+
+    def save(self, force: bool = False) -> str:
+        import huginn_store
+        target = Path(os.path.realpath(self.path))
+        if not force and self._changed_on_disk(target):
+            return "changed"
+        if (not force and self.text == self.saved and getattr(self, "mixed", False)
+                and target.exists() and self.mtime and abs(target.stat().st_mtime - self.mtime) <= 0.001):
+            self.saved_version = self.version
+            return ""                                         # nothing was changed: its mixed line endings stay exactly as they were
+        source, version = self.text, self.version
+        text = source.replace("\n", "\r\n") if self.crlf else source
+        encoding, wide = self.encoding, self.wide
+        try:
+            data = (wide or (b"\xef\xbb\xbf" if self.bom else b"")) + text.encode(encoding)
+        except UnicodeEncodeError:
+            encoding, wide = "utf-8", b""
+            data = text.encode("utf-8")
+        # Pass the state from load/last save so write_bytes re-checks immediately before the
+        # rename, closing the gap between the early check above and replacing the file.
+        expect = None if force else self._disk_state
+        try:
+            huginn_store.write_bytes(target, data, mode=None, preserve_mode=True, expect=expect)
+        except huginn_store.ChangedOnDisk:
+            return "changed"
+        except PermissionError:                               # a file you may change in a folder you may not: written in place
+            try:
+                self._in_place(target, data, expect=expect)
+            except huginn_store.ChangedOnDisk:
+                return "changed"
+        self.mixed = False
+        self.encoding, self.wide = encoding, wide
+        self.saved, self.saved_version = source, version
+        self._record_state(target)
         return ""
 
-    def _in_place(self, target: Path, data: bytes) -> None:
+    def _in_place(self, target: Path, data: bytes, *, expect=None) -> None:
         """Keep a byte-for-byte recovery copy before changing a file in place."""
         import huginn_store
 
@@ -51,6 +96,10 @@ class Doc(Document):
             raise OSError("The file is gone and can't be created in this folder. Save to another location.") from err
         with file as f:
             before = os.fstat(f.fileno())
+            if expect is not None and not expect.matches(before):
+                # Re-check against what Forge loaded, not just what _in_place opened, so a write
+                # between Doc.save's check and target.open() is not silently overwritten.
+                raise huginn_store.ChangedOnDisk(errno.EAGAIN, "file changed on disk before save", str(target))
             old = f.read(TEXT_LIMIT + 1)
             if before.st_size > TEXT_LIMIT or len(old) > TEXT_LIMIT:
                 raise OSError("A full backup could not be kept because the file is over 8 MB. Save to another location.")
@@ -76,9 +125,16 @@ class Doc(Document):
                     raise OSError(f"A full backup could not be kept. Save to another location. ({err})") from err
                 if len(old) <= more.HISTORY_MAX:
                     more.history_keep(str(target), old.decode("utf-8", "replace"))
-                current = target.stat()
+                try:
+                    current = target.stat()
+                except FileNotFoundError:
+                    if expect is not None:
+                        raise huginn_store.ChangedOnDisk(errno.EAGAIN, "file disappeared before save", str(target)) from None
+                    raise OSError("The file disappeared while its backup was saved. Save to another location.") from None
                 if (not os.path.samestat(before, current) or current.st_size != before.st_size
                         or current.st_mtime_ns != before.st_mtime_ns or current.st_ctime_ns != before.st_ctime_ns):
+                    if expect is not None:
+                        raise huginn_store.ChangedOnDisk(errno.EAGAIN, "file changed on disk before save", str(target))
                     raise OSError("The file changed while its backup was saved. Review the changes on disk and try again.")
 
                 keep_backup = True

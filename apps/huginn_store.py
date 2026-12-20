@@ -22,6 +22,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 
 class Damaged(Exception):
@@ -30,6 +31,58 @@ class Damaged(Exception):
     def __init__(self, path: Path, kept: str):
         super().__init__(f"{path.name} couldn't be read" + (f"; it was kept as {Path(kept).name}" if kept else ""))
         self.kept = kept
+
+
+class ChangedOnDisk(OSError):
+    """The target file changed, appeared or disappeared on disk before this save replaced it."""
+
+
+class FileState(NamedTuple):
+    """A target file's last known disk state, passed as `expect` to write_bytes.
+
+    Capture an existing file with `file_state(path)`, or use `MISSING` when the target must not exist yet.
+    """
+    mtime_ns: int | None
+    size: int | None
+    ino: int | None
+    dev: int | None = None
+
+    @classmethod
+    def from_stat(cls, st: os.stat_result) -> "FileState":
+        return cls(st.st_mtime_ns, st.st_size, st.st_ino, st.st_dev)
+
+    def matches(self, st: os.stat_result) -> bool:
+        if self == MISSING:
+            return False
+        if st.st_mtime_ns != self.mtime_ns or st.st_size != self.size or st.st_ino != self.ino:
+            return False
+        return self.dev is None or st.st_dev == self.dev
+
+
+MISSING = FileState(None, None, None, None)
+
+
+def file_state(path, *, follow_symlink: bool = False) -> FileState:
+    """Return the disk state of `path` for `write_bytes(..., expect=...)`, or `MISSING` if it does not exist."""
+    try:
+        st = os.stat(path) if follow_symlink else os.lstat(path)
+    except FileNotFoundError:
+        return MISSING
+    return FileState.from_stat(st)
+
+
+def _check_expected(path: Path, expect: FileState) -> None:
+    """Confirm `path` still matches `expect` immediately before `os.replace` swaps the temp file in."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        if expect == MISSING:
+            return
+        raise ChangedOnDisk(errno.EAGAIN, "file disappeared before save", str(path)) from None
+    if expect == MISSING:
+        raise ChangedOnDisk(errno.EEXIST, "file appeared before save", str(path))
+    if not expect.matches(st):
+        raise ChangedOnDisk(errno.EAGAIN, "file changed on disk before save", str(path))
 
 
 def read_json(path, default=None, kind=dict):
@@ -67,7 +120,8 @@ def _umask() -> int:
     return 0o022
 
 
-def write_bytes(path, data: bytes, mode=0o600, *, preserve_mode: bool = False, follow_symlink: bool = False) -> None:
+def write_bytes(path, data: bytes, mode=0o600, *, preserve_mode: bool = False, follow_symlink: bool = False,
+                expect: FileState | None = None) -> None:
     """Write `data` (bytes) whole or not at all; raises TypeError for non-bytes or OSError on I/O failure.
 
     Uses a unique temporary file beside `path` (mkstemp: O_CREAT|O_EXCL, never following a symlink at the temp name),
@@ -78,9 +132,12 @@ def write_bytes(path, data: bytes, mode=0o600, *, preserve_mode: bool = False, f
     - mode=None: use the process umask (0o666 & ~umask), matching ordinary file creation.
     - preserve_mode=True: keep an existing destination's permission bits; fall back to `mode` (or umask if None).
     - follow_symlink=True: resolve `path` with os.path.realpath() so saving through a symlink writes its target.
+    - expect=<FileState>: re-check target state right before os.replace; raise ChangedOnDisk and leave target untouched on mismatch.
     """
     if not isinstance(data, (bytes, bytearray, memoryview)):
         raise TypeError(f"write_bytes requires bytes, not {type(data).__name__} (use write_text for str)")
+    if expect is not None and not isinstance(expect, FileState):
+        raise TypeError(f"write_bytes expect must be FileState or None, not {type(expect).__name__}")
     path = Path(os.path.realpath(path)) if follow_symlink else Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     target_mode = None
@@ -103,6 +160,11 @@ def write_bytes(path, data: bytes, mode=0o600, *, preserve_mode: bool = False, f
         finally:
             if fd >= 0:
                 os.close(fd)
+        if expect is not None:
+            # Re-check after writing and fsyncing the temp file so the check moves from before
+            # encoding to the last possible moment. POSIX has no compare-and-swap rename, so a
+            # tiny gap still remains between this lstat and os.replace.
+            _check_expected(path, expect)
         os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
