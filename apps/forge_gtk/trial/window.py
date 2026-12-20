@@ -87,7 +87,8 @@ class Window:
             self.pages[name] = page
         self.tabs.connect("close-page", lambda *_: True)
         self.tabs.connect("notify::selected-page", self.selected)
-        box.append(Adw.TabBar(view=self.tabs, autohide=False, sensitive=False))
+        self.bar = Adw.TabBar(view=self.tabs, autohide=False, sensitive=False)
+        box.append(self.bar)
         box.append(self.tabs)
         self.status = Gtk.Label(label="Starting the editor…")
         box.append(self.status)
@@ -101,7 +102,7 @@ class Window:
         keys = Gtk.EventControllerKey()
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self.key)
-        self.view.add_controller(keys)
+        self.window.add_controller(keys)
         self.window.present()
         self.view.grab_focus()
         self.view.load_uri(PAGE)
@@ -160,6 +161,8 @@ class Window:
                 msg["flush"] = True
             elif action == "palette":
                 self.status.set_text("Command palette opened (trial stub)")
+        elif kind == "flushed" and msg["req"] == 0:
+            self.status.set_text(f"Save stub — flushed v{msg['version']}")
         if kind in ("paint", "listed") or (kind == "changed" and self.collect):
             self.next_frame(msg)
         self.events.put(msg)
@@ -169,7 +172,8 @@ class Window:
 
         def painted(clock):
             clock.disconnect(handler)
-            self.events.put(dict(type="frame", source=msg, end=time.monotonic(), frame=clock.get_frame_time()))
+            self.events.put(dict(type="frame", source=msg, end=time.monotonic(), epoch_ms=time.time_ns() / 1e6,
+                                 frame=clock.get_frame_time()))
 
         handler = clock.connect("after-paint", painted)
         self.view.queue_draw()

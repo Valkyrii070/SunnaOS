@@ -64,7 +64,7 @@ function shortcut(key, id, edit) {
 function complete(context) {
   return new Promise(resolve => {
     query = {resolve, from: context.pos, id: ++request, start: performance.now()}
-    send("wants", {what: "completion", at: context.pos, req: request})
+    send("wants", {what: "completion", at: context.pos, req: request, sent: Date.now()})
   })
 }
 

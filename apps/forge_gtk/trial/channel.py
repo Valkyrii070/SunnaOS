@@ -10,7 +10,7 @@ FILES = {"index.html": ("index.html", "text/html"),
          "forge-editor.css": ("dist/forge-editor.css", "text/css")}
 COMMANDS = {"next", "previous", "save", "palette", "add-cursor", "single-cursor", "comment"}
 FIELDS = {"ready": "bundleVersion", "changed": "base changes", "cursors": "selections",
-          "flushed": "req version", "snapshotted": "req version text", "wants": "what at req",
+          "flushed": "req version", "snapshotted": "req version text", "wants": "what at req sent",
           "command": "id", "paint": "req", "timing": "ms", "listed": "ms req",
           "colours": "spans", "error": "text"}
 MAX_MESSAGE = 8 * 1024 * 1024
@@ -96,6 +96,7 @@ def receive(raw, copies):
         if kind == "snapshotted":
             require(isinstance(m["text"], str))
     elif kind == "wants":
+        require(offset(m["sent"], 2**53 - 1))
         require(m["what"] == "completion" and offset(m["at"], doc.length))
     elif kind == "command":
         require(isinstance(m["id"], str) and m["id"] in COMMANDS)
