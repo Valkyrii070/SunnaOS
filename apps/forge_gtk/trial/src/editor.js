@@ -106,7 +106,7 @@ function answer(msg) {
     requestAnimationFrame(() => {
       if (!option.getBoundingClientRect().height) throw Error("Completion list is hidden")
       send("listed", {req: msg.req, ms: performance.now() - start})
-      closeCompletion(view)
+      // Keep the list mounted through the GTK paint acknowledgement.
     })
   })
   observer.observe(view.dom, {childList: true, subtree: true})
@@ -135,6 +135,7 @@ function receive(json) {
       break
     }
     case "answer": answer(m); break
+    case "dismiss": closeCompletion(view); break
     case "complete": startCompletion(view); break
     case "colours": send("colours", {spans: spans(view.state.doc.toString())}); break
     case "position":
