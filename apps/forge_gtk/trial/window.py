@@ -109,10 +109,11 @@ class Window:
         threading.Thread(target=driver, daemon=True).start()
 
     def key(self, controller, key, code, modifiers):
+        handled = time.monotonic()
         char = Gdk.keyval_to_unicode(key)
         if self.collect and char and chr(char).isprintable() and not modifiers & (
                 Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.SUPER_MASK):
-            self.events.put(dict(type="key", stamp=controller.get_current_event_time()))
+            self.events.put(dict(type="key", stamp=controller.get_current_event_time(), handled=handled))
         return False
 
     def selected(self, tabs, spec):
@@ -171,9 +172,14 @@ class Window:
         clock = self.view.get_frame_clock()
 
         def painted(clock):
+            end = time.monotonic()
+            epoch_ms = time.time_ns() / 1e6
             clock.disconnect(handler)
-            self.events.put(dict(type="frame", source=msg, end=time.monotonic(), epoch_ms=time.time_ns() / 1e6,
-                                 frame=clock.get_frame_time()))
+            # Presentation feedback can still be pending when GTK finishes painting.
+            timings = clock.get_current_timings()
+            presentation = timings.get_presentation_time() if timings else 0
+            self.events.put(dict(type="frame", source=msg, end=end, epoch_ms=epoch_ms,
+                                 frame=clock.get_frame_time(), presentation=presentation or None))
 
         handler = clock.connect("after-paint", painted)
         self.view.queue_draw()

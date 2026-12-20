@@ -17,7 +17,7 @@ Return both reports. They include package versions, process memory, timings, lay
 ## Timing conventions
 
 - Every launch starts a new Python process. The timer starts immediately before spawning it. The page reports ready and then the first animation frame for the attached state. GTK records the following frame's after-paint signal. Tab switches use the same end point.
-- GTK event timestamps and the frame clock measure typing. The page separately reports keydown to requestAnimationFrame. Run `python3 tools/check_timing.py` to replay boundary cases in a temporary folder.
+- Typing runs from each GTK event timestamp through the after-paint callback. A key-to-handler offset outside 0–1,000 ms leaves T3 unmeasured. The JSON keeps the frame start and any available presentation time for diagnosis. The page separately reports keydown to requestAnimationFrame. Run `python3 tools/check_timing.py` to replay boundary cases in a temporary folder.
 - Memory uses decimal MB and includes every descendant of the trial process, including sandbox launchers. PSS coverage is reported separately.
 - Completion starts with Date.now at wants and ends at GTK after-paint following the visible list's animation frame. The page and host use the same Linux wall clock. The report includes the in-page duration as a cross-check. Percentiles use nearest rank.
 

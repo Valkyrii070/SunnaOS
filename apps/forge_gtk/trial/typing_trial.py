@@ -1,17 +1,22 @@
 """Match GTK key timestamps to the frame after the corresponding page batch."""
 import time
 from collections import deque
+from statistics import median
 
 from results import percentile, record
 
 MIN_EVENTS = 300
 STAMP_WRAP = 2**32
+MAX_OFFSET_MS = 1000
 MAX_DELAY_MS = 60_000
 
 
 class Typing:
     def __init__(self):
         self.keys = []
+        self.handled = []
+        self.offsets = []
+        self.paints = []
         self.pending = deque()
         self.frames = []
         self.page = []
@@ -21,6 +26,9 @@ class Typing:
         kind = msg["type"]
         if kind == "key":
             self.keys.append(msg["stamp"])
+            self.handled.append(msg["handled"])
+            # Wayland does not specify the epoch of its wrapping millisecond clock.
+            self.offsets.append((msg["handled"] * 1000 - msg["stamp"]) % STAMP_WRAP)
             self.pending.append(msg["stamp"])
         elif kind == "timing":
             self.page.extend(msg["ms"])
@@ -33,8 +41,11 @@ class Typing:
                     return
                 for _ in text:
                     stamp = self.pending.popleft()
-                    delay = (msg["frame"] / 1000 - stamp) % STAMP_WRAP
-                    if not stamp or delay > MAX_DELAY_MS:
+                    # The frame clock dates the start of the cycle. Include painting.
+                    delay = (msg["end"] * 1000 - stamp) % STAMP_WRAP
+                    self.paints.append(dict(end_s=msg["end"], frame_us=msg["frame"],
+                                            presentation_us=msg.get("presentation")))
+                    if delay > MAX_DELAY_MS:
                         self.error = "The GDK event and frame clocks could not be aligned."
                         return
                     self.frames.append(delay)
@@ -42,7 +53,8 @@ class Typing:
     def sample(self):
         if self.pending or len(self.page) != len(self.keys):
             self.error = "GTK keys, page keydowns and changed characters did not match."
-        return dict(count=len(self.keys), timestamps_ms=self.keys, gtk_ms=self.frames, page_ms=self.page, error=self.error)
+        return dict(count=len(self.keys), timestamps_ms=self.keys, handled_s=self.handled, offsets_ms=self.offsets,
+                    paints=self.paints, gtk_ms=self.frames, page_ms=self.page, error=self.error)
 
 
 def assess(report, held, sentence):
@@ -53,7 +65,11 @@ def assess(report, held, sentence):
     data = dict(held=held, sentence=sentence, repeat_hz=rate, count=count)
     note = f"{count} events ({len(stamps)} held at {rate:.1f}/s, {sentence['count']} typed). "
     reason = held["error"] or sentence["error"]
-    if count < MIN_EVENTS:
+    offsets = held["offsets_ms"] + sentence["offsets_ms"]
+    if any(not 0 <= offset <= MAX_OFFSET_MS for offset in offsets):
+        reason = (f"Key and handler clocks could not be aligned. Median offset {median(offsets):.2f} ms, "
+                  f"maximum {max(offsets):.2f} ms (limit {MAX_OFFSET_MS} ms).")
+    elif count < MIN_EVENTS:
         reason = f"At least {MIN_EVENTS} events required."
     elif not held["count"] or not sentence["count"]:
         reason = "Both the held key and the typed sentence are required."
