@@ -16,11 +16,11 @@ def main():
     print(report["preflight"], flush=True)
     if missing:
         report["stop"] = "Preflight failed. Install the missing packages before measuring."
-    elif args.all:
-        report["stop"] = "This preflight build does not yet include the GTK window."
-        print(report["stop"])
     write(report)
-    return 1 if "stop" in report else 0
+    if missing or args.preflight:
+        return 1 if missing else 0
+    from session import run
+    return run(report)
 
 
 if __name__ == "__main__":

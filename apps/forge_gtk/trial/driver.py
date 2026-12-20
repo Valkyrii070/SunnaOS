@@ -74,6 +74,12 @@ class Driver:
     def position(self, anchor, head=None, timing=False):
         self.send("position", anchor=anchor, head=anchor if head is None else head, timing=timing)
 
+    def barrier(self):
+        # Give key actions from the other process time to arrive, including
+        # duplicated actions. Snapshot then serialises any pending edits.
+        GLib.timeout_add(250, self.events.put, {"type": "settled"})
+        self.wait("settled")
+
     def request(self, kind):
         self.req += 1
         self.send(kind, req=self.req)
